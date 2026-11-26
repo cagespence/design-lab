@@ -100,11 +100,22 @@ try {
     ok(new RegExp(`^---\\nname: ${s}\\ndescription: .+\\n---`, 'm').test(md), `skill ${s} has name and description frontmatter`);
   }
 
+  for (const a of ['judge', 'walker', 'builder']) {
+    const md = readFileSync(join(REPO, `plugins/design-lab/agents/${a}.md`), 'utf8');
+    const fm = md.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
+    const tools = (fm.match(/^tools: (.+)$/m)?.[1] ?? '').split(/,\s*/);
+    ok(new RegExp(`^name: ${a}$`, 'm').test(fm) && /^description: .+/m.test(fm) && /^model: \w+/m.test(fm) && tools.includes('Read') && !tools.some((t) => /^mcp__|Browser|WebFetch/.test(t)) && (a !== 'judge' || !tools.includes('Bash')),
+      `agent ${a} sets name, description, model and tools in frontmatter, with no browser tools${a === 'judge' ? ' and no shell' : ''}`);
+  }
+
   // ---------------------------------------------------------------- init
   section('Init');
   run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB, '--name', 'Smoke Lab', '--no-git'], { cwd: ROOT });
   ok(has('RUNBOOK.md') && has('tools/jobs.mjs') && has('seats/interface-designer.md') && has('lenses.json') && has('.engine.json'), 'init copies the template, library and engine record');
   ok(R('lab.json').name === 'Smoke Lab', 'init sets the lab name');
+  const hookCfg = R('.claude/settings.json').hooks?.PreToolUse?.[0];
+  ok(hookCfg && /tools\/guard\.mjs/.test(hookCfg.hooks[0].command) && ['Read', 'Write', 'Bash', 'mcp__Claude_Browser__navigate'].every((t) => new RegExp(hookCfg.matcher).test(t)) && !new RegExp(hookCfg.matcher).test('Agent'),
+    'init registers the isolation guard as a PreToolUse hook in the lab');
   const refused = run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB], { cwd: ROOT, allowFail: true });
   ok(refused.status !== 0, 'init refuses a folder that is not empty');
 
@@ -422,6 +433,20 @@ try {
     const forcedOk = !forced || (cli.length > 0 && cli.every((j) => j.family === forced) && !claude.length);
     ok(claude.length + cli.length > 0 && countsOk && forcedOk && !missing.length, `jobs ${task} ${args.join(' ')}: ${out.split('\n')[0]}`, missing.length ? `missing prompts: ${missing.join(', ')}` : '');
   }
+  {
+    // Every Claude task from a prompt with a role runs as that plugin agent type.
+    readdirSync(join(LAB, 'stages/runs')).forEach((f) => rmSync(join(LAB, 'stages/runs', f)));
+    const all = [];
+    for (const [task, args] of cases) {
+      tool('jobs.mjs', task, ...args);
+      for (const f of readdirSync(join(LAB, 'stages/runs')).filter((f) => f.includes('.claude-'))) all.push(R(`stages/runs/${f}`));
+    }
+    const roles = { 'judge.md': 'judge', 'chair.md': 'judge', 'deliberate.md': 'judge', 'calibrate.md': 'judge', 'walker.md': 'walker', 'interrogate.md': 'walker', 'reproduce.md': 'walker', 'generate-F0.md': 'builder', 'build-F1.md': 'builder', 'build-F3.md': 'builder', 'polish-F3.md': 'builder', 'build-best-of.md': 'builder' };
+    const tasks = all.flatMap((r) => r.tasks);
+    const wrong = tasks.filter((t) => roles[t.prompt_file] && t.agent !== roles[t.prompt_file]).map((t) => `${t.prompt_file}→${t.agent}`);
+    ok(all.every((r) => r.agent_prefix === 'design-lab') && !wrong.length && tasks.filter((t) => t.prompt_file === 'scout.md').every((t) => !t.agent),
+      'Claude run files name the plugin agent type for judges, walkers and builders', wrong.join(', '));
+  }
   const jobsOf = (task, ...args) => {
     readdirSync(join(LAB, 'stages/runs')).forEach((f) => rmSync(join(LAB, 'stages/runs', f)));
     tool('jobs.mjs', task, ...args);
@@ -505,6 +530,29 @@ try {
   ok(soloCheck.setup.some((x) => x.warning && !x.ok && /second model family/.test(x.what)) && !soloCheck.setup.some((x) => !x.ok && !x.warning && /CLI/.test(x.what)), 'check.mjs warns, but does not block, with Claude alone');
   W('lab.json', famCfg);
   tool('rubrics.mjs');
+
+  // ---------------------------------------------------------------- guard + doctor
+  section('Isolation guard and doctor');
+  const REAL = realpathSync(LAB);
+  const guard = (input) => { const r = spawnSync(process.execPath, ['tools/guard.mjs'], { cwd: LAB, env, encoding: 'utf8', input: JSON.stringify({ cwd: REAL, ...input }) }); return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null; };
+  const denied = (input) => guard(input)?.permissionDecision === 'deny';
+  const agentCall = (tool_name, tool_input) => ({ agent_id: 'a1', agent_type: 'design-lab:builder', tool_name, tool_input });
+  ok(!denied({ tool_name: 'Read', tool_input: { file_path: REPO + '/README.md' } }) && !denied({ tool_name: 'mcp__Claude_Browser__navigate', tool_input: {} }), 'the guard leaves the orchestrator alone');
+  ok(denied(agentCall('Read', { file_path: REPO + '/README.md' })) && denied(agentCall('Glob', { pattern: REPO + '/**/*.md' })) && denied(agentCall('Grep', { pattern: 'x', path: '..' })), 'the guard refuses a lab agent\'s reads outside the lab');
+  ok(!denied(agentCall('Read', { file_path: 'brief/spec.md' })) && !denied(agentCall('Grep', { pattern: 'x' })) && !denied(agentCall('Write', { file_path: REAL + '/stages/F0/x/thesis.md' })), 'the guard allows reads and writes inside the lab');
+  ok(denied(agentCall('Write', { file_path: join(tmpdir(), 'scratch.js') })) && denied(agentCall('Edit', { file_path: REAL + '/taste.md' })) && denied(agentCall('Write', { file_path: REAL + '/brief/spec.md' })), 'the guard refuses writes outside the lab and to orchestrator files');
+  ok(denied(agentCall('mcp__Claude_Browser__navigate', {})) && denied(agentCall('mcp__claude-in-chrome__computer', {})) && !denied(agentCall('mcp__3689852d__search_screens', {})), 'the guard refuses shared browser tools, not other MCP tools');
+  ok(denied(agentCall('Bash', { command: 'cat > /tmp/x.js <<EOF' })) && denied(agentCall('Bash', { command: 'ls ../../' })) && !denied(agentCall('Bash', { command: `node ${REAL}/tools/walker.mjs start s1 "file://${REAL}/stages/F2/x/app/index.html#s01-start" desktop stages/F2/x/walks/shots/s1` })), 'the guard reads Bash commands for paths outside the lab');
+  const dsDir = join(ROOT, 'ds-source');
+  mkdirSync(dsDir, { recursive: true });
+  const cfgDs = R('lab.json');
+  W('lab.json', { ...cfgDs, design_system: { ...(cfgDs.design_system ?? {}), source: dsDir } });
+  ok(!denied(agentCall('Read', { file_path: join(dsDir, 'tokens.json') })) && denied(agentCall('Write', { file_path: join(dsDir, 'tokens.json') })), 'the design system source is readable but not writable');
+  W('lab.json', { ...cfgDs, guard: { enabled: false } });
+  ok(!denied(agentCall('Read', { file_path: REPO + '/README.md' })) && JSON.parse(tool('check.mjs', '--json').stdout).setup.some((x) => x.warning && !x.ok && /guard is on/.test(x.what)), 'guard.enabled false turns the guard off, and check.mjs warns');
+  W('lab.json', cfgDs);
+  const doc = JSON.parse(run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'doctor', LAB, '--json'], { cwd: ROOT, allowFail: true }).stdout);
+  ok(['node', 'playwright', 'chromium'].every((id) => doc.checks.find((c) => c.id === id)) && doc.checks.find((c) => c.id === 'node').ok && doc.checks.find((c) => c.id === 'playwright').ok, `lab.mjs doctor checks Node, Playwright and Chromium (${doc.ok ? 'ready' : 'not ready'})`);
 
   // ---------------------------------------------------------------- check progress + upgrade
   section('Check and upgrade');

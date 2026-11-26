@@ -20,6 +20,9 @@ as the runbook says.
 2. If there's no lab yet, stop and offer the `design-lab:new` skill.
 3. Read `AGENTS.md`, `RUNBOOK.md`, `PROCESS.md`, `lab.json`, `brief/*` and `log.md`.
 4. Run `node tools/check.mjs`. If setup problems are listed, fix them with the owner first.
+   If this session wasn't started in the lab folder, the lab's isolation guard isn't loaded
+   (RUNBOOK section 0): say so, and recommend restarting Claude Code in the lab before
+   any step that runs agents.
 5. Load the deferred tools in one call: `ToolSearch select:Workflow,ArtifactData,PushNotification`.
 6. Say in two or three lines where the loop stands and what you're about to run, then run it.
 

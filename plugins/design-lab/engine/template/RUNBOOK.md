@@ -18,6 +18,11 @@ Run every command from the lab folder. All paths below are relative to it.
    Load the Mobbin tools only for the scout, and only if `lab.json` says `"source": "mobbin"`.
 4. Stay inside the lab. Only two steps may read outside it: the F3 design system copy
    (`lab.json` `design_system.source`), and an optional `ui-hill-climb` skill run in F3.
+5. Run from a Claude Code session started in the lab folder. The lab's `.claude/settings.json`
+   registers the isolation guard (`tools/guard.mjs`), a hook that refuses any lab agent (every
+   subagent and workflow agent; not you) a read outside the lab, a write outside it or to a file
+   only you change, and the shared browser tools. A session started elsewhere doesn't load it:
+   tell the owner and restart in the lab before the first step that runs agents.
 
 ## 1. How every step runs
 
@@ -35,7 +40,11 @@ lists them.
 3. **Run each Claude file, one at a time.** Read the run file, then call
    `Workflow({ scriptPath: "<absolute lab path>/workflows/claude-batch.js", args: <the file's JSON> })`.
    Pass the JSON object itself, not a string, and pass every task in the file: the script checks
-   `count` and refuses a short list. Start the next file when the last one finishes.
+   `count` and refuses a short list. Start the next file when the last one finishes. Judges,
+   walkers and builders run as the plugin's agent types (`design-lab:judge`, `design-lab:walker`,
+   `design-lab:builder`), whose frontmatter fixes their tools and model: judges get no shell, and
+   none of them get a browser pane. If every task fails because the agent type is unknown, the
+   plugin isn't installed in this session: set `lab.json` `claude_agents` to `null` and run again.
 4. **Wait for the notifications.** Don't poll.
 5. **Check the results.**
    - A Claude task with `ok: false`: write a run file that holds only the failed tasks (with the
@@ -391,7 +400,8 @@ When the owner wants every flow side by side, or one prototype that takes the be
 | A job on another family hangs | `family-batch.mjs` stops it after the family's `timeout_minutes` (30 by default) and records exit 124. Run the batch again; raise the timeout in `lab.json` if the work needs longer. |
 | A family's jobs all fail | Read one `<out>.log`: it starts with the exact command. Usually the CLI isn't signed in, a flag changed in a new CLI version, or the sandbox refused. Fix the adapter in `lab.json` `families`, then `node tools/families.mjs test <family>`. |
 | A walker session is left open | Sessions stop after 15 idle minutes. `node tools/walker.mjs <session> stop` ends one now. |
-| An agent used the shared browser pane, read outside the lab, or left files outside its folder | Throw the output away if it could have copied another direction. Tighten the prompt, run again, log it. |
+| An agent says the isolation guard refused a call | The guard did its job. If the agent finished without that path, keep the output. If the path was needed on purpose (a step that reads a source outside the lab), add it to `lab.json` `guard.read_allow` and run that task again. For a step whose agents can't work under the guard at all (an F3 `ui-hill-climb` run that reaches rival products), set `guard.enabled` to `false` for that step only, then back to `true`; `check.mjs` warns while it's off. Log either change. |
+| An agent used the shared browser pane, read outside the lab, or left files outside its folder anyway | The guard wasn't loaded (a session started outside the lab, or a family CLI, which the guard doesn't cover: those run in their own sandbox). Throw the output away if it could have copied another direction, restart in the lab, run again, log it. |
 | Every seat flags the same blank or unreadable control | It's a build defect: `captures/qa.json` should have caught it. Fix the prompt, rebuild that direction, and say so on the board. |
 | A judge misreads the spec | The chair flags it. If two seats misread the same rule, add a reading rule to `brief/spec.md` before the next stage. |
 | The owner changes direction mid-stage | Finish the current step, write the request in `taste.md` (and `brief/` if it changes the product), and run the affected step again, or a combine round. |
@@ -418,3 +428,5 @@ When the owner wants every flow side by side, or one prototype that takes the be
 | `stages` | `F0.keep`, `F0.lenses` (how many lenses run), `F1.keep`, `F2.keep`, `F2.walks` (`{ viewport: "all" or [scenario numbers] }`), `F3.rounds`, `F3.rivals`. |
 | `noise_floor` | A fallback tie threshold, used until `stages/noise.json` exists. |
 | `playwright_from` | A `package.json` path whose dependencies include Playwright, if the lab doesn't install its own. |
+| `claude_agents` | The plugin that provides the judge, walker and builder agent types (`"design-lab"`), or `null` to run every Claude task as a plain workflow agent, for a lab used without the plugin. |
+| `guard` | The isolation guard. `enabled`: `false` turns it off for a step that needs it (it's read on every call). `read_allow`: extra paths lab agents may read, besides `design_system.source`. Writes outside the lab are always refused. |

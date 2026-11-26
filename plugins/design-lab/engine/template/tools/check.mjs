@@ -48,9 +48,19 @@ for (const [stage, list] of Object.entries(CONFIG.councils ?? {})) {
 }
 const stale = has('rubrics/stages.json') && ['lab.json', 'rubrics/base.json', 'calibration/seat-families.json'].some((p) => has(p) && statSync(L(p)).mtimeMs > statSync(L('rubrics/stages.json')).mtimeMs);
 need(has('rubrics/stages.json') && !stale, 'rubrics/stages.json is built and current', 'Run: node tools/rubrics.mjs');
-let pw = false;
-try { playwright(); pw = true; } catch { /* reported below */ }
-need(pw, 'Playwright can be loaded', 'Run `npm install` in the lab, then `npx playwright install chromium`.');
+need(has('tools/guard.mjs') && has('.claude/settings.json') && /guard\.mjs/.test(readFileSync(L('.claude/settings.json'), 'utf8')), 'The isolation guard is installed (.claude/settings.json)', 'Run the plugin\'s `engine/bin/lab.mjs upgrade <lab>`; it adds tools/guard.mjs and the hook.');
+warn(CONFIG.guard?.enabled !== false, 'The isolation guard is on (lab.json "guard.enabled")', 'It is off, so lab agents can read and write outside the lab. Turn it back on after the step that needed it.');
+let pw = null;
+try { pw = playwright(); } catch { /* reported below */ }
+need(!!pw, 'Playwright can be loaded', 'Run `npm install` in the lab, then `npx playwright install chromium`.');
+if (pw) {
+  // Headless runs can use either the full Chromium or its headless shell of the same build.
+  let exe = '';
+  try { exe = pw.chromium.executablePath(); } catch { /* reported below */ }
+  const m = exe.match(/^(.*)[\\/]chromium-(\d+)[\\/]/);
+  const shell = m && existsSync(`${m[1]}/chromium_headless_shell-${m[2]}`);
+  need(!!exe && (existsSync(exe) || !!shell), 'Chromium for this Playwright is installed', 'Run `npx playwright install chromium` in the lab.');
+}
 for (const name of OTHER_FAMILIES) {
   const fam = FAMILIES[name];
   const custom = !ADAPTERS[name];

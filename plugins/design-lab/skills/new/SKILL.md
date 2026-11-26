@@ -21,6 +21,13 @@ are yours to find; decisions are the owner's to make. Nobody has all the context
 that's fine: what you can't settle now becomes an open question, and the brief keeps changing at
 every gate (RUNBOOK "Late context").
 
+## 0. Check the machine
+
+Run `node "${CLAUDE_PLUGIN_ROOT}/engine/bin/lab.mjs" doctor`. It checks Node 20 or later and a
+Chromium that Playwright can launch. Playwright itself comes with the lab (`npm install` in it), so
+"later" next to it is fine. If Node or Chromium is missing, tell the owner the fix it prints and
+carry on with the frame: nothing before section 6 needs them.
+
 ## 1. Create the folder
 
 1. In one message, ask what the lab designs (a sentence), where to create it, and what material
@@ -219,10 +226,11 @@ Fill every key (see RUNBOOK.md section 10) and remove every TODO.
 
 ## 6. Check and hand over
 
-1. In the lab, run `npm install`, then `npx playwright install chromium`.
-   - Ask first if the owner hasn't approved installs.
+1. In the lab, run `npm install` (ask first if the owner hasn't approved installs), then
+   `node "${CLAUDE_PLUGIN_ROOT}/engine/bin/lab.mjs" doctor <lab>`.
+   - If Chromium is missing for the lab's Playwright, run `npx playwright install chromium` there.
    - If the owner already has Playwright in another project, `lab.json` `playwright_from` can
-     point to that project's `package.json` instead.
+     point to that project's `package.json` instead of installing.
 2. Run `node tools/rubrics.mjs`, then `node tools/check.mjs`. Fix everything it lists.
 3. Show the owner a short summary:
    - the problem (P1) and the track;

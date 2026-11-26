@@ -32,7 +32,7 @@
 // Output: stages/runs/<name>.claude-<n>.json and stages/runs/<name>.families.json.
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
-import { CONFIG, FAMILIES, LAB, TRACK, activeLenses, ensureDir, familyOr, heroScenarios, nthFamily, nthOther, readJson, scenarios, writeJson } from './lib.mjs';
+import { AGENT_PREFIX, CONFIG, FAMILIES, LAB, TRACK, activeLenses, ensureDir, familyOr, heroScenarios, nthFamily, nthOther, readJson, roleFor, scenarios, writeJson } from './lib.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, dflt = null) => { const i = argv.indexOf(name); if (i < 0) return dflt; const v = argv[i + 1]; argv.splice(i, 2); return v; };
@@ -73,7 +73,8 @@ function push({ family, label, promptFile, values, schema, effort, dir, out, ima
     const extra = m === 'judge' ? (out.endsWith('.md') ? NO_WRITE_MD : NO_WRITE) : '';
     cli.push({ family, mode: m, dir, out, images, label: `${label} (${family})`, prompt: cliPrompt(promptFile, values, extra) });
   } else {
-    claude.push({ label, prompt_file: promptFile, values, ...(schema ? { schema } : {}), ...(effort ? { effort } : {}) });
+    const agent = roleFor(promptFile);
+    claude.push({ label, prompt_file: promptFile, values, ...(agent ? { agent } : {}), ...(schema ? { schema } : {}), ...(effort ? { effort } : {}) });
   }
 }
 
@@ -283,7 +284,7 @@ for (let i = 0; i < claude.length; i += 10) {
   const tasks = claude.slice(i, i + 10);
   const f = join(RUNS, `${name}.claude-${i / 10 + 1}.json`);
   // `count` lets the workflow refuse a run whose task list was cut short on the way in.
-  writeJson(f, { lab: LAB, run: `${name} ${i / 10 + 1}`, count: tasks.length, tasks });
+  writeJson(f, { lab: LAB, run: `${name} ${i / 10 + 1}`, count: tasks.length, agent_prefix: AGENT_PREFIX, tasks });
   files.push(f);
 }
 if (cli.length) writeJson(join(RUNS, `${name}.families.json`), cli);

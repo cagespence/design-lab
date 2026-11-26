@@ -37,18 +37,23 @@ scouts, generators, builders, judges, walkers, the chair and the orchestrator.
   grafts, combine and best-of builds).
 - Score files, council summaries or earlier judge reports, if you are a judge.
 
+The lab enforces this: a read outside the lab is refused, unless `lab.json` allows that path.
+
 ## Where you write
 
 Write only inside the folder your prompt names. Keep scratch scripts and temporary files there
 too, never in a scratchpad or temp folder outside the lab. Never edit `brief/`, `taste.md`, `taste/`,
 `lab.json`, `prompts/`, `seats/`, `rubrics/`, `tools/` or `workflows/` unless you are the
-orchestrator.
+orchestrator. The lab's guard refuses those writes, and any write outside the lab. A refusal is a
+rule, not an obstacle: don't look for another way to the same path. If your task can't be done
+without it, say so in your output.
 
 ## Checking your own work
 
 - Check frames and prototypes with the lab's tools (`tools/capture.mjs`, `tools/walker.mjs`),
   then open the PNGs they write. **Never use a shared browser pane.** Other agents use it at the
-  same time, so it can show you their work.
+  same time, so it can show you their work. The guard refuses the browser-pane, Chrome and
+  computer-use tools.
 - `capture.mjs` also writes `captures/qa.json`: controls with no label, or with a label too faint
   to read. Fix every entry before you finish. A light label on a light button renders blank, and
   every judge will score that as a broken flow.

@@ -142,7 +142,13 @@ than 250 agent runs). These lessons are now built into the engine.
 - **Never share a browser.** A generator checked its sketch in the shared browser pane and saw
   another generator's work. Agents now check only with `capture.mjs` and `walker.mjs`.
 - **Keep scratch files in your folder.** A builder kept its scripts in a scratchpad outside the
-  lab. The rules now say so explicitly.
+  lab.
+- **Enforce isolation; don't just ask for it.** Both slips above broke rules the prompts already
+  stated. Now the lab's guard (`tools/guard.mjs`, a PreToolUse hook) refuses every lab agent a read
+  or write outside the lab, a write to the orchestrator's files, and the shared browser tools. The
+  orchestrator isn't limited. Judges, walkers and builders also run as agent types whose
+  frontmatter fixes their tools and model, so a judge has no shell and no agent has a browser
+  pane.
 - **Command-line families can't start Chromium** inside their sandbox. Walks, browser
   interrogation, reproduce and F2 builds stay on Claude. The other families read source, judge,
   build theses and storyboards, and write critiques.

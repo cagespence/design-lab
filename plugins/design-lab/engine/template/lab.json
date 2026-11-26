@@ -102,5 +102,7 @@
   },
   "noise_floor": null,
   "playwright_from": null,
+  "claude_agents": "design-lab",
+  "guard": { "enabled": true, "read_allow": [] },
   "taste_library": null
 }

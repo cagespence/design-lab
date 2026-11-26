@@ -5,8 +5,10 @@ export const meta = {
   phases: [{ title: 'Run', detail: 'one agent per task, in parallel' }],
 }
 
-// args: { lab: "/abs/path/to/lab", count: N, run: "short name", tasks: [{ label, prompt_file, values: {..}, effort?, model?, schema? }] }
-// schema "json" asks the agent for a bare JSON object; anything else returns text.
+// args: { lab: "/abs/path/to/lab", count: N, run: "short name", agent_prefix: "design-lab" | null,
+//         tasks: [{ label, prompt_file, values: {..}, agent?, effort?, model?, schema? }] }
+// agent (judge, walker or builder) runs the task as the plugin agent type `<agent_prefix>:<agent>`,
+// whose frontmatter fixes its tools and model. schema "json" asks for a bare JSON object.
 if (!args || !Array.isArray(args.tasks)) throw new Error('args.tasks is required; build it with tools/jobs.mjs')
 if (args.tasks.length > 10) throw new Error(`a run holds at most 10 agents; got ${args.tasks.length}. Split it with tools/jobs.mjs.`)
 if (args.count != null && args.count !== args.tasks.length) throw new Error(`the run file lists ${args.count} tasks but ${args.tasks.length} arrived. Pass the whole file as args.`)
@@ -26,6 +28,7 @@ const results = await parallel(args.tasks.map((t) => () => {
     values,
   ].join('\n')
   const opts = { label: t.label, phase: 'Run' }
+  if (t.agent && args.agent_prefix) opts.agentType = `${args.agent_prefix}:${t.agent}`
   if (t.effort) opts.effort = t.effort
   if (t.model) opts.model = t.model
   if (t.schema === 'json') opts.schema = JSON_SCHEMA

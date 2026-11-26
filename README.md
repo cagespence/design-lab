@@ -41,7 +41,7 @@ the orchestrator's step-by-step guide.
 |---|---|
 | Claude Code with the Workflow tool | Runs up to 10 Claude agents per step. |
 | Node.js 20 or later | Every lab tool is a Node script with no dependencies except Playwright. |
-| Playwright and Chromium | Captures frames, drives prototypes for persona walks, builds contact sheets. `npm install && npx playwright install chromium` in the lab. |
+| Chromium | Captures frames, drives prototypes for persona walks, builds contact sheets. Playwright comes with the lab's `npm install`; if Chromium is missing, `npx playwright install chromium` in the lab. |
 | A claude.ai account with Artifacts | The gate board is a private artifact with a small database for your decisions. |
 | macOS `sips`, or ImageMagick `convert` | Re-encodes board images as JPEG. |
 | Optional: other model CLIs, signed in | Each one is another model family: the Codex CLI (`codex`) and the Gemini CLI (`gemini`) have built-in adapters, and any CLI that runs one prompt headless can be added in `lab.json`. Without one, every task runs on Claude, and you lose the cross-family checks. |
@@ -50,32 +50,31 @@ the orchestrator's step-by-step guide.
 
 ## Install
 
-As a plugin, from a clone:
-
-```bash
-git clone <this repo> ~/design-lab
-```
-
-Then in Claude Code:
+In Claude Code, add this repository as a plugin marketplace and install the plugin. Nothing to clone:
 
 ```
-/plugin marketplace add ~/design-lab
+/plugin marketplace add <owner>/design-lab
 /plugin install design-lab@design-lab
 ```
 
-Start a lab with `/design-lab:new`. It asks what you're designing, interviews you for the brief,
-creates the lab folder, and checks it. Then open Claude Code in the lab folder and run
-`/design-lab:run`. Run it again after each gate, or whenever you come back.
+The machine needs Node 20 or later and Chromium. `/design-lab:new` checks both first
+(`lab.mjs doctor`); Playwright comes with each lab's `npm install`.
 
-Without the plugin:
+Start a lab with `/design-lab:new`. It reads what you already have, drafts the frame, asks you to
+confirm it, creates the lab folder, and checks it. Then open Claude Code in the lab folder and run
+`/design-lab:run`. Run it again after each gate, or whenever you come back. Opening it in the lab
+folder matters: the lab's `.claude/settings.json` holds the isolation guard (see "Isolation").
+
+Without the plugin, from a copy of this repository:
 
 ```bash
-node ~/design-lab/plugins/design-lab/engine/bin/lab.mjs init ~/my-checkout-lab --name "Checkout"
-cd ~/my-checkout-lab && npm install && npx playwright install chromium
-node tools/check.mjs
+node design-lab/plugins/design-lab/engine/bin/lab.mjs init ~/my-checkout-lab --name "Checkout"
+cd ~/my-checkout-lab && npm install && node tools/check.mjs
 ```
 
-Fill in `lab.json` and `brief/`, then ask Claude Code in that folder to follow `RUNBOOK.md`.
+Fill in `lab.json` and `brief/`, set `"claude_agents": null` in `lab.json` (the judge, walker and
+builder agent types come with the plugin), then ask Claude Code in that folder to follow
+`RUNBOOK.md`.
 
 ## What a lab holds
 
@@ -90,7 +89,7 @@ Fill in `lab.json` and `brief/`, then ask Claude Code in that folder to follow `
 | `data/sample-data.json` | The realistic data every artifact uses | Intake |
 | `stages/` | Every direction, capture, council, gate record and run file | The loop |
 | `log.md` | One row per run; how a new session resumes | The orchestrator |
-| `tools/`, `prompts/`, `workflows/`, `board/`, `RUNBOOK.md`, … | The engine | `lab.mjs upgrade` |
+| `tools/`, `prompts/`, `workflows/`, `board/`, `.claude/settings.json`, `RUNBOOK.md`, … | The engine | `lab.mjs upgrade` |
 
 `node tools/check.mjs` shows what's missing and the next step at any time.
 
@@ -134,6 +133,22 @@ Work spreads across every family that's on: F0 lenses and F1 builders take turns
 family whose picks agreed with yours at calibration, and councils keep seats from every family so
 the board can show each family's scores, where they split, and how much each favors its own work.
 
+## Isolation
+
+A lab designs from first principles, so its agents must not see the product, each other's work in a
+shared browser, or leave files outside the lab. Two things enforce that, not just the prompts:
+
+- **The guard.** `tools/guard.mjs` is a PreToolUse hook in the lab's `.claude/settings.json`. For
+  every subagent and workflow agent (never the orchestrator) it refuses reads and writes outside
+  the lab, writes to the brief, taste, seats, prompts and tools, and the shared browser, Chrome and
+  computer-use tools. Bash commands are checked for paths outside the lab. `lab.json` `guard` can
+  allow extra read paths or turn it off for one step. It loads only when Claude Code starts in the
+  lab folder. The other families' CLIs run in their own sandboxes instead.
+- **Agent types.** Judges, walkers and builders run as `design-lab:judge`, `design-lab:walker` and
+  `design-lab:builder` (`plugins/design-lab/agents/`). Their frontmatter sets their tools and model:
+  judges read and write but have no shell; walkers drive prototypes only through the lab's own
+  headless browser; none has a browser pane.
+
 ## Repository layout
 
 ```
@@ -141,8 +156,9 @@ the board can show each family's scores, where they split, and how much each fav
 plugins/design-lab/
   .claude-plugin/plugin.json
   skills/new|run|report/SKILL.md
+  agents/judge|walker|builder.md     agent types with their tools and model
   engine/
-    bin/lab.mjs                      init and upgrade a lab
+    bin/lab.mjs                      doctor, init and upgrade a lab
     template/                        copied into every lab
     library/                         seats and lenses copied at init
 test/smoke.mjs                       end-to-end test of the tools on a throwaway lab
