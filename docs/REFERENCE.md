@@ -82,7 +82,7 @@ Claude always runs: it orchestrates, and it does every step that needs a browser
 "families": { "claude": true, "codex": true, "gemini": true }
 ```
 
-`true` uses the built-in adapter (`codex`, `gemini`). An object overrides its fields, for example `"gemini": { "model": "<model id>", "concurrency": 2 }`, and `false` turns a family off. Any other CLI that can run one prompt headless can be a family. Give it:
+`true` uses the built-in adapter: `codex` runs the Codex CLI, and `gemini` runs Google's Antigravity CLI (`agy`) pinned to a Gemini model. Sign in to agy once by running `agy`. Its sandbox only limits shell commands, so each lab ships `.agents/hooks.json`, which runs the lab's guard before every agy tool call. An object overrides its fields, for example `"gemini": { "model": "<model id>", "concurrency": 2 }`, and `false` turns a family off. Any other CLI that can run one prompt headless can be a family. Give it:
 - a `command`;
 - the arguments for a read-only `judge` run, and for a `work` run that writes in its folder;
 - how it returns its answer.
@@ -101,7 +101,7 @@ A lab designs from first principles, so its agents must not see the product or e
   - the shared browser, Chrome and computer-use tools;
   - Bash commands that name paths outside the lab.
 
-  `lab.json` `guard` can allow extra read paths, or turn the guard off for one step. The guard loads only when Claude Code starts in the lab folder. The other families' CLIs run in their own sandboxes instead.
+  `lab.json` `guard` can allow extra read paths, or turn the guard off for one step. The guard loads only when Claude Code starts in the lab folder. Codex runs in its own sandbox. agy (the Gemini family) gets the same guard through the lab's `.agents/hooks.json`, and a judge there writes nothing.
 - **Agent types.** Judges, walkers and builders run as `design-lab:judge`, `design-lab:walker` and `design-lab:builder` (`plugins/design-lab/agents/`). Their frontmatter sets their tools and model:
   - judges read and write but have no shell;
   - walkers drive prototypes only through the lab's own headless browser;

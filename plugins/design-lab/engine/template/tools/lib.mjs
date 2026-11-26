@@ -46,6 +46,8 @@ export const SAMPLE_DATA = join(LAB, 'data/sample-data.json');
 //   version      arguments that print the version, to check the tool is installed
 //   concurrency  jobs at a time for this family (default 4)
 //   timeout_minutes  a job is stopped after this long (default 30)
+//   guard_hook   a file in the lab that must exist: the CLI's own hook that runs the lab's guard
+//   model_prefix the model id must start with this, so the family really is that model family
 export const ADAPTERS = {
   codex: {
     command: 'codex',
@@ -60,19 +62,29 @@ export const ADAPTERS = {
     model: 'gpt-6.2-astra',
   },
   gemini: {
-    command: 'gemini',
-    // Headless, the default approval mode denies every write and shell tool. yolo approves them, and
-    // --sandbox (Seatbelt on macOS, a container elsewhere) keeps writes inside the lab folder.
-    judge: ['--approval-mode', 'default', '--output-format', 'json', '{model_args}', '-p', '{prompt}'],
-    work: ['--approval-mode', 'yolo', '--sandbox', '--output-format', 'json', '{model_args}', '-p', '{prompt}'],
-    model_args: ['-m', '{model}'],
+    // The Gemini family runs through Google's Antigravity CLI (agy). Sign in once by running `agy`.
+    // agy's --sandbox only restricts shell commands, so the lab's .agents/hooks.json runs
+    // .agents/agy-guard.mjs before every tool call: no reads or writes outside the lab, and a judge
+    // (DESIGN_LAB_MODE=judge) writes nothing and runs no commands. Judges skip --mode plan, which
+    // can answer with a plan instead of the answer. agy also serves Claude and GPT models, so the
+    // model is pinned to a Gemini one: an unpinned family could quietly run Claude.
+    command: 'agy',
+    judge: ['-p', '{prompt}', '--output-format', 'json', '{model_args}'],
+    work: ['-p', '{prompt}', '--mode', 'auto', '--sandbox', '--dangerously-skip-permissions', '--output-format', 'json', '{model_args}'],
+    model_args: ['--model', '{model}'],
     image_args: null,
     output: 'json:response',
     cwd: '{lab}',
     version: ['--version'],
-    model: null,
+    model: 'gemini-4-neon-high',
+    concurrency: 3,
+    guard_hook: '.agents/hooks.json',
+    model_prefix: 'gemini-',
   },
 };
+
+// "antigravity" is another name for the gemini adapter.
+ADAPTERS.antigravity = ADAPTERS.gemini;
 
 function normalizeFamilies(raw = {}) {
   const out = { claude: { name: 'claude', runner: 'workflow', browser: true } };

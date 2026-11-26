@@ -63,6 +63,8 @@ if (pw) {
 }
 for (const name of OTHER_FAMILIES) {
   const fam = FAMILIES[name];
+  if (fam.guard_hook) need(has(fam.guard_hook), `${name}'s guard hook is installed (${fam.guard_hook})`, `${fam.command}'s own sandbox doesn't keep its file tools inside the lab. Run the plugin's \`engine/bin/lab.mjs upgrade <lab>\` to add it.`);
+  if (fam.model_prefix) warn(String(fam.model ?? '').startsWith(fam.model_prefix), `${name} runs a ${fam.model_prefix}… model (${fam.model ?? 'the CLI default'})`, `${fam.command} also serves other families' models, so "${name}" could quietly run one of them and break the own-family measure. Set lab.json families.${name}.model to a ${fam.model_prefix}… model.`);
   const custom = !ADAPTERS[name];
   if (custom && !(fam.command && Array.isArray(fam.judge) && Array.isArray(fam.work))) {
     need(false, `lab.json families.${name} defines its command-line tool`, `"${name}" has no built-in adapter. Give it "command", "judge" and "work" (see tools/lib.mjs), or turn it off.`);

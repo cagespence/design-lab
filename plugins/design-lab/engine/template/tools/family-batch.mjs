@@ -66,7 +66,8 @@ async function runJob(job) {
   const capture = (fam.output ?? 'file') !== 'file';
   let stdout = '';
   let timedOut = false;
-  const child = spawn(fam.command, argv, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  // DESIGN_LAB_MODE tells a family's own guard hook (.agents/agy-guard.mjs) whether this is a judge.
+  const child = spawn(fam.command, argv, { cwd, env: { ...process.env, DESIGN_LAB_MODE: mode, DESIGN_LAB: LAB }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.on('data', (d) => { if (capture) stdout += d; log(d); });
   child.stderr.on('data', (d) => log(d));
   const timer = setTimeout(() => {

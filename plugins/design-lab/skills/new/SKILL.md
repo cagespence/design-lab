@@ -189,8 +189,13 @@ Fill every key (see RUNBOOK.md section 10) and remove every TODO.
 - **`design_system`:** a path to the product's tokens and primitive components, or `null`.
 - **`families`:**
   - Claude always runs.
-  - Check `codex --version` and `gemini --version`, and ask whether the owner uses another agent
-    CLI that runs one prompt headless.
+  - Check `codex --version` and `agy --version`, and ask whether the owner uses another agent
+    CLI that runs one prompt headless. The Gemini family runs through Google's Antigravity CLI
+    (`agy`), not the Gemini CLI. agy needs one interactive sign-in (run `agy` and log in with
+    Google); until then headless runs fail with "Authentication required".
+  - agy also serves Claude and GPT models, so the `gemini` family is pinned to a Gemini model
+    (`gemini-4-neon-high` by default; `agy models` lists them). Keep it a `gemini-…` model, or the
+    family quietly stops being Gemini.
   - Recommend turning on every one they have and are signed in to, and ask which model each uses.
   - A CLI without a built-in adapter needs `command`, `judge` and `work` (see `tools/lib.mjs`).
   - With Claude alone, councils can't measure own-family preference. Say so.

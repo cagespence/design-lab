@@ -35,7 +35,7 @@ const PLUGIN_JSON = join(ENGINE, '..', '.claude-plugin', 'plugin.json');
 const VERSION = existsSync(PLUGIN_JSON) ? JSON.parse(readFileSync(PLUGIN_JSON, 'utf8')).version : '0.0.0';
 
 // Paths (relative to the lab) that the engine owns. Everything else belongs to the lab.
-const ENGINE_OWNED = ['tools', 'workflows', 'prompts', 'board/index.html', 'rubrics/base.json', 'AGENTS.md', 'CLAUDE.md', 'RUNBOOK.md', 'PROCESS.md', 'data/README.md', '.gitignore', '.claude/settings.json'];
+const ENGINE_OWNED = ['tools', 'workflows', 'prompts', 'board/index.html', 'rubrics/base.json', 'AGENTS.md', 'CLAUDE.md', 'RUNBOOK.md', 'PROCESS.md', 'data/README.md', '.gitignore', '.claude/settings.json', '.agents'];
 
 const args = process.argv.slice(2);
 const has = (f) => { const i = args.indexOf(f); if (i < 0) return false; args.splice(i, 1); return true; };
@@ -145,7 +145,7 @@ if (cmd === 'version') {
   cpSync(join(LIBRARY, 'seats'), join(lab, 'seats'), { recursive: true, force: true });
   cpSync(join(LIBRARY, 'lenses.json'), join(lab, 'lenses.json'), { force: true });
   for (const d of ['stages/gates', 'stages/runs', 'calibration', 'board/build']) mkdirSync(join(lab, d), { recursive: true });
-  for (const f of ['tools/shoot.mjs', 'tools/check.mjs', 'tools/guard.mjs']) if (existsSync(join(lab, f))) execFileSync('chmod', ['+x', join(lab, f)]);
+  for (const f of ['tools/shoot.mjs', 'tools/check.mjs', 'tools/guard.mjs', '.agents/agy-guard.mjs']) if (existsSync(join(lab, f))) execFileSync('chmod', ['+x', join(lab, f)]);
   if (name) {
     const p = join(lab, 'lab.json');
     const cfg = JSON.parse(readFileSync(p, 'utf8'));

@@ -1,7 +1,7 @@
 // End-to-end test of the engine's tools on a throwaway lab. No agents run: the test writes the
 // files agents would write (directions, judge reports, walks, decisions) and checks that every
 // tool reads and writes them correctly. The lab runs three model families (Claude, Codex and
-// Gemini) against fake codex and gemini CLIs on PATH, then Claude alone.
+// Gemini) against fake codex and agy (Antigravity, the Gemini family's CLI) on PATH, then Claude alone.
 //
 //   node test/smoke.mjs [--keep]
 //
@@ -20,7 +20,7 @@ const keep = process.argv.includes('--keep');
 const ROOT = mkdtempSync(join(tmpdir(), 'design-lab-smoke-'));
 const LAB = join(ROOT, 'lab');
 const BIN = join(ROOT, 'bin');
-// Fake CLIs come first on PATH, so the real codex or gemini never runs.
+// Fake CLIs come first on PATH, so the real codex or agy never runs.
 const env = { ...process.env, PATH: `${BIN}:${process.env.PATH}`, PLAYWRIGHT_FROM: process.env.PLAYWRIGHT_FROM ?? join(REPO, 'test/package.json') };
 
 // A fake model CLI: logs each call to <BIN>/calls-<name>.jsonl and answers like the real one would.
@@ -35,14 +35,14 @@ fs.appendFileSync(path.join(__dirname, 'calls-${name}.jsonl'), JSON.stringify({ 
 let answer = 'done';
 const read = prompt.match(/Read the file (\\S+)\\. Reply/);
 const make = prompt.match(/Create the file (\\S+) holding exactly the word (\\S+)\\./);
-const writable = ${name === 'codex' ? "val('-s') === 'workspace-write'" : "val('--approval-mode') === 'yolo'"};
+const writable = ${name === 'codex' ? "val('-s') === 'workspace-write'" : "argv.includes('--dangerously-skip-permissions')"};
 if (read) answer = fs.readFileSync(read[1], 'utf8').trim();
 else if (make && writable) fs.writeFileSync(make[1], make[2]);
 else if (!writable) answer = JSON.stringify({ spec_check: 'fake', scores: {}, ranking: [], notes: {} });
 ${name === 'codex' ? "fs.writeFileSync(val('-o'), answer);" : "console.log(JSON.stringify({ response: answer, stats: {} }));"}
 `;
 mkdirSync(BIN, { recursive: true });
-for (const [n, body] of [['codex', FAKE('codex')], ['gemini', FAKE('gemini')],
+for (const [n, body] of [['codex', FAKE('codex')], ['agy', FAKE('agy')],
   ['slowcli', '#!/usr/bin/env node\nif (process.argv[2] === \'--version\') process.exit(0);\nsetTimeout(() => {}, 60000);\n'],
   ['echocli', '#!/usr/bin/env node\nif (process.argv[2] === \'--version\') process.exit(0);\nconsole.log(\'echo: \' + process.argv.slice(2).join(\' \').slice(0, 80));\n']]) {
   writeFileSync(join(BIN, n), body);
@@ -151,7 +151,7 @@ try {
   const balanced = (st) => Object.values(st).every((s) => FAMS.every((f) => s.council.filter((c) => c.family === f).length >= (s.council.length >= 6 ? 2 : 1)));
   ok(balanced(stages), 'every council seats every family (two each at six seats)', JSON.stringify(Object.fromEntries(Object.entries(stages).map(([k, v]) => [k, v.council.map((c) => c.family)]))));
   const check = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { allowFail: true }).stdout);
-  ok(check.setup.some((s) => s.ok && /codex CLI/.test(s.what)) && check.setup.some((s) => s.ok && /gemini CLI/.test(s.what)), 'check.mjs finds each family\'s CLI');
+  ok(check.setup.some((s) => s.ok && /codex CLI/.test(s.what)) && check.setup.some((s) => s.ok && /agy CLI/.test(s.what)) && check.setup.some((s) => s.ok && /gemini's guard hook/.test(s.what)), 'check.mjs finds each family\'s CLI');
   const blocking = check.setup.filter((s) => !s.ok && !s.warning);
   ok(!blocking.length, 'check.mjs finds no setup problems in the fixture', blocking.map((b) => b.what).join('; '));
   ok(check.next.step === 'scout', `check.mjs names the next step (${check.next.step})`);
@@ -468,7 +468,7 @@ try {
   ok(R('stages/F1/f0-01-document/builder.json').family === 'claude' && R('stages/F1/f0-03-table/builder.json').family === 'codex', 'F1 builders take turns across families');
 
   // ---------------------------------------------------------------- family-batch on fake CLIs
-  section('family-batch: fake codex and gemini CLIs');
+  section('family-batch: fake codex and agy CLIs');
   council('stages/F0/council-cli', 'F0', F0.map(([id]) => id));
   const cj = jobsOf('judge', 'stages/F0/council-cli');
   const cliSeats = R('stages/F0/council-cli/council.json').seats.filter((x) => x.family !== 'claude');
@@ -479,10 +479,10 @@ try {
   const codexSeat = cliSeats.find((x) => x.family === 'codex').seat;
   const geminiSeat = cliSeats.find((x) => x.family === 'gemini').seat;
   const ccAll = calls('codex').filter((c) => c.cwd.endsWith(`packs/${codexSeat}`));
-  const gcAll = calls('gemini').filter((c) => c.prompt.includes(`packs/${geminiSeat}/`));
+  const gcAll = calls('agy').filter((c) => c.prompt.includes(`packs/${geminiSeat}/`));
   const [cc, gc] = [ccAll.at(-1), gcAll.at(-1)];
   ok(cc && cc.argv.includes('read-only') && cc.argv.filter((a) => a === '-i').length === packImages(codexSeat) && packImages(codexSeat) > 0 && cc.argv.includes('gpt-6.2-astra'), `codex judges run read-only with every pack image attached (${packImages(codexSeat)}) and the default model`);
-  ok(gc && gc.argv.join(' ').includes('--approval-mode default') && !gc.argv.includes('-m') && gc.prompt.includes('The images for this task') && (gc.prompt.match(/\.png/g) ?? []).length === packImages(geminiSeat) && realpathSync(gc.cwd) === realpathSync(LAB), 'gemini judges run read-only from the lab, list the images in the prompt, and keep the CLI default model');
+  ok(gc && !gc.argv.includes('--dangerously-skip-permissions') && !gc.argv.includes('plan') && gc.argv.join(' ').includes('--model gemini-4-neon-high') && gc.prompt.includes('The images for this task') && (gc.prompt.match(/\.png/g) ?? []).length === packImages(geminiSeat) && realpathSync(gc.cwd) === realpathSync(LAB), 'gemini judges run through agy from the lab without write permission, list the images in the prompt, and pin a Gemini model');
   const again = node('tools/family-batch.mjs', 'stages/runs/judge-F0-council-cli.families.json').stdout;
   ok((again.match(/skipped/g) ?? []).length === 4, 'running the batch again skips finished jobs');
   for (const fam of ['codex', 'gemini']) {
@@ -491,7 +491,7 @@ try {
     node('tools/family-batch.mjs', '--one', fam, 'work', d, `${d}/.cli-final.md`, `Create the file ${join(LAB, d, 'ok.txt')} holding exactly the word hello. Then reply "done".`);
   }
   ok(readFileSync(join(LAB, 'stages/tmp/work-codex/ok.txt'), 'utf8') === 'hello' && calls('codex').at(-1).argv.includes('workspace-write'), 'a codex worker runs in workspace-write and writes in its folder');
-  ok(readFileSync(join(LAB, 'stages/tmp/work-gemini/ok.txt'), 'utf8') === 'hello' && calls('gemini').at(-1).argv.join(' ').includes('--approval-mode yolo --sandbox') && readFileSync(join(LAB, 'stages/tmp/work-gemini/.cli-final.md'), 'utf8') === 'done', 'a gemini worker runs sandboxed in yolo mode, and its JSON response is saved');
+  ok(readFileSync(join(LAB, 'stages/tmp/work-gemini/ok.txt'), 'utf8') === 'hello' && calls('agy').at(-1).argv.join(' ').includes('--sandbox --dangerously-skip-permissions') && readFileSync(join(LAB, 'stages/tmp/work-gemini/.cli-final.md'), 'utf8') === 'done', 'a gemini worker runs through agy sandboxed with permissions skipped (the guard hook limits it), and its JSON response is saved');
 
   // A custom CLI family, a timeout, and a family with no adapter.
   const famCfg = R('lab.json');
@@ -543,6 +543,14 @@ try {
   ok(denied(agentCall('Write', { file_path: join(tmpdir(), 'scratch.js') })) && denied(agentCall('Edit', { file_path: REAL + '/taste.md' })) && denied(agentCall('Write', { file_path: REAL + '/brief/spec.md' })), 'the guard refuses writes outside the lab and to orchestrator files');
   ok(denied(agentCall('mcp__Claude_Browser__navigate', {})) && denied(agentCall('mcp__claude-in-chrome__computer', {})) && !denied(agentCall('mcp__3689852d__search_screens', {})), 'the guard refuses shared browser tools, not other MCP tools');
   ok(denied(agentCall('Bash', { command: 'cat > /tmp/x.js <<EOF' })) && denied(agentCall('Bash', { command: 'ls ../../' })) && !denied(agentCall('Bash', { command: `node ${REAL}/tools/walker.mjs start s1 "file://${REAL}/stages/F2/x/app/index.html#s01-start" desktop stages/F2/x/walks/shots/s1` })), 'the guard reads Bash commands for paths outside the lab');
+  const agy = (mode, name, args) => { const r = spawnSync(process.execPath, ['agy-guard.mjs'], { cwd: join(LAB, '.agents'), env: { ...env, DESIGN_LAB_MODE: mode }, encoding: 'utf8', input: JSON.stringify({ hookEventName: 'PreToolUse', cwd: REAL, toolCall: { name, args } }) }); return JSON.parse(r.stdout).decision; };
+  ok(R('.agents/hooks.json')['lab-isolation-guard']?.PreToolUse?.[0]?.hooks?.[0]?.command === 'node ./agy-guard.mjs'
+    && agy('work', 'write_file', { Path: join(tmpdir(), 'x.txt'), Content: 'x' }) === 'deny'
+    && agy('work', 'write_file', { Path: REAL + '/stages/F0/x/a.md', Content: 'x' }) === 'allow'
+    && agy('work', 'run_command', { CommandLine: 'ls ../../' }) === 'deny'
+    && agy('judge', 'read_file', { Path: REAL + '/brief/spec.md' }) === 'allow'
+    && agy('judge', 'write_file', { Path: REAL + '/stages/F0/x/a.md', Content: 'x' }) === 'deny'
+    && agy('judge', 'run_command', { CommandLine: 'ls' }) === 'deny', 'the agy hook applies the guard to Gemini jobs, and keeps judges from writing or running commands');
   const dsDir = join(ROOT, 'ds-source');
   mkdirSync(dsDir, { recursive: true });
   const cfgDs = R('lab.json');
