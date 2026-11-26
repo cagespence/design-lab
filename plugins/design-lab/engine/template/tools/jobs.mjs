@@ -1,0 +1,267 @@
+// Turn one loop step into run files: Claude tasks for workflows/claude-batch.js (at most 10 per
+// file) and jobs for the other model families for tools/family-batch.mjs. Start the family file in
+// the background, then run the Claude files one at a time.
+//
+//   node tools/jobs.mjs scout [--collection <id>]
+//   node tools/jobs.mjs calibrate
+//   node tools/jobs.mjs generate-F0
+//   node tools/jobs.mjs judge <councilDir>
+//   node tools/jobs.mjs deliberate <councilDir>
+//   node tools/jobs.mjs chair <councilDir> --keep N
+//   node tools/jobs.mjs subtract <stage> <gateId>
+//   node tools/jobs.mjs build <F1|F2> <gateId> [--from <stage>]
+//   node tools/jobs.mjs combine <fromStage> <toStage> <gateId>   (reads stages/gates/<gateId>.mixes.json)
+//   node tools/jobs.mjs walks <stage> [--scenarios 1,2|all] [--viewports desktop,phone]
+//   node tools/jobs.mjs interrogate <stage>
+//   node tools/jobs.mjs reproduce <stage>
+//   node tools/jobs.mjs graft <stage> <gateId>
+//   node tools/jobs.mjs matrix <stage> <councilDir>
+//   node tools/jobs.mjs best-of <stage> <councilDir> --base <id>
+//   node tools/jobs.mjs port <id> --from <stage>                 (F3 round 0: the design system)
+//   node tools/jobs.mjs polish <id> --round N --council <dir>    (F3 round N)
+//
+// Work is spread across the families that are on in lab.json ("families"): F0 lenses and F1
+// builders take turns, judges sit on the family rubrics.mjs gave their seat, and second opinions
+// (static interrogation, graft critiques) go to a family other than Claude when one is on.
+// --family <name> moves every task of a step that the family can do to it, for example when Claude
+// usage runs high. Browser steps (walks, interrogate in the browser, reproduce, F2 builds) stay on
+// Claude, because the command-line families can't start a browser in their sandbox.
+//
+// Output: stages/runs/<name>.claude-<n>.json and stages/runs/<name>.families.json.
+import { existsSync, readdirSync } from 'node:fs';
+import { basename, join, relative, resolve } from 'node:path';
+import { CONFIG, FAMILIES, LAB, ensureDir, familyOr, nthFamily, nthOther, readJson, scenarios, writeJson } from './lib.mjs';
+
+const argv = process.argv.slice(2);
+const flag = (name, dflt = null) => { const i = argv.indexOf(name); if (i < 0) return dflt; const v = argv[i + 1]; argv.splice(i, 2); return v; };
+const collection = flag('--collection', CONFIG.references?.collection_id ?? null);
+const keep = flag('--keep', '3');
+const familyFlag = flag('--family');
+const scenarioFlag = flag('--scenarios');
+const viewportFlag = flag('--viewports');
+const fromFlag = flag('--from');
+const baseFlag = flag('--base');
+const roundFlag = flag('--round');
+const councilFlag = flag('--council');
+const [task, a1, a2, a3] = argv;
+const L = (p) => join(LAB, p);
+const RUNS = ensureDir(L('stages/runs'));
+const PREV = { F1: 'F0', F2: 'F1', F3: 'F2' };
+const NAME = CONFIG.name ?? 'the product';
+const NO_WRITE = 'You cannot write files in this sandbox. Return the JSON object as your final message and nothing else; the lab saves it to OUT_FILE for you.';
+const NO_WRITE_MD = 'You cannot write files in this sandbox. Return the markdown as your final message and nothing else; the lab saves it to OUT_FILE for you.';
+const cliPrompt = (promptFile, values, extra = '') => [
+  `You are one agent in a design lab at ${LAB}, designing ${NAME}. Read ${LAB}/AGENTS.md first and follow it. Then read ${LAB}/prompts/${promptFile} and follow it exactly.`,
+  '', 'Values for this task:', `LAB=${LAB}`, ...Object.entries(values).map(([k, v]) => `${k}=${v}`), '', extra,
+].join('\n');
+
+if (familyFlag && !FAMILIES[familyFlag]) throw new Error(`The ${familyFlag} family is not on in lab.json "families" (on: ${Object.keys(FAMILIES).join(', ')}).`);
+const pick = (dflt) => familyOr(familyFlag ?? dflt);
+
+const claude = [];
+const cli = [];
+let name = task;
+
+// A worker on another family writes only inside its folder; a judge there is read-only and returns
+// its output, which tools/family-batch.mjs saves to `out`.
+function push({ family, label, promptFile, values, schema, effort, dir, out, images, mode }) {
+  if (family !== 'claude') {
+    const m = mode ?? 'judge';
+    const extra = m === 'judge' ? (out.endsWith('.md') ? NO_WRITE_MD : NO_WRITE) : '';
+    cli.push({ family, mode: m, dir, out, images, label: `${label} (${family})`, prompt: cliPrompt(promptFile, values, extra) });
+  } else {
+    claude.push({ label, prompt_file: promptFile, values, ...(schema ? { schema } : {}), ...(effort ? { effort } : {}) });
+  }
+}
+
+function gateRecord(gateId) {
+  const p = L(`stages/gates/${gateId}.json`);
+  if (!existsSync(p)) throw new Error(`no ${gateId} record. Run tools/gate.mjs record first.`);
+  return readJson(p);
+}
+const kept = (g) => [...g.kept, ...g.nudged].map((d) => d.id);
+// Grafts the orchestrator assigned after a gate: { "<keptId>": [{ from, part, where }] }.
+const grafts = (gateId) => { const p = L(`stages/gates/${gateId}.grafts.json`); return existsSync(p) ? readJson(p) : {}; };
+// A command-line judge can't take 100+ images, so prototype reviews see only key and edge states.
+const keyImages = (dir, max = 24) => {
+  const manifest = join(dir, 'captures/manifest.json');
+  if (!existsSync(manifest)) return [];
+  const keys = new Set(readJson(join(dir, 'meta.json')).key_states ?? []);
+  return readJson(manifest).filter((c) => c.theme !== 'dark' && (keys.has(c.id) || c.id.includes('edge-'))).slice(0, max).map((c) => L(c.file));
+};
+const prototypes = (stage) => readdirSync(L(`stages/${stage}`)).filter((d) => existsSync(L(`stages/${stage}/${d}/app/index.html`)));
+const councilSlug = (dir) => relative(L('stages'), dir).replaceAll('/', '-');
+const fileUrl = (dir) => `file://${join(dir, 'app/index.html')}`;
+
+if (task === 'scout') {
+  const source = CONFIG.references?.source ?? 'web';
+  if (source === 'mobbin' && !collection) throw new Error('--collection <id> is required for Mobbin (create one with the Mobbin create_collection tool, then save it in lab.json references.collection_id)');
+  for (const area of readJson(L('references/areas.json')).areas) {
+    push({ family: 'claude', label: `scout ${area.id}`, promptFile: 'scout.md', values: { AREA: area.id, QUESTION: area.question, SOURCE: source, COLLECTION_ID: collection ?? 'none', INTENT: CONFIG.references?.intent ?? `Collect reference UI for designing ${NAME}.`, OUT_DIR: ensureDir(L(`references/${area.id}`)) } });
+  }
+} else if (task === 'calibrate') {
+  const seats = readdirSync(L('seats')).filter((f) => f.endsWith('.md') && !f.startsWith('_')).map((f) => f.replace('.md', ''));
+  ensureDir(L('calibration/judges'));
+  for (const seat of seats) {
+    for (const family of Object.keys(FAMILIES)) {
+      const out = L(`calibration/judges/${seat}-${family}.json`);
+      push({ family, label: `calibrate ${seat}`, promptFile: 'calibrate.md', schema: 'json', values: { SEAT: seat, PAIRS_FILE: L('calibration/pack/pairs.json'), OUT_FILE: out }, dir: L('calibration/pack'), out });
+    }
+  }
+} else if (task === 'generate-F0') {
+  // Lenses take turns across the families, unless a lens names a family that's on.
+  readJson(L('lenses.json')).lenses.forEach((lens, i) => {
+    const out = ensureDir(L(`stages/F0/${lens.id}`));
+    const family = pick(FAMILIES[lens.family] ? lens.family : nthFamily(i));
+    push({ family, label: `generate ${lens.id}`, promptFile: 'generate-F0.md', values: { DIRECTION_ID: lens.id, FAMILY: family, OUT_DIR: out }, mode: 'work', dir: out, out: join(out, '.cli-final.md') });
+  });
+} else if (task === 'judge' || task === 'deliberate') {
+  const councilDir = resolve(a1);
+  const council = readJson(join(councilDir, 'council.json'));
+  const round = task === 'judge' ? 'round1' : 'round2';
+  ensureDir(join(councilDir, round));
+  name = `${task}-${councilSlug(councilDir)}`;
+  for (const { seat, family } of council.seats) {
+    const pack = join(councilDir, 'packs', seat);
+    const out = join(councilDir, round, `${seat}.json`);
+    const values = task === 'judge'
+      ? { STAGE: council.stage, SEAT: seat, PACK_DIR: pack, OUT_FILE: out }
+      : { STAGE: council.stage, SEAT: seat, PACK_DIR: pack, MINE: join(councilDir, 'round1', `${seat}.json`), OTHERS_DIR: join(pack, 'others'), OUT_FILE: out };
+    push({ family: pick(family), label: `${task} ${seat}`, promptFile: `${task}.md`, values, schema: 'json', effort: 'high', dir: pack, out });
+  }
+} else if (task === 'chair') {
+  const councilDir = resolve(a1);
+  const council = readJson(join(councilDir, 'council.json'));
+  name = `chair-${councilSlug(councilDir)}`;
+  // On another family the chair runs as a worker in the council folder, so it can write chair.md and chair.json.
+  push({ family: pick('claude'), label: `chair ${council.stage}`, promptFile: 'chair.md', values: { STAGE: council.stage, COUNCIL_DIR: councilDir, KEEP: keep }, schema: 'json', effort: 'high', mode: 'work', dir: councilDir, out: join(councilDir, '.cli-chair.json') });
+} else if (task === 'subtract') {
+  const [stage, gateId] = [a1, a2];
+  name = `subtract-${stage}`;
+  for (const id of kept(gateRecord(gateId))) {
+    const dir = L(`stages/${stage}/${id}`);
+    push({ family: pick('claude'), label: `subtract ${id}`, promptFile: 'subtract.md', values: { DIRECTION_ID: id, DIR: dir, GATE_FILE: L(`stages/gates/${gateId}.json`) }, mode: 'work', dir, out: join(dir, '.cli-subtract.md') });
+  }
+} else if (task === 'build') {
+  const [stage, gateId] = [a1, a2];
+  if (!['F1', 'F2'].includes(stage)) throw new Error('build is for F1 or F2. F3 uses port and polish.');
+  name = `build-${stage}`;
+  const from = fromFlag ?? PREV[stage];
+  const g = grafts(gateId);
+  kept(gateRecord(gateId)).forEach((id, i) => {
+    const out = ensureDir(L(`stages/${stage}/${id}`));
+    // F1 builders take turns across the families. F2 builders check their work in a browser, so
+    // they default to Claude.
+    const family = pick(stage === 'F1' ? nthFamily(i) : 'claude');
+    writeJson(join(out, 'builder.json'), { stage, family });
+    push({ family, label: `build ${id}`, promptFile: `build-${stage}.md`, values: { DIRECTION_ID: id, FAMILY: family, IN_DIR: L(`stages/${from}/${id}`), GATE_FILE: L(`stages/gates/${gateId}.json`), GRAFTS: JSON.stringify(g[id] ?? []), OUT_DIR: out }, mode: 'work', dir: out, out: join(out, '.cli-final.md') });
+  });
+} else if (task === 'combine') {
+  // The owner asked to combine kept prototypes. stages/gates/<gateId>.mixes.json, written by the
+  // orchestrator from the owner's notes: [{ "id", "base", "thesis", "stance" }]. One builder per mix.
+  const [fromStage, toStage, gateId] = [a1, a2, a3];
+  name = `combine-${toStage}`;
+  const mixes = readJson(L(`stages/gates/${gateId}.mixes.json`));
+  const g = grafts(gateId);
+  const bases = [...new Set(mixes.map((m) => m.base))];
+  for (const mix of mixes) {
+    const out = ensureDir(L(`stages/${toStage}/${mix.id}`));
+    writeJson(join(out, 'builder.json'), { stage: toStage, family: 'claude', base: mix.base });
+    push({ family: 'claude', label: `combine ${mix.id}`, promptFile: 'build-mix.md', effort: 'high', values: {
+      MIX_ID: mix.id, BASE_ID: mix.base, BASE_DIR: L(`stages/${fromStage}/${mix.base}`),
+      OTHER_DIRS: bases.filter((b) => b !== mix.base).map((b) => L(`stages/${fromStage}/${b}`)).join(','),
+      THESIS: mix.thesis, STANCE: mix.stance ?? 'none', GRAFTS: JSON.stringify(g[mix.id] ?? g[mix.base] ?? []),
+      GATE_FILE: L(`stages/gates/${gateId}.json`), OUT_DIR: out,
+    } });
+  }
+} else if (task === 'walks') {
+  const stage = a1;
+  const plan = CONFIG.stages?.F2?.walks ?? { desktop: 'all', phone: 'all' };
+  const viewports = viewportFlag ? viewportFlag.split(',') : Object.keys(plan);
+  name = `walks-${stage}-${viewports.join('+')}`;
+  const all = scenarios().map((s) => s.n);
+  const listFor = (vp) => {
+    const want = scenarioFlag ?? plan[vp] ?? 'all';
+    return want === 'all' ? all : (Array.isArray(want) ? want : String(want).split(',').map(Number));
+  };
+  for (const id of prototypes(stage)) {
+    const dir = L(`stages/${stage}/${id}`);
+    for (const vp of viewports) for (const n of listFor(vp)) {
+      const nn = String(n).padStart(2, '0');
+      push({ family: 'claude', label: `walk ${id} s${nn} ${vp}`, promptFile: 'walker.md', effort: 'medium', schema: 'json', values: { DIRECTION_ID: id, URL: fileUrl(dir), SCENARIO: n, VIEWPORT: vp, SESSION: `${id}-s${nn}-${vp}`, OUT_FILE: join(dir, `walks/s${nn}-${vp}.json`) } });
+    }
+  }
+} else if (task === 'interrogate') {
+  const stage = a1;
+  name = `interrogate-${stage}`;
+  prototypes(stage).forEach((id, i) => {
+    const dir = L(`stages/${stage}/${id}`);
+    ensureDir(join(dir, 'interrogate'));
+    push({ family: 'claude', label: `interrogate ${id}`, promptFile: 'interrogate.md', schema: 'json', effort: 'high', values: { DIRECTION_ID: id, URL: fileUrl(dir), SESSION: `${id}-interrogate`, OUT_FILE: join(dir, 'interrogate/browser.json') } });
+    // The second, independent attempt reads the source, on a family other than Claude when one is
+    // on (they take turns across prototypes), else on a second Claude agent.
+    const out = join(dir, 'interrogate/static.json');
+    push({ family: pick(nthOther(i)), label: `interrogate-static ${id}`, promptFile: 'interrogate-static.md', schema: 'json', values: { DIRECTION_ID: id, DIR: dir, OUT_FILE: out }, dir, out, images: keyImages(dir) });
+  });
+} else if (task === 'reproduce') {
+  const stage = a1;
+  name = `reproduce-${stage}`;
+  for (const id of prototypes(stage)) {
+    const dir = L(`stages/${stage}/${id}`);
+    push({ family: 'claude', label: `reproduce ${id}`, promptFile: 'reproduce.md', schema: 'json', effort: 'medium', values: { DIRECTION_ID: id, DIR: dir, URL: fileUrl(dir), SESSION: `${id}-reproduce`, OUT_FILE: join(dir, 'interrogate/merged.json') } });
+  }
+} else if (task === 'graft') {
+  const [stage, gateId] = [a1, a2];
+  name = `graft-${stage}`;
+  const g = gateRecord(gateId);
+  const from = fromFlag ?? PREV[stage];
+  const dropped = g.scrapped.map((d) => L(`stages/${from}/${d.id}`)).join(',');
+  kept(g).forEach((id, i) => {
+    const dir = L(`stages/${stage}/${id}`);
+    const out = join(dir, 'graft-critique.md');
+    push({ family: pick(nthOther(i)), label: `graft ${id}`, promptFile: 'graft-critique.md', values: { DIRECTION_ID: id, DIR: dir, DROPPED: dropped || 'none', OUT_FILE: out }, dir, out, images: keyImages(dir) });
+  });
+} else if (task === 'matrix') {
+  // Every flow in the brief, the prototype that does it best, and the owner's and the council's take.
+  const [stage, councilArg] = [a1, a2];
+  name = `matrix-${stage}`;
+  const out = L(`stages/${stage}/flow-matrix`);
+  push({ family: pick('claude'), label: `flow matrix ${stage}`, promptFile: 'flow-matrix.md', effort: 'high', values: { STAGE_DIR: L(`stages/${stage}`), COUNCIL_DIR: resolve(councilArg), OUT_BASE: out }, mode: 'work', dir: L(`stages/${stage}`), out: L(`stages/${stage}/.cli-matrix.md`) });
+} else if (task === 'best-of') {
+  const [stage, councilArg] = [a1, a2];
+  if (!baseFlag) throw new Error('--base <prototype id> is required');
+  name = `best-of-${stage}`;
+  const out = ensureDir(L(`stages/best-of/best-of-${stage}`));
+  const sources = prototypes(stage).map((id) => L(`stages/${stage}/${id}`));
+  push({ family: 'claude', label: `best-of ${stage}`, promptFile: 'build-best-of.md', effort: 'high', values: { BASE_DIR: L(`stages/${stage}/${baseFlag}`), SOURCE_DIRS: sources.join(','), MATRIX: L(`stages/${stage}/flow-matrix.json`), CHAIR: join(resolve(councilArg), 'chair.md'), OUT_DIR: out } });
+} else if (task === 'port') {
+  const id = a1;
+  if (!fromFlag) throw new Error('--from <stage> is required (the stage holding the chosen prototype)');
+  name = `port-${id}`;
+  const out = ensureDir(L(`stages/F3/${id}/r0`));
+  push({ family: 'claude', label: `port ${id}`, promptFile: 'build-F3.md', effort: 'high', values: { DIRECTION_ID: id, IN_DIR: L(`stages/${fromFlag}/${id}`), DS_DIR: L('stages/F3/ds'), ROUND_ID: `${id}-r0`, OUT_DIR: out } });
+} else if (task === 'polish') {
+  const id = a1;
+  const n = Number(roundFlag);
+  if (!n || !councilFlag) throw new Error('--round N (1 or more) and --council <dir of the last round> are required');
+  name = `polish-${id}-r${n}`;
+  const out = ensureDir(L(`stages/F3/${id}/r${n}`));
+  push({ family: pick('claude'), label: `polish ${id} r${n}`, promptFile: 'polish-F3.md', effort: 'high', values: { DIRECTION_ID: id, IN_DIR: L(`stages/F3/${id}/r${n - 1}`), COUNCIL_DIR: resolve(councilFlag), DS_DIR: L('stages/F3/ds'), ROUND_ID: `${id}-r${n}`, OUT_DIR: out }, mode: 'work', dir: out, out: join(out, '.cli-final.md') });
+} else {
+  console.error('usage: see the header of tools/jobs.mjs');
+  process.exit(2);
+}
+
+const files = [];
+for (let i = 0; i < claude.length; i += 10) {
+  const tasks = claude.slice(i, i + 10);
+  const f = join(RUNS, `${name}.claude-${i / 10 + 1}.json`);
+  // `count` lets the workflow refuse a run whose task list was cut short on the way in.
+  writeJson(f, { lab: LAB, run: `${name} ${i / 10 + 1}`, count: tasks.length, tasks });
+  files.push(f);
+}
+if (cli.length) writeJson(join(RUNS, `${name}.families.json`), cli);
+const perFamily = Object.entries(cli.reduce((m, j) => ({ ...m, [j.family]: (m[j.family] ?? 0) + 1 }), {})).map(([f, n]) => `${n} ${f}`);
+console.log(`${name}: ${claude.length} Claude task(s) in ${files.length} run file(s)${cli.length ? `, ${perFamily.join(', ')} job(s)` : ''}.`);
+if (cli.length) console.log(`  1. Bash, in the background:  node tools/family-batch.mjs stages/runs/${basename(name)}.families.json`);
+for (const [i, f] of files.entries()) console.log(`  ${cli.length ? i + 2 : i + 1}. Workflow  scriptPath=${LAB}/workflows/claude-batch.js  args=<the JSON in ${relative(LAB, f)}>`);

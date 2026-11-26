@@ -1,0 +1,656 @@
+<title>Design Lab Gate</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Instrument+Sans:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one review column of ranked direction cards, with a sticky tally that turns into the submit bar. */
+:root {
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --sunken: #eceef2;
+  --line: #d7dae1;
+  --ink: #15171c;
+  --muted: #5d6270;
+  --accent: #2346b8;
+  --accent-soft: #e4e9fa;
+  --keep: #1d6b45;
+  --keep-soft: #e1f2e8;
+  --nudge: #8a5a00;
+  --nudge-soft: #fbefd6;
+  --scrap: #a3271f;
+  --scrap-soft: #f8e1df;
+  --fam-0: #9a4f2a;
+  --fam-1: #2a6f8a;
+  --fam-2: #5b6b1f;
+  --fam-3: #7a3f8f;
+  --display: "Instrument Sans", "Inter", system-ui, sans-serif;
+  --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111318; --surface: #1a1d24; --sunken: #22262f; --line: #323744; --ink: #eceef3; --muted: #a2a8b6;
+    --accent: #8ea6ff; --accent-soft: #252e4d; --keep: #6fd29d; --keep-soft: #173327; --nudge: #f0bd5c; --nudge-soft: #3a2d12;
+    --scrap: #f08a82; --scrap-soft: #3d1c1a; --fam-0: #e59b72; --fam-1: #7cc4e0; --fam-2: #b9cc6e; --fam-3: #d3a2e6; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111318; --surface: #1a1d24; --sunken: #22262f; --line: #323744; --ink: #eceef3; --muted: #a2a8b6;
+  --accent: #8ea6ff; --accent-soft: #252e4d; --keep: #6fd29d; --keep-soft: #173327; --nudge: #f0bd5c; --nudge-soft: #3a2d12;
+  --scrap: #f08a82; --scrap-soft: #3d1c1a; --fam-0: #e59b72; --fam-1: #7cc4e0; --fam-2: #b9cc6e; --fam-3: #d3a2e6; color-scheme: dark;
+}
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+.wrap { max-width: 1080px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 24px 120px; display: grid; gap: 20px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 28px; line-height: 1.15; }
+h2 { font-size: 20px; }
+h3 { font-size: 15px; }
+.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.muted { color: var(--muted); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+header.top { display: grid; gap: 8px; }
+.intro { max-width: 68ch; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; display: grid; gap: 10px; min-width: 0; }
+details > summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 8px; }
+details > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+details[open] > summary::before { transform: rotate(90deg); }
+.md { min-width: 0; overflow-wrap: anywhere; }
+.md h1, .md h2, .md h3 { font-size: 15px; margin: 14px 0 4px; }
+.md p { margin: 6px 0; max-width: 72ch; }
+.md ul { margin: 6px 0; padding-left: 20px; }
+.md .tbl { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 13px; }
+.md td, .md th { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.questions { list-style: none; padding: 0; margin: 0; display: grid; gap: 18px; }
+.questions li { display: grid; gap: 8px; }
+.questions p { margin: 0; }
+.questions .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.links { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.links a { color: var(--accent, inherit); }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.chip { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.cards { display: grid; gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); display: grid; grid-template-columns: 4px 1fr; overflow: hidden; }
+.card .stripe { background: var(--line); }
+.card[data-verdict="keep"] .stripe { background: var(--keep); }
+.card[data-verdict="nudge"] .stripe { background: var(--nudge); }
+.card[data-verdict="scrap"] .stripe { background: var(--scrap); }
+.card[data-verdict="scrap"] .body { opacity: .78; }
+.card .body { padding: 16px 18px; display: grid; gap: 12px; min-width: 0; }
+.head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.rank { font: 600 13px/1 var(--mono); color: var(--muted); }
+.fam { font: 500 11px/1 var(--mono); text-transform: uppercase; letter-spacing: .05em; padding: 3px 6px; border-radius: 4px; border: 1px solid currentColor; }
+.fam[data-i="0"] { color: var(--fam-0); } .fam[data-i="1"] { color: var(--fam-1); } .fam[data-i="2"] { color: var(--fam-2); } .fam[data-i="3"] { color: var(--fam-3); }
+.flag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--nudge-soft); color: var(--nudge); }
+.scores { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; }
+.scores div { display: grid; gap: 2px; }
+.scores b { font: 500 18px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+.gallery { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x proximity; }
+.gallery button { flex: 0 0 auto; border: 1px solid var(--line); border-radius: 6px; padding: 0; background: var(--sunken); cursor: zoom-in; scroll-snap-align: start; max-width: 100%; }
+.gallery img { display: block; height: 180px; width: auto; max-width: none; border-radius: 6px; }
+.lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.lists ul { margin: 4px 0 0; padding-left: 18px; font-size: 14px; }
+.decide { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.seg button { font: inherit; font-weight: 500; border: 0; background: var(--surface); color: var(--ink); padding: 7px 16px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"][data-v="keep"] { background: var(--keep-soft); color: var(--keep); }
+.seg button[aria-pressed="true"][data-v="nudge"] { background: var(--nudge-soft); color: var(--nudge); }
+.seg button[aria-pressed="true"][data-v="scrap"] { background: var(--scrap-soft); color: var(--scrap); }
+.seg button[aria-pressed="true"][data-v="a"], .seg button[aria-pressed="true"][data-v="b"] { background: var(--accent-soft); color: var(--accent); }
+.seg button:disabled { cursor: not-allowed; opacity: .6; }
+textarea { font: inherit; font-size: 14px; width: 100%; min-height: 64px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); color: var(--ink); }
+.saved { font-size: 12px; color: var(--muted); min-height: 1em; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pair figure { margin: 0; display: grid; gap: 6px; min-width: 0; }
+.pair figure button { border: 1px solid var(--line); border-radius: 6px; padding: 0; background: var(--sunken); cursor: zoom-in; }
+.pair img { display: block; width: 100%; height: 240px; object-fit: contain; }
+.bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); z-index: 5; }
+.bar .in { max-width: 1080px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.tally { display: flex; gap: 14px; font-size: 14px; flex-wrap: wrap; }
+.tally span b { font-family: var(--mono); }
+.primary { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 9px 18px; background: var(--accent); color: var(--surface); cursor: pointer; }
+.primary:disabled { opacity: .5; cursor: not-allowed; }
+.notice { border: 1px solid var(--line); border-left: 4px solid var(--nudge); background: var(--surface); border-radius: 8px; padding: 10px 14px; }
+dialog#zoom { border: 0; padding: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: #0d0f13; color: #f2f3f5; }
+dialog#zoom::backdrop { background: rgb(0 0 0 / .8); }
+.vw { display: grid; grid-template-rows: auto auto 1fr auto; height: 100%; }
+.vw-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px max(16px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid #2a2e37; }
+.vw-title { flex: 1 1 260px; min-width: 0; font-size: 14px; }
+.vw-title b { font-family: var(--display); font-size: 15px; }
+.vw-top button, .vw-steps button { font: inherit; font-size: 14px; min-width: 40px; min-height: 40px; padding: 6px 12px; border-radius: 8px; border: 1px solid #3a3f4b; background: #1b1e25; color: #f2f3f5; cursor: pointer; }
+.vw-top button:disabled { opacity: .4; cursor: default; }
+.vw-cap { margin: 0; padding: 8px max(16px, env(safe-area-inset-left, 0px)); font-size: 14px; line-height: 1.45; max-height: 6.2em; overflow-y: auto; color: #d6d9df; border-bottom: 1px solid #2a2e37; }
+.vw-stage { overflow: auto; display: grid; place-items: start; min-height: 0; padding: 12px; touch-action: pan-x pan-y pinch-zoom; }
+.vw-stage img { display: block; margin: auto; background: #fff; border-radius: 4px; cursor: zoom-in; }
+.vw-stage img { max-width: none; max-height: none; height: auto; }
+.vw-stage.zoomed img { cursor: zoom-out; }
+.vw-steps { display: flex; gap: 6px; overflow-x: auto; padding: 8px max(16px, env(safe-area-inset-left, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid #2a2e37; }
+.vw-steps button { flex: 0 0 auto; font: 500 13px/1 var(--mono); }
+.vw-steps button[aria-current="true"] { background: #f2f3f5; color: #0d0f13; border-color: #f2f3f5; }
+.proto { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.proto button { font: inherit; font-weight: 600; border: 1px solid var(--accent); border-radius: 8px; padding: 6px 14px; background: transparent; color: var(--accent); cursor: pointer; }
+dialog#proto { border: 0; padding: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: #0d0f13; color: #f2f3f5; }
+dialog#proto::backdrop { background: rgb(0 0 0 / .8); }
+.pv { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; }
+.pv-top .vw-title { flex: 0 1 auto; margin-right: 8px; }
+.pv-top select { font: inherit; font-size: 14px; min-height: 40px; flex: 1 1 auto; min-width: 0; max-width: 560px; padding: 6px 8px; border-radius: 8px; border: 1px solid #3a3f4b; background: #1b1e25; color: #f2f3f5; }
+.pv-top label { display: flex; gap: 6px; align-items: center; font-size: 14px; min-width: 0; flex: 1 1 240px; }
+.vw-top button[aria-pressed="true"] { background: #f2f3f5; color: #0d0f13; border-color: #f2f3f5; }
+.pv-stage { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; padding: 8px; position: relative; }
+.pv-stage iframe { width: 100%; height: 100%; border: 0; border-radius: 4px; background: #fff; }
+.pv-stage.phone iframe { width: min(390px, 100%); }
+.pv-msg { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 16px; text-align: center; font-size: 14px; color: #d6d9df; pointer-events: none; }
+.pv-msg:empty { display: none; }
+@media (max-width: 640px) {
+  .pv-top label { flex-basis: 100%; order: 1; }
+  #pvDesk, #pvPhone { display: none; }
+  .pv-stage { padding: 0; }
+  .pv-stage.phone iframe { width: 100%; }
+}
+.gallery .tile { display: grid; gap: 4px; flex: 0 0 auto; }
+.gallery .tile span { font-size: 12px; line-height: 1.35; color: var(--muted); width: 0; min-width: 100%; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 640px) { h1 { font-size: 23px; } .gallery img { height: 140px; } .pair { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <span class="eyebrow" id="stage">Design lab</span>
+    <h1 id="title">Loading the gate…</h1>
+    <p class="intro muted" id="intro">The council's results load from this page's data.</p>
+  </header>
+  <div id="notice" class="notice" hidden></div>
+  <section class="panel" id="chairPanel" hidden>
+    <details>
+      <summary>Council chair's summary</summary>
+      <div class="md" id="chair"></div>
+    </details>
+  </section>
+  <section class="panel" id="qPanel" hidden>
+    <h2>Questions for you</h2>
+    <p class="muted">Answer in your own words, or pick "You decide" or "Explore both". Answers save as you type and go to the loop with your decisions.</p>
+    <ul class="questions" id="questions"></ul>
+  </section>
+  <div class="toolbar" id="filters" role="group" aria-label="Show">
+    <button class="chip" data-f="all" aria-pressed="true">All</button>
+    <button class="chip" data-f="open" aria-pressed="false">Undecided</button>
+    <button class="chip" data-f="keep" aria-pressed="false">Kept</button>
+    <button class="chip" data-f="scrap" aria-pressed="false">Scrapped</button>
+  </div>
+  <section class="cards" id="cards" aria-live="polite"></section>
+  <section class="panel" id="overallPanel" hidden>
+    <label for="overall"><h3>Anything else for the next stage?</h3></label>
+    <textarea id="overall" placeholder="Directions to push everyone toward, things you want less of, grafts across directions…"></textarea>
+    <div class="saved" id="overallSaved"></div>
+  </section>
+</div>
+
+<div class="bar" id="bar" hidden>
+  <div class="in">
+    <div class="tally" id="tally"></div>
+    <button class="primary" id="submit" disabled>Send decisions to the loop</button>
+  </div>
+</div>
+
+<dialog id="zoom" aria-label="Frame viewer">
+  <div class="vw">
+    <div class="vw-top">
+      <div class="vw-title" id="vwTitle"></div>
+      <button type="button" id="vwPrev" aria-label="Previous frame">←</button>
+      <button type="button" id="vwNext" aria-label="Next frame">→</button>
+      <button type="button" id="vwOut" aria-label="Zoom out">−</button>
+      <button type="button" id="vwFit">Fit</button>
+      <button type="button" id="vwIn" aria-label="Zoom in">+</button>
+      <button type="button" id="vwClose">Close</button>
+    </div>
+    <p class="vw-cap" id="vwCap"></p>
+    <div class="vw-stage" id="vwStage"><img id="zoomImg" alt=""></div>
+    <div class="vw-steps" id="vwSteps"></div>
+  </div>
+</dialog>
+
+<dialog id="proto" aria-label="Prototype">
+  <div class="pv">
+    <div class="vw-top pv-top">
+      <div class="vw-title" id="pvTitle"></div>
+      <label>Start at <select id="pvStart"></select></label>
+      <button type="button" id="pvDesk" aria-pressed="true">Desktop</button>
+      <button type="button" id="pvPhone" aria-pressed="false">Phone</button>
+      <button type="button" id="pvTheme" aria-pressed="true">Dark</button>
+      <button type="button" id="pvRestart">Restart</button>
+      <button type="button" id="pvClose">Close</button>
+    </div>
+    <div class="pv-stage" id="pvStage"><iframe id="pvFrame" title="Prototype"></iframe><p class="pv-msg" id="pvMsg"></p></div>
+  </div>
+</dialog>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const state = { gate: null, decisions: {}, submitted: null, filter: 'all', db: null, canWrite: false };
+const timers = {};
+
+function md(text) {
+  const lines = String(text ?? '').split('\n');
+  const out = [];
+  let list = null, table = null;
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`(.+?)`/g, '<code>$1</code>');
+  const flush = () => {
+    if (list) { out.push(`<ul>${list.map((l) => `<li>${inline(l)}</li>`).join('')}</ul>`); list = null; }
+    if (table) { out.push(`<div class="tbl"><table>${table.filter((r) => !/^[\s|:-]+$/.test(r)).map((r) => `<tr>${r.split('|').slice(1, -1).map((c) => `<td>${inline(c.trim())}</td>`).join('')}</tr>`).join('')}</table></div>`); table = null; }
+  };
+  for (const line of lines) {
+    if (/^\s*[-*] /.test(line)) { if (table) flush(); (list ??= []).push(line.replace(/^\s*[-*] /, '')); continue; }
+    if (/^\s*\|/.test(line)) { if (list) flush(); (table ??= []).push(line.trim()); continue; }
+    flush();
+    const h = line.match(/^(#{1,4})\s+(.*)/);
+    if (h) out.push(`<h3>${inline(h[2])}</h3>`);
+    else if (/^\d+\.\s/.test(line)) out.push(`<p>${inline(line)}</p>`);
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  flush();
+  return out.join('');
+}
+
+// Frame viewer: steps through a direction's frames (or a single image), with fit and zoom levels.
+const vw = { frames: [], i: 0, name: '', z: 0 };
+const ZOOMS = [0, 1, 1.5, 2, 3];
+function openViewer(frames, i, name) {
+  Object.assign(vw, { frames, i, name, z: 0 });
+  if (!$('#zoom').open) $('#zoom').showModal();
+  showFrame();
+}
+function zoom(src, cap) { openViewer([{ src, caption: cap }], 0, ''); }
+function applyZoom(anchor) {
+  const img = $('#zoomImg'), stage = $('#vwStage');
+  const z = ZOOMS[vw.z];
+  const before = anchor && img.getBoundingClientRect();
+  stage.classList.toggle('zoomed', z > 0);
+  // Fit is computed from the stage's real size: a CSS percentage height doesn't resolve in this grid.
+  const pad = 24;
+  const fit = img.naturalWidth ? Math.min(1, (stage.clientWidth - pad) / img.naturalWidth, (stage.clientHeight - pad) / img.naturalHeight) : 1;
+  const scale = z > 0 ? z : fit;
+  if (img.naturalWidth && stage.clientHeight > pad) img.style.width = `${Math.max(1, Math.floor(img.naturalWidth * scale))}px`;
+  $('#vwFit').textContent = z > 0 ? `${Math.round(z * 100)}%` : `Fit · ${Math.round(fit * 100)}%`;
+  $('#vwOut').disabled = vw.z === 0;
+  $('#vwIn').disabled = vw.z === ZOOMS.length - 1;
+  if (anchor && before && z > 0) {
+    const fx = (anchor.x - before.left) / before.width, fy = (anchor.y - before.top) / before.height;
+    const r = img.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+    stage.scrollLeft += r.left + fx * r.width - (sr.left + sr.width / 2);
+    stage.scrollTop += r.top + fy * r.height - (sr.top + sr.height / 2);
+  } else { stage.scrollTop = 0; stage.scrollLeft = 0; }
+}
+function showFrame() {
+  const f = vw.frames[vw.i];
+  const img = $('#zoomImg');
+  img.onload = () => applyZoom();
+  img.src = f.src; img.alt = f.caption || '';
+  const sameGroup = vw.frames.map((x, k) => [x, k]).filter(([x]) => x.group && x.group === f.group);
+  const step = sameGroup.findIndex(([, k]) => k === vw.i) + 1;
+  $('#vwTitle').innerHTML = f.group
+    ? `<b>${esc(vw.name)}</b> · ${esc(f.group)}<br><span style="color:#a7acb8">Frame ${step} of ${sameGroup.length} · ${esc(f.viewport ?? '')}</span>`
+    : `<b>${esc(vw.name || 'Image')}</b>`;
+  $('#vwCap').textContent = f.caption || '';
+  $('#vwCap').hidden = !f.caption;
+  $('#vwPrev').disabled = vw.i === 0;
+  $('#vwNext').disabled = vw.i === vw.frames.length - 1;
+  $('#vwPrev').hidden = $('#vwNext').hidden = vw.frames.length < 2;
+  $('#vwSteps').innerHTML = sameGroup.length > 1
+    ? sameGroup.map(([x, k], n) => `<button type="button" data-k="${k}" aria-current="${k === vw.i}" title="${esc(x.viewport ?? '')}">${n + 1}${x.viewport === 'phone' ? ' ▯' : ''}</button>`).join('')
+    : '';
+  $('#vwSteps').hidden = sameGroup.length < 2;
+  $('#vwSteps [aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  applyZoom();
+}
+const go = (d) => { const n = vw.i + d; if (n >= 0 && n < vw.frames.length) { vw.i = n; vw.z = 0; showFrame(); } };
+const setZoom = (z, anchor) => { vw.z = Math.max(0, Math.min(ZOOMS.length - 1, z)); applyZoom(anchor); };
+addEventListener('resize', () => { if ($('#zoom').open && vw.z === 0) applyZoom(); });
+$('#vwPrev').addEventListener('click', () => go(-1));
+$('#vwNext').addEventListener('click', () => go(1));
+$('#vwIn').addEventListener('click', () => setZoom(vw.z + 1));
+$('#vwOut').addEventListener('click', () => setZoom(vw.z - 1));
+$('#vwFit').addEventListener('click', () => setZoom(vw.z === 0 ? 1 : 0));
+$('#vwClose').addEventListener('click', () => $('#zoom').close());
+$('#vwSteps').addEventListener('click', (e) => { const b = e.target.closest('button[data-k]'); if (b) { vw.i = Number(b.dataset.k); vw.z = 0; showFrame(); } });
+$('#zoomImg').addEventListener('click', (e) => setZoom(vw.z === 0 ? 1 : 0, { x: e.clientX, y: e.clientY }));
+$('#zoom').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight') { e.preventDefault(); go(1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+  else if (e.key === '+' || e.key === '=') setZoom(vw.z + 1);
+  else if (e.key === '-') setZoom(vw.z - 1);
+  else if (e.key === '0') setZoom(0);
+});
+let touchX = null;
+$('#vwStage').addEventListener('touchstart', (e) => { touchX = e.touches.length === 1 && vw.z === 0 ? e.touches[0].clientX : null; }, { passive: true });
+$('#vwStage').addEventListener('touchend', (e) => {
+  if (touchX == null) return;
+  const dx = e.changedTouches[0].clientX - touchX; touchX = null;
+  if (Math.abs(dx) > 60) go(dx < 0 ? 1 : -1);
+}, { passive: true });
+
+const key = (item) => `${state.gate.gate_id}__${item}`;
+
+const famName = (x) => x[0].toUpperCase() + x.slice(1);
+const famIndex = (x) => { const i = (state.gate.families ?? []).indexOf(x); return i < 0 ? 3 : i % 4; };
+
+function directionCard(d, i) {
+  const dec = state.decisions[d.id] ?? {};
+  const s = d.scores ?? {};
+  const f = (v) => (v == null ? '–' : Number(v).toFixed(1));
+  const fams = state.gate.families ?? [];
+  const byFamily = s.by_family ?? {};
+  const imgs = (d.images ?? []).map((im) => im.start != null && d.frames
+    ? `<div class="tile"><button type="button" data-dir="${esc(d.id)}" data-start="${im.start}"><img loading="lazy" src="${esc(im.src)}" alt="${esc(im.caption)}"></button><span>${esc(im.caption)}</span></div>`
+    : `<button type="button" data-src="${esc(im.src)}" data-cap="${esc(im.caption)}"><img loading="lazy" src="${esc(im.src)}" alt="${esc(im.caption)}"></button>`).join('');
+  const problems = (d.top_problems ?? []).map((p) => `<li>${esc(p)}</li>`).join('');
+  const strengths = (d.strengths ?? []).map((p) => `<li>${esc(p)}</li>`).join('');
+  const verdict = dec.verdict ?? '';
+  const noteLabel = verdict === 'scrap' ? 'Anything worth grafting from it? Name the part.' : verdict === 'nudge' ? 'What should change at the next stage?' : 'Note for the builder (optional)';
+  return `<article class="card" data-id="${esc(d.id)}" data-verdict="${verdict}">
+    <div class="stripe" aria-hidden="true"></div>
+    <div class="body">
+      <div class="head">
+        <span class="rank">#${i + 1}</span>
+        <h2>${esc(d.name)}</h2>
+        ${d.family ? `<span class="fam" data-i="${famIndex(d.family)}">${esc(d.family)}</span>` : ''}
+        ${d.split?.ranks ? `<span class="flag" title="Two model families' seats rank this direction 2 or more places apart.">Split: ${Object.entries(d.split.ranks).map(([k, r]) => `${esc(famName(k))} #${r}`).join(', ')}</span>` : ''}
+        ${d.tie_with_above ? `<span class="flag" title="The score gap to #${i} is smaller than the noise between two independent councils (${f(state.gate.noise_floor)}). Treat the order as a tie.">Tie with #${i}</span>` : ''}
+        ${d.recommended ? `<span class="flag" style="background:var(--keep-soft);color:var(--keep)">Chair recommends</span>` : ''}
+      </div>
+      <p>${esc(d.one_liner)}</p>
+      <div class="scores">
+        <div><span class="muted">Overall</span><b>${f(s.overall)}</b></div>
+        ${d.family && s.cross != null ? `<div title="Scores from the seats of the model families that did not build this direction. Judges favor their own family's work."><span class="muted">${fams.length > 2 ? 'Other families' : 'Other family'}</span><b>${f(s.cross)}</b></div>` : ''}
+        ${fams.length > 1 ? fams.map((x) => `<div><span class="muted">${esc(famName(x))} seats</span><b>${f(byFamily[x])}</b></div>`).join('') : ''}
+        <div><span class="muted">Concepts</span><b>${s.concept_count ?? '–'}</b></div>
+      </div>
+      ${d.prototype || d.artifact_url ? `<p class="proto links">${d.prototype ? `<button type="button" data-proto="${esc(d.id)}">Open the prototype</button>` : ''}${d.artifact_url ? `<a href="${esc(d.artifact_url)}" target="_blank" rel="noopener">Open as its own page</a>` : ''} <span class="muted">Click through it yourself at any viewport. Pick a scenario to start from.</span></p>` : ''}
+      ${imgs ? `<div class="gallery">${imgs}</div>` : ''}
+      ${d.summary ? `<p class="muted">${esc(d.summary)}</p>` : ''}
+      <div class="lists">
+        ${strengths ? `<div><h3>Strengths</h3><ul>${strengths}</ul></div>` : ''}
+        ${problems ? `<div><h3>Top problems</h3><ul>${problems}</ul></div>` : ''}
+      </div>
+      ${d.thesis ? `<details><summary>Read the thesis</summary><div class="md">${md(d.thesis)}</div></details>` : ''}
+      <div class="decide">
+        <div class="seg" role="group" aria-label="Decision for ${esc(d.name)}">
+          ${['keep', 'nudge', 'scrap'].map((v) => `<button type="button" data-v="${v}" aria-pressed="${verdict === v}" ${state.canWrite ? '' : 'disabled'}>${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}
+        </div>
+        <label class="muted" for="note-${esc(d.id)}">${noteLabel}</label>
+        <textarea id="note-${esc(d.id)}" ${state.canWrite ? '' : 'disabled'}>${esc(dec.note ?? '')}</textarea>
+        <div class="saved" aria-live="polite"></div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function pairCard(p, i) {
+  const dec = state.decisions[p.id] ?? {};
+  const fig = (side) => `<figure><button type="button" data-src="${esc(p[side].src)}" data-cap="${esc(p[side].caption)}"><img loading="lazy" src="${esc(p[side].src)}" alt="${esc(p[side].caption)}"></button><figcaption class="muted">${side.toUpperCase()}: ${esc(p[side].caption)}</figcaption></figure>`;
+  return `<article class="card" data-id="${esc(p.id)}" data-verdict="${dec.pick ? 'keep' : ''}">
+    <div class="stripe" aria-hidden="true"></div>
+    <div class="body">
+      <div class="head"><span class="rank">Pair ${i + 1}</span><h2>${esc(p.question)}</h2></div>
+      <div class="pair">${fig('a')}${fig('b')}</div>
+      <div class="decide">
+        <div class="seg" role="group" aria-label="Your pick">
+          ${['a', 'b'].map((v) => `<button type="button" data-v="${v}" aria-pressed="${dec.pick === v}" ${state.canWrite ? '' : 'disabled'}>${v.toUpperCase()} is better</button>`).join('')}
+        </div>
+        <label class="muted" for="note-${esc(p.id)}">Why, in one sentence</label>
+        <textarea id="note-${esc(p.id)}" ${state.canWrite ? '' : 'disabled'}>${esc(dec.note ?? '')}</textarea>
+        <div class="saved" aria-live="polite"></div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function render() {
+  const g = state.gate;
+  if (!g) return;
+  const items = g.items ?? [];
+  const visible = items.filter((it) => {
+    const d = state.decisions[it.id] ?? {};
+    const v = d.verdict ?? (d.pick ? 'keep' : null);
+    if (state.filter === 'all') return true;
+    if (state.filter === 'open') return !v;
+    if (state.filter === 'keep') return v === 'keep' || v === 'nudge';
+    return v === state.filter;
+  });
+  $('#cards').innerHTML = visible.map((it) => (it.kind === 'pair' ? pairCard(it, items.indexOf(it)) : directionCard(it, items.indexOf(it)))).join('') || `<p class="muted">Nothing here with this filter.</p>`;
+  renderTally();
+}
+
+function renderTally() {
+  const items = state.gate.items ?? [];
+  const isPairs = items.some((it) => it.kind === 'pair');
+  const vals = items.map((it) => state.decisions[it.id] ?? {});
+  const decided = vals.filter((d) => d.verdict || d.pick).length;
+  const count = (v) => vals.filter((d) => d.verdict === v).length;
+  $('#tally').innerHTML = isPairs
+    ? `<span><b>${decided}</b> of ${items.length} pairs picked</span>`
+    : `<span><b>${count('keep') + count('nudge')}</b> kept (target ${state.gate.keep_target ?? '–'})</span><span><b>${count('nudge')}</b> with a nudge</span><span><b>${count('scrap')}</b> scrapped</span><span class="muted"><b>${items.length - decided}</b> undecided</span>`;
+  const sub = $('#submit');
+  if (state.submitted) { sub.textContent = 'Sent. The loop will pick this up.'; sub.disabled = true; }
+  else { sub.textContent = 'Send decisions to the loop'; sub.disabled = !state.canWrite || decided < items.length; }
+}
+
+async function save(id, patch, statusEl) {
+  if (!state.db) return;
+  const prev = state.decisions[id] ?? {};
+  const next = { ...prev, ...patch, gate: state.gate.gate_id, item: id };
+  state.decisions[id] = next;
+  if (statusEl) statusEl.textContent = 'Saving…';
+  try {
+    await state.db.doc(`decisions/${key(id)}`).set(next);
+    if (statusEl) statusEl.textContent = 'Saved';
+  } catch (e) {
+    if (statusEl) statusEl.textContent = `Not saved: ${e.code === 'invalid_argument' ? 'only the owner can decide on this gate.' : 'try again in a moment.'}`;
+  }
+}
+
+// Prototype viewer. The board runs inside a claude.ai frame that serves its files only to this page,
+// so a prototype can't open in a new tab. It is fetched and inlined into an iframe here instead.
+const pv = { item: null, html: {} };
+async function protoHtml(path) {
+  if (pv.html[path]) return pv.html[path];
+  const dir = path.replace(/[^/]*$/, '');
+  const get = async (f) => { const r = await fetch(dir + f); if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return r.text(); };
+  const doc = new DOMParser().parseFromString(await get(path.slice(dir.length)), 'text/html');
+  for (const l of doc.querySelectorAll('link[rel="stylesheet"][href]')) { const st = doc.createElement('style'); st.textContent = await get(l.getAttribute('href')); l.replaceWith(st); }
+  for (const sc of doc.querySelectorAll('script[src]')) { const n = doc.createElement('script'); n.textContent = (await get(sc.getAttribute('src'))).replace(/<\/script/gi, '<\\/script'); sc.replaceWith(n); }
+  // In-page links (href="#…") must stay inside the prototype, not resolve against the board's address.
+  const base = doc.createElement('base'); base.setAttribute('href', 'about:srcdoc'); doc.head.prepend(base);
+  return (pv.html[path] = '<!doctype html>' + doc.documentElement.outerHTML);
+}
+// Dark mode remaps the neutral kit's color tokens (prompts/neutral-kit.css) only. Colors a
+// prototype hardcodes stay as they are, which is itself a useful thing to see before F3.
+const PROTO_DARK = `<style id="pv-dark">:root:root { color-scheme: dark;
+  --bg: #141416; --surface: #1d1d21; --sunken: #26262b; --line: #3a3a41;
+  --text: #ececf0; --muted: #a0a0aa; --accent: #5b7fe6; --accent-soft: #232f4f;
+  --good: #5cc28f; --warn: #e0a640; --bad: #f07a70;
+  --soft-good: #1c3328; --soft-warn: #3a2f17; --soft-bad: #3d1f1d;
+  --chart-1: #7d9cf0; --chart-2: #5a6fb8; --chart-3: #3b4a7c; --chart-4: #a3a3ad; --chart-5: #6c6c76;
+  --chart-6: #4fa3aa; --chart-7: #c9a25e; --chart-8: #a68ad6; --chart-other: #45454d; --ai: #a98be0; }</style>`;
+// Questions from the chair. Each answer is a decision named q<n> with kind "question".
+function renderQuestions() {
+  const qs = state.gate.questions ?? [];
+  $('#questions').innerHTML = qs.map((q, n) => {
+    const id = `q${n + 1}`;
+    const dec = state.decisions[id] ?? {};
+    const text = typeof q === 'string' ? q : q.question ?? '';
+    return `<li data-q="${id}">
+      <p><b>${n + 1}.</b> ${esc(text)}</p>
+      <div class="seg" role="group" aria-label="Quick answer to question ${n + 1}">
+        ${[['decide', 'You decide'], ['both', 'Explore both']].map(([v, label]) => `<button type="button" data-c="${v}" aria-pressed="${dec.choice === v}" ${state.canWrite ? '' : 'disabled'}>${label}</button>`).join('')}
+      </div>
+      <label class="muted" for="answer-${id}">Your answer</label>
+      <textarea id="answer-${id}" ${state.canWrite ? '' : 'disabled'}>${esc(dec.answer ?? '')}</textarea>
+      <div class="saved" aria-live="polite"></div>
+    </li>`;
+  }).join('');
+}
+const questionText = (id) => { const q = (state.gate.questions ?? [])[Number(id.slice(1)) - 1]; return typeof q === 'string' ? q : q?.question ?? ''; };
+$('#questions').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-c]');
+  if (!b || b.disabled) return;
+  const li = b.closest('li');
+  const id = li.dataset.q;
+  const choice = state.decisions[id]?.choice === b.dataset.c ? null : b.dataset.c;
+  li.querySelectorAll('button[data-c]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.c === choice)));
+  save(id, { kind: 'question', question: questionText(id), choice }, $('.saved', li));
+});
+$('#questions').addEventListener('input', (e) => {
+  if (e.target.tagName !== 'TEXTAREA') return;
+  const li = e.target.closest('li');
+  const id = li.dataset.q;
+  const value = e.target.value;
+  clearTimeout(timers[id]);
+  $('.saved', li).textContent = 'Typing…';
+  timers[id] = setTimeout(() => save(id, { kind: 'question', question: questionText(id), answer: value }, $('.saved', li)), 700);
+});
+
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+pv.dark = store.get('pv-theme') !== 'light';
+function protoTheme(dark) {
+  pv.dark = dark;
+  store.set('pv-theme', dark ? 'dark' : 'light');
+  $('#pvTheme').setAttribute('aria-pressed', String(dark));
+  const doc = $('#pvFrame').contentDocument;
+  if (!doc?.head) return;
+  doc.getElementById('pv-dark')?.remove();
+  if (dark) doc.head.insertAdjacentHTML('beforeend', PROTO_DARK);
+}
+async function loadProto() {
+  const frame = $('#pvFrame'), msg = $('#pvMsg');
+  msg.textContent = 'Loading the prototype…';
+  frame.srcdoc = '';
+  try {
+    const hash = $('#pvStart').value;
+    const html = await protoHtml(pv.item.prototype);
+    let out = hash ? html.replace('<head>', `<head><script>location.hash = ${JSON.stringify(hash)};<\/script>`) : html;
+    if (pv.dark) out = out.replace('</head>', PROTO_DARK + '</head>');
+    frame.srcdoc = out;
+    msg.textContent = '';
+  } catch (err) {
+    msg.textContent = `The prototype didn't load (${err.message}). Reload the board and try again.`;
+  }
+}
+function openProto(item) {
+  pv.item = item;
+  $('#pvTitle').innerHTML = `<b>${esc(item.name)}</b>`;
+  $('#pvStart').innerHTML = `<option value="">Where the prototype starts</option>` +
+    (item.prototype_starts ?? []).map((s) => `<option value="${esc(s.hash)}">${esc(s.hash.slice(1))}: ${esc(s.caption)}</option>`).join('');
+  if (!$('#proto').open) $('#proto').showModal();
+  loadProto();
+}
+function protoSize(phone) {
+  $('#pvStage').classList.toggle('phone', phone);
+  $('#pvDesk').setAttribute('aria-pressed', String(!phone));
+  $('#pvPhone').setAttribute('aria-pressed', String(phone));
+}
+$('#pvStart').addEventListener('change', loadProto);
+$('#pvRestart').addEventListener('click', loadProto);
+$('#pvTheme').addEventListener('click', () => protoTheme(!pv.dark));
+$('#pvTheme').setAttribute('aria-pressed', String(pv.dark));
+$('#pvDesk').addEventListener('click', () => protoSize(false));
+$('#pvPhone').addEventListener('click', () => protoSize(true));
+$('#pvClose').addEventListener('click', () => $('#proto').close());
+$('#proto').addEventListener('close', () => { $('#pvFrame').srcdoc = ''; });
+
+$('#cards').addEventListener('click', (e) => {
+  const protoBtn = e.target.closest('button[data-proto]');
+  if (protoBtn) return openProto(state.gate.items.find((it) => it.id === protoBtn.dataset.proto));
+  const seqBtn = e.target.closest('button[data-dir]');
+  if (seqBtn) { const d = state.gate.items.find((it) => it.id === seqBtn.dataset.dir); return openViewer(d.frames, Number(seqBtn.dataset.start), d.name); }
+  const zoomBtn = e.target.closest('button[data-src]');
+  if (zoomBtn) return zoom(zoomBtn.dataset.src, zoomBtn.dataset.cap);
+  const b = e.target.closest('.seg button');
+  if (!b || b.disabled) return;
+  const card = b.closest('.card');
+  const id = card.dataset.id;
+  const isPair = (state.gate.items.find((it) => it.id === id) ?? {}).kind === 'pair';
+  save(id, isPair ? { pick: b.dataset.v } : { verdict: b.dataset.v }, $('.saved', card)).then(render);
+  render();
+});
+$('#cards').addEventListener('input', (e) => {
+  if (e.target.tagName !== 'TEXTAREA') return;
+  const card = e.target.closest('.card');
+  const id = card.dataset.id;
+  const value = e.target.value;
+  clearTimeout(timers[id]);
+  $('.saved', card).textContent = 'Typing…';
+  timers[id] = setTimeout(() => save(id, { note: value }, $('.saved', card)), 700);
+});
+$('#overall').addEventListener('input', (e) => {
+  clearTimeout(timers.overall);
+  $('#overallSaved').textContent = 'Typing…';
+  timers.overall = setTimeout(async () => {
+    if (!state.db) return;
+    try { await state.db.doc(`gates/${state.gate.gate_id}`).set({ ...(state.submitted ?? {}), note: e.target.value, submitted: !!state.submitted?.submitted }); $('#overallSaved').textContent = 'Saved'; }
+    catch { $('#overallSaved').textContent = 'Not saved'; }
+  }, 700);
+});
+$('#filters').addEventListener('click', (e) => {
+  const b = e.target.closest('.chip');
+  if (!b) return;
+  state.filter = b.dataset.f;
+  document.querySelectorAll('#filters .chip').forEach((c) => c.setAttribute('aria-pressed', String(c === b)));
+  render();
+});
+$('#submit').addEventListener('click', async () => {
+  if (!state.db) return;
+  const doc = { note: $('#overall').value, submitted: true };
+  try { await state.db.doc(`gates/${state.gate.gate_id}`).set(doc); state.submitted = doc; renderTally(); }
+  catch { $('#submit').textContent = 'Not sent. Try again.'; }
+});
+
+function notice(text) { $('#notice').textContent = text; $('#notice').hidden = false; }
+
+async function boot() {
+  try {
+    const res = await fetch('gate.json', { cache: 'no-store' });
+    state.gate = await res.json();
+  } catch {
+    $('#title').textContent = 'No gate is open';
+    $('#intro').textContent = 'The loop publishes this page when a stage finishes. Nothing is waiting on you yet.';
+    return;
+  }
+  const g = state.gate;
+  document.title = `${g.lab_name ?? 'Design lab'}: ${g.gate_id}`;
+  $('#stage').textContent = [g.lab_name, g.stage, g.gate_id].filter(Boolean).join(' · ');
+  $('#title').textContent = g.title;
+  $('#intro').textContent = g.intro ?? '';
+  if (g.chair_md) { $('#chair').innerHTML = md(g.chair_md); $('#chairPanel').hidden = false; }
+  if (g.questions?.length) { renderQuestions(); $('#qPanel').hidden = false; }
+  $('#overallPanel').hidden = false;
+  $('#bar').hidden = false;
+  render();
+
+  const claude = window.claude;
+  const [db, user] = claude ? await Promise.all([claude.use('db'), claude.use('user')]) : [null, null];
+  if (!db) { notice('Your decisions can only be saved when this page is open in claude.ai while you are signed in. You can still read everything here.'); return; }
+  state.db = db;
+  state.canWrite = user ? (await user.isOwner()) : true;
+  if (!state.canWrite) notice('You can read this gate. Only the person running the loop can decide.');
+  if (g.questions?.length) renderQuestions();
+  const timer = setTimeout(() => notice('Saved decisions are taking a while to load. What you see may be out of date.'), 10000);
+  db.collection('decisions').where('gate', '==', g.gate_id).onSnapshot((snap) => {
+    if (!snap.metadata.fromCache) { clearTimeout(timer); }
+    for (const d of snap.docs) { const v = d.data(); if (v?.item) state.decisions[v.item] = v; }
+    render();
+    if (g.questions?.length && !document.activeElement?.closest?.('#questions')) renderQuestions();
+  }, () => { clearTimeout(timer); notice('Saved decisions could not be loaded.'); });
+  db.doc(`gates/${g.gate_id}`).onSnapshot((snap) => {
+    const v = snap.exists ? snap.data() : null;
+    state.submitted = v?.submitted ? v : null;
+    if (v?.note != null && document.activeElement !== $('#overall')) $('#overall').value = v.note;
+    renderTally();
+  }, () => {});
+}
+boot();
+</script>

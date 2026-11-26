@@ -1,0 +1,8 @@
+node_modules/
+stages/tmp/
+*.log
+**/.cli-*
+*.done
+board/build/
+.DS_Store
+.engine-backup/

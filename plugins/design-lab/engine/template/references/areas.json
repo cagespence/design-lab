@@ -1,0 +1,6 @@
+{
+  "note": "Pattern areas for the scout. Each area becomes references/<id>/ with images named <product>-<nn>.<ext> and an INDEX.md. calibration_question builds the owner's calibration pairs.",
+  "areas": [
+    { "id": "TODO-area", "question": "TODO: how do strong products handle …?", "calibration_question": "TODO: which screen does … better?" }
+  ]
+}

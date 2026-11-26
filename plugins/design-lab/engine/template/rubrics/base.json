@@ -1,0 +1,58 @@
+{
+  "note": "The engine's rubric. tools/rubrics.mjs fills the {tokens} from lab.json, turns {\"expand\": \"first_class\"} into one category per first-class surface, adds the councils, and writes rubrics/stages.json. Edit lab.json, not stages.json. Scores are 1-10, higher is better. concept_count is a raw count, lower is better, reported apart from the mean.",
+  "judge_output": {
+    "spec_check": "Before scoring, restate in your own words the reading rules from brief/spec.md and the decisions in brief/decisions.md that matter most for these artifacts. The orchestrator reads this to catch misreadings.",
+    "scores": "{ label: { category_id: 1-10, concept_count: integer } }",
+    "ranking": "Every label, best first.",
+    "notes": "{ label: { strengths: [string], problems: [{ where, problem, fix, severity: high|med|low }] } }"
+  },
+  "stages": {
+    "F0": {
+      "artifact": "text thesis plus one sketch per direction (thesis.md, sketch.html captured at every viewport)",
+      "categories": [
+        { "id": "persona_fit", "name": "Persona fit", "definition": "How well it serves the people in brief/people-and-scenarios.md, especially those it isn't built around." },
+        { "id": "spec_coverage", "name": "Spec coverage", "definition": "Whether every capability in brief/spec.md has a credible home. Missing or hand-waved capabilities score low." },
+        { "id": "simplicity", "name": "Simplicity", "definition": "How few concepts and modes a person must learn. Matches the concept count, but judged as a whole." },
+        { "id": "first_class", "name": "First-class surfaces", "definition": "Whether {first_class} are designed in from the start, not bolted on." },
+        { "id": "distinctiveness", "name": "Distinctiveness", "definition": "How different the idea is from {baseline}, in ways that matter to the people in the brief." },
+        { "id": "soundness", "name": "Soundness", "definition": "How likely the idea is to survive real data, the edge cases ({edge_cases}){constraints_clause}. Higher means fewer risks." }
+      ]
+    },
+    "F1": {
+      "artifact": "grayscale HTML storyboards, one per scenario, captured at every viewport",
+      "categories": [
+        { "id": "scenario_success", "name": "Scenario success", "definition": "Whether each scenario's success condition is visibly met by the storyboard." },
+        { "id": "clarity", "name": "Clarity", "definition": "Obvious what matters on each screen and what to do next." },
+        { "id": "flow", "name": "Flow", "definition": "Steps connect. A person always knows where they came from and how to go on or back." },
+        { "id": "simplicity", "name": "Simplicity", "definition": "Few concepts, few modes, no duplicate ways to do one thing." },
+        { "expand": "first_class" },
+        { "id": "spec_fit", "name": "Spec fit", "definition": "Behavior matches brief/spec.md, its reading rules, and brief/decisions.md." }
+      ]
+    },
+    "F2": {
+      "artifact": "clickable prototypes, captured at fixed states, plus persona walk logs",
+      "categories": [
+        { "id": "task_success", "name": "Task success", "definition": "Walk logs show the scenarios completed without dead ends." },
+        { "id": "recovery", "name": "Recovery", "definition": "Mistakes are easy to see and undo. Nothing is lost silently." },
+        { "id": "edge_cases", "name": "Edge cases", "definition": "These are all handled: {edge_cases}." },
+        { "id": "clarity", "name": "Clarity", "definition": "Obvious what matters and what to do next." },
+        { "id": "flow", "name": "Flow", "definition": "Steps connect, and the way back is always clear." },
+        { "expand": "first_class" },
+        { "id": "simplicity", "name": "Simplicity", "definition": "Few concepts, few modes." },
+        { "id": "spec_fit", "name": "Spec fit", "definition": "Behavior matches brief/spec.md, its reading rules, and brief/decisions.md." }
+      ]
+    },
+    "F3": {
+      "artifact": "hi-fi screens in the design system in stages/F3/ds/, captured light and dark at every viewport, judged beside fixed rival screens from other products",
+      "categories": [
+        { "id": "clarity_hierarchy", "name": "Clarity and hierarchy", "definition": "Obvious what matters and what to do next." },
+        { "id": "density_layout", "name": "Density and layout", "definition": "Spacing rhythm, alignment, no wasted or cramped areas." },
+        { "id": "color_contrast", "name": "Color and contrast", "definition": "Readable, accessible, purposeful color, not drained to gray." },
+        { "id": "feedback_states", "name": "Feedback and states", "definition": "Hover, selected, disabled, empty, loading, error and draft states; controls look like controls." },
+        { "id": "craft_consistency", "name": "Craft and consistency", "definition": "Icons, type scale, radii, borders and polish are consistent." },
+        { "id": "flow", "name": "Flow", "definition": "How each screen connects to the next step." },
+        { "id": "spec_fit", "name": "Spec fit", "definition": "Behavior matches brief/spec.md and brief/decisions.md. Scored only for the lab's own screens, not for rivals." }
+      ]
+    }
+  }
+}

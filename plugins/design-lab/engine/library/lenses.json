@@ -1,0 +1,21 @@
+{
+  "note": "16 forcing lenses for F0, two of each kind. tools/jobs.mjs gives them to the model families in turn, so with two families each family gets one lens of every kind; set \"family\" on a lens to pin it to a family that's on. The intake interview rewrites each 'force' in the words of this lab's subject, and may swap a lens that can't apply. A lens is a constraint the generator must push further than feels comfortable.",
+  "lenses": [
+    { "id": "f0-01-document", "kind": "medium", "name": "Living document", "force": "The experience is a document you read and write top to bottom: text, values and visuals inline, like a page that stays live. There is no grid of panels." },
+    { "id": "f0-02-canvas", "kind": "medium", "name": "Spatial canvas", "force": "The experience is a free-form spatial board. Position, size and grouping carry meaning, and people arrange it the way they would arrange paper on a table." },
+    { "id": "f0-03-table", "kind": "structure", "name": "Table-native", "force": "Everything starts from a table of records. Every other view is a lens on that table, and working here feels like working in a spreadsheet." },
+    { "id": "f0-04-steps", "kind": "structure", "name": "Step sequence", "force": "The experience is a sequence of steps or cells. Each one answers one question or does one thing, and each can build on the one above it." },
+    { "id": "f0-05-conversation", "kind": "language", "name": "Conversation-first", "force": "People get things done mainly by talking to it. Direct manipulation exists only where words are clumsy." },
+    { "id": "f0-06-agent", "kind": "language", "name": "Agent does the work", "force": "Agents do the work by default, inside the product or from another client. People state goals, then review, steer and fix what the agent did." },
+    { "id": "f0-07-briefing", "kind": "reader", "name": "Briefing", "force": "The answer comes first, written for someone who will never operate the product. Everything else is one level down." },
+    { "id": "f0-08-feed", "kind": "reader", "name": "Feed of changes", "force": "The experience is a stream of what changed or needs attention. People act from the stream, and rarely go looking for anything." },
+    { "id": "f0-09-phone", "kind": "device", "name": "Phone-first", "force": "Designed for one hand on a phone. The desktop version is the phone version with more room, never the other way round." },
+    { "id": "f0-10-ambient", "kind": "device", "name": "Glanceable and ambient", "force": "The product lives in notifications, widgets, messages and other people's tools. You rarely open it, and when you do it's for one thing." },
+    { "id": "f0-11-keyboard", "kind": "power", "name": "Keyboard and commands", "force": "Everything is reachable by keyboard through commands. A command palette is the main way in, and the screen shows what the commands did." },
+    { "id": "f0-12-direct", "kind": "power", "name": "Touch the thing", "force": "People act on the object itself: drag, resize, edit in place. There are no separate forms or settings screens." },
+    { "id": "f0-13-subtract", "kind": "philosophy", "name": "Radical subtraction", "force": "The fewest concepts that can serve the brief. Cut everything the scenarios don't need, then cut once more." },
+    { "id": "f0-14-defaults", "kind": "philosophy", "name": "Zero configuration", "force": "Opinionated defaults do the right thing for most people. There are no settings until something is wrong, and then only the one that fixes it." },
+    { "id": "f0-15-trail", "kind": "workflow", "name": "Trail", "force": "Every step leaves a trail that can be retraced, shared, resumed and branched. The trail is the main object, not a history panel." },
+    { "id": "f0-16-together", "kind": "workflow", "name": "Made together", "force": "People and agents work on the same thing at the same time. Presence, handoff and review between them are the core of the design." }
+  ]
+}

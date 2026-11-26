@@ -1,0 +1,330 @@
+# Runbook: running the design lab loop
+
+This file tells the orchestrator (the Claude Code session that runs the loop) what to do at each
+step. [PROCESS.md](PROCESS.md) explains why the loop has this shape. [AGENTS.md](AGENTS.md) holds
+the rules every agent follows, the orchestrator included.
+
+Run every command from the lab folder. All paths below are relative to it.
+
+## 0. Before you start
+
+1. Read `AGENTS.md`, `PROCESS.md`, `lab.json`, everything in `brief/`, and `log.md`. If `log.md`
+   has entries, the loop is already under way: continue from the last step it records, and don't
+   redo finished steps.
+2. Run `node tools/check.mjs`. Fix every setup problem it lists before you start a step. It also
+   names the next step.
+3. Load the deferred tools you need in one call: `ToolSearch select:Workflow,ArtifactData,PushNotification`.
+   Load the Mobbin tools only for the scout, and only if `lab.json` says `"source": "mobbin"`.
+4. Stay inside the lab. Only two steps may read outside it: the F3 design system copy
+   (`lab.json` `design_system.source`), and an optional `ui-hill-climb` skill run in F3.
+
+## 1. How every step runs
+
+Each step is a set of agent tasks. Claude tasks run through one generic Workflow script. Tasks for
+the other model families that are on in `lab.json` (`families`: Codex, Gemini or any other
+command-line tool) run through a Node batch runner at the same time. `node tools/families.mjs`
+lists them.
+
+1. **Make the run files.** `node tools/jobs.mjs <task> …` writes `stages/runs/<name>.claude-N.json`
+   (at most 10 tasks each) and, when other families have work, `stages/runs/<name>.families.json`.
+   It prints what to run next.
+2. **Start the other families first, in the background**, if there's a families file:
+   Bash with `run_in_background: true`: `node tools/family-batch.mjs stages/runs/<name>.families.json`.
+   Every family in the file runs at once, each `concurrency` jobs at a time.
+3. **Run each Claude file, one at a time.** Read the run file, then call
+   `Workflow({ scriptPath: "<absolute lab path>/workflows/claude-batch.js", args: <the file's JSON> })`.
+   Pass the JSON object itself, not a string, and pass every task in the file: the script checks
+   `count` and refuses a short list. Start the next file when the last one finishes.
+4. **Wait for the notifications.** Don't poll.
+5. **Check the results.**
+   - A Claude task with `ok: false`: write a run file that holds only the failed tasks (with the
+     right `count`), and run it again.
+   - A failed job on another family: read `<out>.log` (the command, and the tool's output), fix the
+     cause, then run the same `family-batch` command again. It skips the jobs that finished.
+   - Spot-check one output from each family before you go on. If outputs are empty, off-brief or
+     break a lab rule, fix the prompt in `prompts/` and run the step again. Don't patch outputs by
+     hand.
+6. **Log it.** Add a row to `log.md`: the date, the step, the run ids, the counts, failures,
+   re-runs, and anything surprising.
+
+### Spreading the load
+
+- By default, work is spread across every family that's on: F0 lenses and F1 builders take turns,
+  judges sit on the family `rubrics.mjs` gave their seat, and the second opinions (static
+  interrogation, graft critiques) take turns across the families other than Claude.
+- `--family <name>` on most `jobs.mjs` tasks moves every task of that step that the family can do
+  to it, for example `--family codex` or `--family gemini` when the owner says Claude usage is
+  running high. `--family claude` does the reverse.
+- Browser steps stay on Claude: walks, interrogate in the browser, reproduce, and every builder
+  that checks its work with `capture.mjs`. The command-line families can't start a browser in
+  their sandbox.
+- With only Claude on, every task runs on Claude, the second opinions come from a second Claude
+  agent, and councils can't measure own-family preference.
+- After turning a family on, or changing its model or adapter, run `node tools/families.mjs test`.
+  It runs three small jobs per family and checks that a judge can read files and see images, and
+  that a worker can write in its folder.
+
+### Council steps (the same at every stage)
+
+A council has a folder, `stages/<stage>/council/`.
+
+```bash
+node tools/pack.mjs <stage> <councilDir> <directionDir>... [--scenarios …]
+node tools/jobs.mjs judge <councilDir>           # round 1: blind, independent
+node tools/score.mjs <councilDir> --round round1
+node tools/deliberation.mjs <councilDir>         # gives each seat the others' reports, relabeled
+node tools/jobs.mjs deliberate <councilDir>      # round 2: each seat may revise once
+node tools/score.mjs <councilDir> --round round2
+node tools/jobs.mjs chair <councilDir> --keep N  # merge, dissents, dismissed findings, questions
+```
+
+Run each `jobs.mjs` line as described in "How every step runs". Before round 2 overwrites it, copy
+`summary.json` and `summary.md` to `summary-round1.*`.
+
+Read the chair's output before you build the gate:
+
+- **Spec checks.** If two seats misread the same rule, add a reading rule to `brief/spec.md` before
+  the next stage, and log it.
+- **Own-family preference.** Judges favor work from their own model family, even though they never
+  see who built what. `summary.md` shows each direction's cross-family score and each family's
+  bias. When the bias is large, trust the cross-family score, and say so on the board.
+- **Build defects vs design.** A blank button, a broken link or a missing frame is a build defect,
+  not a design choice. Say which is which on the board. Fix the prompt, not the output.
+
+### Gate steps (the same at every gate)
+
+Gate ids: `calibration`, `gate-1` (F0), `gate-2` (F1), `gate-3` (F2), `gate-3b` (a combine round),
+`gate-4` (F3).
+
+1. **Build the board data.** `node tools/gate.mjs build <gateId> <councilDir> --keep N --intro "…"`.
+   Start the intro with a catch-up: what changed since the owner last looked, what the scores do
+   and don't tell (ties inside the noise floor, own-family preference, build defects), and
+   everything that waits on them. Cluster near-duplicate directions, so the owner can scrap one of
+   each pair.
+2. **Publish the board.** `gate.mjs` prints one or more `files` maps. Publish each one, in order,
+   with the Artifact tool:
+   - `file_path: "board/index.html"`, `root: "board/build"`, `files:` that map. The first map
+     removes the last gate's files (`null` entries); the last one holds `gate.json`.
+   - First publish only: `icon: "checklist"` and
+     `capabilities: { "db": { "rules": [{ "path": "", "read": "view", "write": "owner" }] }, "user": {} }`.
+   - Later gates in the same session: publish the same `file_path` again, without `icon` or
+     `capabilities`. In a new session, read the board first (`action: "read"`, with the URL from
+     `log.md`), then publish with `url`.
+   - Write the board URL in `log.md` the first time.
+3. **Ping the owner.** `PushNotification`: "Gate N is ready: <one line on what to decide>. <URL>".
+4. **Stop and end your turn.** A gate blocks. Don't start the next stage until the owner says
+   they submitted.
+5. **Read the decisions** once the owner says they're done:
+   - `ArtifactData` `list` on collection `decisions`, every page. Write the combined result to
+     `stages/gates/<gateId>.dump.json`.
+   - `ArtifactData` `get` on `gates/<gateId>`. Write it to `stages/gates/<gateId>.doc.json`.
+   - `node tools/gate.mjs record <gateId> stages/gates/<gateId>.dump.json stages/gates/<gateId>.doc.json`.
+   - If `submitted` is false, or a direction has no verdict, ask the owner before going on.
+6. **Act on the answers** to the chair's questions (`answers` in the record):
+   - A written answer that settles a product question: add a numbered decision to
+     `brief/decisions.md`, in the owner's words, with the gate id.
+   - "You decide": make the call, write it in `brief/decisions.md` marked "(orchestrator's call)",
+     and say so in the next board's intro, so the owner can overrule it.
+   - "Explore both": write no decision. Give each option to a different direction in the next
+     build (through grafts or a combine mix), or ask again at the next gate with the tradeoffs
+     the builds showed.
+   - The owner's overall note may change the brief (a new first-class surface, a new kind of
+     user). Change `brief/` or `lab.json` and log it. If `lab.json` changed, run
+     `node tools/rubrics.mjs`.
+7. **Update `taste.md`.** Add the owner's overall note and every keep, nudge, scrap and answer
+   note, in the owner's words, under a heading for the gate. Then a short "Patterns" list in your
+   words. Generators and builders read it. Judges never do.
+8. **Write the grafts file** `stages/gates/<gateId>.grafts.json` as
+   `{ "<kept id>": [{ "from": "<id>", "part": "…", "where": "frame or section" }] }`. Take grafts
+   from scrap notes that name a part, and from the chair's grafts that the owner didn't reject.
+   Assign each graft to the one kept direction it fits best. Write `{}` if there are none.
+9. **Log the gate** in `log.md`: what was kept, nudged and scrapped, the answers, and the grafts.
+
+### Pings
+
+- **Gates** (blocking): one push per gate, as above.
+- **FYI** (the loop keeps going): when the scout finishes, when F0 generation finishes, and when
+  any step fails twice. Keep FYI pings to one line.
+
+## 2. Scout references
+
+1. Mobbin only: create a collection named "<lab name> references" with `create_collection`, and
+   write its id in `lab.json` (`references.collection_id`) and in `log.md`.
+2. `node tools/jobs.mjs scout`: one Claude task per area in `references/areas.json`. Scouts load
+   the Mobbin tools themselves, or screenshot public pages with `tools/shoot.mjs`, or index the
+   owner's own screenshots (`"source": "folder"`).
+3. Check that each `references/<area>/` has 10 or more images from at least 5 products, and an
+   `INDEX.md`. Spot-check one area. Send an FYI ping.
+
+## 3. Calibrate the judges
+
+1. `node tools/calibration.mjs pairs 2`: two pairs per area, plus a judge pack in
+   `calibration/pack/`. Each pair holds two different products.
+2. `node tools/gate.mjs pairs calibration calibration/pairs.json`, then publish and ping as in
+   "Gate steps". The owner picks the better screen in each pair and says why.
+3. Record the gate as `calibration`. Start `taste.md` from the owner's reasons, verbatim, plus the
+   patterns you see.
+4. `node tools/jobs.mjs calibrate`: every seat once per enabled family.
+5. `node tools/calibration.mjs score` writes `calibration/agreement.md` and
+   `calibration/seat-families.json` (the family each seat agrees with the owner on most).
+6. **If most seats agree under 60%,** look for the pattern in the misses (for example, every seat
+   prefers the sparser screen and the owner prefers visible controls). Rewrite the seat files once,
+   so they state the owner's reasons as principles in each seat's own voice. Keep the old seats in
+   `calibration/seats-v1/` and the old results in `calibration/judges-v1/`, then run steps 4 and 5
+   again into `calibration/judges-r2/`.
+   **Rewrite at most once.** With a dozen binary pairs, one seat can't be told apart from chance
+   (8 of 12 happens about 19% of the time by luck), and more rewrites overfit the same pairs.
+   `score` pools every `judges*` folder.
+7. `node tools/rubrics.mjs`: seats each council on its better family, and keeps at least two seats
+   per family (one each when the council is too small for two), so splits and own-family
+   preference stay measurable. With three families, councils of six keep two each. Log the
+   assignment.
+
+## 4. F0: theses (16 directions)
+
+1. `node tools/jobs.mjs generate-F0`: one generator per lens in `lenses.json`. The lenses take
+   turns across the families that are on.
+2. Capture every direction: `for d in stages/F0/f0-*/; do node tools/capture.mjs frames "$d"; done`.
+   Each needs `thesis.md`, `meta.json` and one capture per viewport. Run the missing ones again.
+3. Send an FYI ping.
+4. Council: `node tools/pack.mjs F0 stages/F0/council stages/F0/f0-*`, then the council steps
+   with `--keep` from `lab.json` (`stages.F0.keep`, about 6).
+5. **Noise floor (once, here).** Pack the same directions again into `stages/F0/council-noise/`
+   (new shuffles). Run only round 1 there, then
+   `node tools/score.mjs stages/F0/council --round round1 --compare stages/F0/council-noise`.
+   This writes `stages/noise.json`. The board marks gaps smaller than the noise floor as ties, at
+   this gate and every later one. You can run both round 1s in the same Workflow and families batch.
+6. Gate 1: `node tools/gate.mjs build gate-1 stages/F0/council --keep N`, then the gate steps.
+
+## 5. F1: grayscale storyboards (about 6 directions)
+
+1. `node tools/jobs.mjs subtract F0 gate-1`: one agent per kept or nudged direction writes
+   `cuts.md` into its F0 folder.
+2. `node tools/jobs.mjs build F1 gate-1`: builders take turns across the families. `builder.json`
+   in each folder records which family built it.
+3. Capture every kept direction with `node tools/capture.mjs frames stages/F1/<id>`. Fix every
+   frame-size warning and every `captures/qa.json` entry by running that builder again.
+4. Council: `node tools/pack.mjs F1 stages/F1/council stages/F1/<id>... --scenarios <list>`. Pick 6
+   to 8 scenarios that cover every entry point and every first-class surface, plus any the owner
+   asked about at gate 1. Then run the council steps with `--keep` (about 3).
+5. Gate 2: `node tools/gate.mjs build gate-2 stages/F1/council --keep N`, then the gate steps.
+   Ask for grafts from the dropped directions.
+
+## 6. F2: clickable prototypes (about 3 directions)
+
+1. `node tools/jobs.mjs subtract F1 gate-2`.
+2. `node tools/jobs.mjs build F2 gate-2`: Claude builds every prototype, with the grafts applied.
+3. Capture: `node tools/capture.mjs states stages/F2/<id>` for each. Fix `qa.json` entries.
+4. Start these at the same time:
+   - `node tools/jobs.mjs graft F2 gate-2`: a family other than Claude reads each prototype and the dropped
+     F1 directions, and writes `graft-critique.md`.
+   - Walks: `node tools/jobs.mjs walks F2`. The scenarios per viewport come from `lab.json`
+     (`stages.F2.walks`); `--viewports` and `--scenarios` override them. Run the walk files one at
+     a time, so only about 10 browsers are open at once. Then run
+     `node tools/walks-summary.mjs stages/F2/<id>` for each prototype.
+5. `node tools/jobs.mjs interrogate F2`: Claude drives each prototype in a browser while a second
+   agent, on another family, reads its source at the same time. Then `node tools/jobs.mjs reproduce F2`: Claude checks
+   the source reader's findings in the browser and writes `interrogate/merged.json`.
+6. Council: `node tools/pack.mjs F2 stages/F2/council stages/F2/<id>... --scenarios <list>`
+   (packs include `walks.md`), then the council steps with `--keep 1`.
+7. Gate 3: `node tools/gate.mjs build gate-3 stages/F2/council --keep 1`, then the gate steps. The
+   board lets the owner open each prototype inside the page, at any viewport, from any state.
+
+## 7. Between F2 and F3: when the owner wants more
+
+These steps run only when the owner asks. Each one is its own small round.
+
+### Publish a prototype as its own artifact
+
+The owner may want to share a prototype, or open it outside the board. First read every file in
+its `app/` folder: it must hold only lab sample data, `example.com` addresses and no keys or
+tokens. Then publish `app/index.html` with its other files (Artifact tool, `root` = the `app`
+folder). Write the URL to `<prototype dir>/artifact.json` as `{ "url": "…" }`. The next board shows
+an "Open as its own page" link for it.
+
+### Combine round
+
+When the owner nudges several prototypes and asks for them combined:
+
+1. Write `stages/gates/<gateId>.mixes.json`: `[{ "id": "mix-07-headline", "base": "<F2 id>",
+   "thesis": "…", "stance": "the side this mix takes on an open question, or none" }]`. One mix
+   per base the owner named; give each open "explore both" question a different stance.
+2. `node tools/jobs.mjs combine F2 F2-mix <gateId>`, then capture, interrogate, reproduce (walks
+   are optional here), and the council on `stages/F2-mix/council` with
+   `node tools/pack.mjs F2 stages/F2-mix/council stages/F2-mix/*`.
+3. Gate 3b: `node tools/gate.mjs build gate-3b stages/F2-mix/council --keep 1`.
+
+### Flow matrix and best-of
+
+When the owner wants every flow side by side, or one prototype that takes the best of each:
+
+1. `node tools/jobs.mjs matrix <stage> <councilDir>` writes `stages/<stage>/flow-matrix.md` and
+   `.json`: every scenario, capability area, first-class surface and edge case, the prototype that
+   does each best, the agent's ranking, and the owner's ranking inferred from their notes. Send the
+   owner the markdown and ask where they disagree. Put their answers in `taste.md` and the matrix.
+2. `node tools/jobs.mjs best-of <stage> <councilDir> --base <id>` builds one prototype in
+   `stages/best-of/best-of-<stage>/` from the matrix's picks. Capture it, then publish it as its own
+   artifact for the owner to review. It isn't a gate unless the owner says so.
+
+## 8. F3: hi-fi, then polish against rivals
+
+1. **Design system.** If `lab.json` names `design_system.source`, copy only its tokens (light and
+   dark), type scale, spacing and primitive components into `stages/F3/ds/`, and write
+   `stages/F3/ds/README.md` saying what each one is for. Copy no screens or feature code. This is
+   the only time the loop reads outside the lab. If there's no source, leave `stages/F3/ds/` empty:
+   the port builds a small design system first.
+2. **Port.** `node tools/jobs.mjs port <id> --from F2` (or `--from F2-mix`, or
+   `port best-of-F2 --from best-of` for a best-of build).
+   One Claude agent rebuilds the chosen prototype in `stages/F3/<id>/r0/` with the design system,
+   keeping structure and flows. Capture it with `capture.mjs states`, in light and with `--dark`.
+3. **Rivals.** `node tools/rivals.mjs`: the products the owner preferred at calibration, laid out
+   as directions in `stages/F3/rivals/`.
+4. **Polish rounds.** For round N = 1, 2, …:
+   - Council on the last round beside the rivals:
+     `node tools/pack.mjs F3 stages/F3/<id>/council-r<N-1> stages/F3/<id>/r<N-1> stages/F3/rivals/*`,
+     then judge and score (round 1 only; skip deliberation and the chair to save cost).
+   - `node tools/jobs.mjs polish <id> --round N --council stages/F3/<id>/council-r<N-1>`, then
+     capture light and dark.
+   - Stop when the lab's score gains less than the noise floor for two rounds in a row, or after
+     `stages.F3.rounds` rounds. When scores flatten early, have another family build one bold
+     alternate and put it in the next council:
+     `node tools/family-batch.mjs --one <family> work stages/F3/<id>/alt stages/F3/<id>/alt/.cli-final.md "<prompt>"`,
+     with a prompt that points at `prompts/build-F3.md` and the values it needs.
+   - The `ui-hill-climb` skill, if the owner has it, can run these rounds instead.
+5. **Gate 4 (final).** Pack the best rounds against the F2 prototype, blind:
+   `node tools/pack.mjs F3 stages/F3/final stages/F2/<id> stages/F3/<id>/r<best> …`, run the
+   council steps, then `gate.mjs build gate-4 stages/F3/final`. The owner picks the best round,
+   which isn't always the last.
+
+## 9. When something goes wrong
+
+| Problem | What to do |
+|---|---|
+| A judge returns text that isn't JSON | `score.mjs` takes the outermost `{…}`. If that fails, delete that seat's output and its `.done` file, then run the step again. |
+| A job on another family hangs | `family-batch.mjs` stops it after the family's `timeout_minutes` (30 by default) and records exit 124. Run the batch again; raise the timeout in `lab.json` if the work needs longer. |
+| A family's jobs all fail | Read one `<out>.log`: it starts with the exact command. Usually the CLI isn't signed in, a flag changed in a new CLI version, or the sandbox refused. Fix the adapter in `lab.json` `families`, then `node tools/families.mjs test <family>`. |
+| A walker session is left open | Sessions stop after 15 idle minutes. `node tools/walker.mjs <session> stop` ends one now. |
+| An agent used the shared browser pane, read outside the lab, or left files outside its folder | Throw the output away if it could have copied another direction. Tighten the prompt, run again, log it. |
+| Every seat flags the same blank or unreadable control | It's a build defect: `captures/qa.json` should have caught it. Fix the prompt, rebuild that direction, and say so on the board. |
+| A judge misreads the spec | The chair flags it. If two seats misread the same rule, add a reading rule to `brief/spec.md` before the next stage. |
+| The owner changes direction mid-stage | Finish the current step, write the request in `taste.md` (and `brief/` if it changes the product), and run the affected step again, or a combine round. |
+| The board says it can't save | It must be open in claude.ai, signed in as the owner. Viewers can read but not decide. |
+| A publish is refused for too many files | `gate.mjs` warns above 500 files. Judge fewer scenarios, or drop prototypes from the board. |
+| Run files were overwritten by a later step | Run files are named after the step, so a second council of the same stage overwrites them. Outputs are safe; only re-runs need the file again: run `jobs.mjs` again. |
+
+## 10. lab.json reference
+
+| Key | What it does |
+|---|---|
+| `name`, `subject` | What the lab designs. Shown on the board and in every prompt to another family. |
+| `generic_baseline` | The obvious version a direction must beat. Used by the F0 distinctiveness score. |
+| `first_class` | `[{ id, name, definition }]`: surfaces every direction designs for from the start. Each becomes a rubric category at F1–F3. |
+| `edge_cases`, `constraints` | Fill the edge-case and soundness rubric lines, and every builder's checklist. |
+| `viewports` | `{ name: { width, height, mobile? } }`. The first is the default. Every frame and capture exists at each one. |
+| `families` | The model families that work in the lab. Claude is always on. `true` turns on a family with its built-in adapter (`codex`, `gemini`); an object overrides adapter fields, for example `"gemini": { "model": "<model id>" }` or `"codex": { "concurrency": 2 }`; `false` turns it off. Any other command-line tool can be a family: give it `command`, `judge` and `work` arguments (see the adapter notes at the top of `tools/lib.mjs`), then run `node tools/families.mjs test <name>`. |
+| `references` | `source`: `mobbin`, `web` or `folder`; `collection_id` for Mobbin; `intent`. |
+| `design_system` | `source`: a path the F3 copy step reads, or `null` to have the port build one. |
+| `councils` | Seats per stage. `tools/rubrics.mjs` assigns families. |
+| `stages` | `F0.keep`, `F1.keep`, `F2.keep`, `F2.walks` (`{ viewport: "all" or [scenario numbers] }`), `F3.rounds`, `F3.rivals`. |
+| `noise_floor` | A fallback tie threshold, used until `stages/noise.json` exists. |
+| `playwright_from` | A `package.json` path whose dependencies include Playwright, if the lab doesn't install its own. |
