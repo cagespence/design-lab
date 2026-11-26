@@ -9,12 +9,20 @@ scouts, generators, builders, judges, walkers, the chair and the orchestrator.
 - `brief/`: the whole product brief.
   - `spec.md`: the capabilities, and the reading rules that say how to interpret them.
   - `people-and-scenarios.md`: the people, how they arrive, and the numbered scenarios.
+  - `frame.md`: the problem, the people and their jobs, goals, non-goals, constraints, and the
+    assumptions behind them with their status. It changes as the loop learns; its Changes section
+    says what changed and when.
+  - `context.md`, if it exists: the system around what the lab designs (what it touches, data,
+    conventions). It describes what exists, so treat it as constraints, never as a layout to copy.
   - `decisions.md`: product decisions the owner made at gates. They bind builders and judges as
     firmly as the spec does. A later decision overrides an earlier one.
 - `lab.json`: the lab's settings. It names the viewports, the first-class surfaces and the edge
   cases that every direction must handle.
 - `taste.md`: the owner's preferences, in the owner's words. Generators and builders read it.
   **Judges never read it.** A judge scores against the brief, not against what the owner likes.
+- `taste/`: the owner's judgements on real screens: what they kept and let go, as images with their
+  words (`taste/README.md` lists them). Generators, builders and the taste check read it. **Judges
+  never read it either.**
 - `references/`: screens from other products, one folder per area, each with an `INDEX.md`.
 - `data/sample-data.json`: the realistic data every artifact uses.
 - Your own task folder, named in your prompt.
@@ -32,7 +40,7 @@ scouts, generators, builders, judges, walkers, the chair and the orchestrator.
 ## Where you write
 
 Write only inside the folder your prompt names. Keep scratch scripts and temporary files there
-too, never in a scratchpad or temp folder outside the lab. Never edit `brief/`, `taste.md`,
+too, never in a scratchpad or temp folder outside the lab. Never edit `brief/`, `taste.md`, `taste/`,
 `lab.json`, `prompts/`, `seats/`, `rubrics/`, `tools/` or `workflows/` unless you are the
 orchestrator.
 

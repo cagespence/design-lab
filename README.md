@@ -6,10 +6,22 @@ Blind councils of judges score their work. You decide at every gate, from a boar
 your phone. Fidelity rises one stage at a time, so effort goes only to directions you kept.
 
 ```
-brief → scout references → calibrate judges → F0 theses (16) → gate → F1 lo-fi storyboards (~6) → gate
-      → F2 clickable prototypes (~3) + persona walks + interrogation → gate
+frame (assume → confirm) → brief → scout references → calibrate judges → F0 theses (16) → gate
+      → F1 lo-fi storyboards (~6) → taste check → gate
+      → F2 clickable prototypes (~3) + persona walks + interrogation → taste check → gate
       → [combine round · flow matrix · best-of] → F3 hi-fi, polished against rival products → final gate
 ```
+
+The owner's taste decides; the agents generate, test and check. The intake reads what you already
+have, drafts the problem frame and its assumptions, and asks you to confirm or correct them. It
+also picks a track from where the idea came from and what's at stake:
+- **full:** the whole loop above;
+- **standard:** 8 lenses, no noise council;
+- **quick:** 4 lenses, no F1.
+
+At each gate you see your hero scenarios first, keep or drop parts, and answer only what needs
+you. A taste check holds every build to what you already said, and your judgements carry into
+your next lab through a taste library.
 
 It's packaged two ways:
 
@@ -69,9 +81,10 @@ Fill in `lab.json` and `brief/`, then ask Claude Code in that folder to follow `
 
 | Path | What it is | Who changes it |
 |---|---|---|
-| `lab.json` | Name, viewports, first-class surfaces, edge cases, model families, councils, stage sizes | You and the orchestrator |
-| `brief/` | The spec with reading rules, the people and scenarios, and your decisions from gates | You and the orchestrator |
+| `lab.json` | Name, track and entry point, viewports, hero scenarios, first-class surfaces, edge cases, model families, councils, stage sizes | You and the orchestrator |
+| `brief/` | The frame (problem, jobs, goals, non-goals, constraints, assumptions, changes), the system context, the spec with reading rules, the people and scenarios, and your decisions from gates | You and the orchestrator |
 | `taste.md` | Your notes from every gate, verbatim. Builders read it; judges never do | The orchestrator |
+| `taste/` | Your judgements as exemplars: the screens and parts you kept and let go, with your words. `taste/library/` holds those from your other labs | `tools/taste.mjs` |
 | `seats/`, `lenses.json` | Judge personas, and the 16 F0 forcing lenses, adapted to the subject | Intake, then calibration |
 | `references/` | Screens from other products, per area | Scouts |
 | `data/sample-data.json` | The realistic data every artifact uses | Intake |
@@ -134,6 +147,10 @@ plugins/design-lab/
     library/                         seats and lenses copied at init
 test/smoke.mjs                       end-to-end test of the tools on a throwaway lab
 ```
+
+The taste library lives in `~/.design-lab/taste` (or `$DESIGN_LAB_TASTE`, or `taste_library` in
+`lab.json`): one folder per lab, written by `taste.mjs export` after each gate and read by
+`taste.mjs import` when a new lab starts.
 
 Run the tests with `node test/smoke.mjs`. It needs Playwright; set `PLAYWRIGHT_FROM` to a
 `package.json` that depends on it, or run `npm install` in `test/`.

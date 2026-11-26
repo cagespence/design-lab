@@ -152,6 +152,23 @@ dialog#proto::backdrop { background: rgb(0 0 0 / .8); }
 }
 .gallery .tile { display: grid; gap: 4px; flex: 0 0 auto; }
 .gallery .tile span { font-size: 12px; line-height: 1.35; color: var(--muted); width: 0; min-width: 100%; }
+.parts { display: grid; gap: 8px; }
+.part { display: grid; grid-template-columns: 96px 1fr; gap: 10px 12px; align-items: start; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.part[data-v="keep"] { border-color: var(--keep); background: var(--keep-soft); }
+.part[data-v="drop"] { border-color: var(--scrap); background: var(--scrap-soft); }
+.part > button { border: 1px solid var(--line); border-radius: 6px; padding: 0; background: var(--sunken); cursor: zoom-in; width: 96px; height: 64px; overflow: hidden; }
+.part > button img { width: 100%; height: 100%; object-fit: cover; object-position: top left; display: block; }
+.part .pbody { display: grid; gap: 6px; min-width: 0; }
+.part .pbody p { margin: 0; font-size: 14px; }
+.part input { font: inherit; font-size: 13px; width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; background: var(--surface); color: var(--ink); }
+.seg button[aria-pressed="true"][data-pv="keep"] { background: var(--keep-soft); color: var(--keep); }
+.seg button[aria-pressed="true"][data-pv="drop"] { background: var(--scrap-soft); color: var(--scrap); }
+.seg.small button { padding: 4px 12px; font-size: 13px; }
+.fold { font-size: 14px; }
+.fold > summary { font-weight: 500; color: var(--muted); }
+.fold ul { margin: 6px 0 0; padding-left: 18px; }
+.qref { font-size: 14px; border-left: 3px solid var(--accent); padding: 4px 10px; background: var(--accent-soft); border-radius: 4px; }
+@media (max-width: 640px) { .part { grid-template-columns: 72px 1fr; } .part > button { width: 72px; height: 52px; } }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 640px) { h1 { font-size: 23px; } .gallery img { height: 140px; } .pair { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -344,13 +361,33 @@ function directionCard(d, i) {
   const f = (v) => (v == null ? '–' : Number(v).toFixed(1));
   const fams = state.gate.families ?? [];
   const byFamily = s.by_family ?? {};
-  const imgs = (d.images ?? []).map((im) => im.start != null && d.frames
+  const tile = (im) => im.start != null && d.frames
     ? `<div class="tile"><button type="button" data-dir="${esc(d.id)}" data-start="${im.start}"><img loading="lazy" src="${esc(im.src)}" alt="${esc(im.caption)}"></button><span>${esc(im.caption)}</span></div>`
-    : `<button type="button" data-src="${esc(im.src)}" data-cap="${esc(im.caption)}"><img loading="lazy" src="${esc(im.src)}" alt="${esc(im.caption)}"></button>`).join('');
+    : `<button type="button" data-src="${esc(im.src)}" data-cap="${esc(im.caption)}"><img loading="lazy" src="${esc(im.src)}" alt="${esc(im.caption)}"></button>`;
+  // Hero scenarios first. The others are one tap away, but the council, walks and taste check cover them.
+  const imgs = (d.images ?? []).filter((im) => im.hero !== false).map(tile).join('');
+  const rest = (d.images ?? []).filter((im) => im.hero === false);
+  const restHtml = rest.length ? `<details class="fold"><summary>${rest.length} more scenario${rest.length > 1 ? 's' : ''} the council covered</summary><div class="gallery">${rest.map(tile).join('')}</div></details>` : '';
+  const parts = (d.parts ?? []).map((pt) => {
+    const pd = state.decisions[`${d.id}::${pt.id}`] ?? {};
+    const thumb = pt.src ? (pt.start != null && d.frames
+      ? `<button type="button" data-dir="${esc(d.id)}" data-start="${pt.start}" aria-label="Open ${esc(pt.name)}"><img loading="lazy" src="${esc(pt.src)}" alt=""></button>`
+      : `<button type="button" data-src="${esc(pt.src)}" data-cap="${esc(pt.name)}" aria-label="Open ${esc(pt.name)}"><img loading="lazy" src="${esc(pt.src)}" alt=""></button>`) : '<span></span>';
+    return `<div class="part" data-dir="${esc(d.id)}" data-part="${esc(pt.id)}" data-v="${pd.verdict ?? ''}">${thumb}<div class="pbody">
+      <p><b>${esc(pt.name)}</b>${pt.what ? ` <span class="muted">${esc(pt.what)}</span>` : ''}</p>
+      <div class="seg small" role="group" aria-label="${esc(pt.name)}">${[['keep', 'Keep'], ['drop', 'Drop']].map(([v, l]) => `<button type="button" data-pv="${v}" aria-pressed="${pd.verdict === v}" ${state.canWrite ? '' : 'disabled'}>${l}</button>`).join('')}</div>
+      <input type="text" data-pnote placeholder="A few words (optional)" value="${esc(pd.note ?? '')}" ${state.canWrite ? '' : 'disabled'} aria-label="Note on ${esc(pt.name)}">
+    </div></div>`;
+  }).join('');
+  const defects = (d.defects ?? []).map((p) => `<li>${esc(p)}</li>`).join('');
+  const assumes = (d.assumes ?? []).map((p) => `<li>${esc(typeof p === 'string' ? p : `${p.part ?? ''}: ${p.needs ?? ''}`)}</li>`).join('');
+  const tc = d.taste_check;
+  const qs = (state.gate.questions ?? []).map((q, n) => [q, n]).filter(([q]) => typeof q === 'object' && (q.directions ?? []).includes(d.id));
   const problems = (d.top_problems ?? []).map((p) => `<li>${esc(p)}</li>`).join('');
   const strengths = (d.strengths ?? []).map((p) => `<li>${esc(p)}</li>`).join('');
   const verdict = dec.verdict ?? '';
-  const noteLabel = verdict === 'scrap' ? 'Anything worth grafting from it? Name the part.' : verdict === 'nudge' ? 'What should change at the next stage?' : 'Note for the builder (optional)';
+  const noteLabel = verdict === 'scrap' ? 'Anything else worth grafting from it? (Parts above already count.)' : verdict === 'nudge' ? 'What should change at the next stage?' : 'Note for the builder (optional)';
+  const notePlaceholder = 'Key features:\n- …\n\nFeedback:\n- …\n\nOnly what you noticed. Skip anything that\'s fine.';
   return `<article class="card" data-id="${esc(d.id)}" data-verdict="${verdict}">
     <div class="stripe" aria-hidden="true"></div>
     <div class="body">
@@ -371,18 +408,24 @@ function directionCard(d, i) {
       </div>
       ${d.prototype || d.artifact_url ? `<p class="proto links">${d.prototype ? `<button type="button" data-proto="${esc(d.id)}">Open the prototype</button>` : ''}${d.artifact_url ? `<a href="${esc(d.artifact_url)}" target="_blank" rel="noopener">Open as its own page</a>` : ''} <span class="muted">Click through it yourself at any viewport. Pick a scenario to start from.</span></p>` : ''}
       ${imgs ? `<div class="gallery">${imgs}</div>` : ''}
+      ${restHtml}
       ${d.summary ? `<p class="muted">${esc(d.summary)}</p>` : ''}
+      ${tc ? `<p class="muted">Taste check: ${tc.found ? `${tc.found} place${tc.found > 1 ? 's' : ''} went against your earlier notes${tc.fixed ? ', fixed before this gate' : ''}` : 'nothing against your earlier notes'}.${tc.open?.length ? ` Needs you: ${tc.open.map(esc).join('; ')}` : ''}</p>` : ''}
+      ${parts ? `<div><h3>Parts</h3><p class="muted" style="margin:2px 0 8px">Keep or drop what you have a view on; skip the rest. Kept parts of a scrapped direction get grafted into the ones you keep.</p><div class="parts">${parts}</div></div>` : ''}
+      ${qs.map(([q, n]) => `<p class="qref">Question ${n + 1} is about this direction: ${esc(q.question)} <a href="#qPanel">Answer it</a>, or just say it in your note.</p>`).join('')}
       <div class="lists">
         ${strengths ? `<div><h3>Strengths</h3><ul>${strengths}</ul></div>` : ''}
-        ${problems ? `<div><h3>Top problems</h3><ul>${problems}</ul></div>` : ''}
+        ${problems ? `<div><h3>Design problems</h3><ul>${problems}</ul></div>` : ''}
       </div>
+      ${assumes ? `<details class="fold"><summary>Leans on ${(d.assumes ?? []).length} thing${(d.assumes ?? []).length > 1 ? 's' : ''} the brief doesn't promise</summary><ul>${assumes}</ul></details>` : ''}
+      ${defects ? `<details class="fold"><summary>${(d.defects ?? []).length} correctness problem${(d.defects ?? []).length > 1 ? 's' : ''} the loop fixes either way</summary><ul>${defects}</ul></details>` : ''}
       ${d.thesis ? `<details><summary>Read the thesis</summary><div class="md">${md(d.thesis)}</div></details>` : ''}
       <div class="decide">
         <div class="seg" role="group" aria-label="Decision for ${esc(d.name)}">
           ${['keep', 'nudge', 'scrap'].map((v) => `<button type="button" data-v="${v}" aria-pressed="${verdict === v}" ${state.canWrite ? '' : 'disabled'}>${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}
         </div>
         <label class="muted" for="note-${esc(d.id)}">${noteLabel}</label>
-        <textarea id="note-${esc(d.id)}" ${state.canWrite ? '' : 'disabled'}>${esc(dec.note ?? '')}</textarea>
+        <textarea id="note-${esc(d.id)}" placeholder="${esc(notePlaceholder)}" ${state.canWrite ? '' : 'disabled'}>${esc(dec.note ?? '')}</textarea>
         <div class="saved" aria-live="polite"></div>
       </div>
     </div>
@@ -569,6 +612,16 @@ $('#cards').addEventListener('click', (e) => {
   if (seqBtn) { const d = state.gate.items.find((it) => it.id === seqBtn.dataset.dir); return openViewer(d.frames, Number(seqBtn.dataset.start), d.name); }
   const zoomBtn = e.target.closest('button[data-src]');
   if (zoomBtn) return zoom(zoomBtn.dataset.src, zoomBtn.dataset.cap);
+  const pb = e.target.closest('button[data-pv]');
+  if (pb) {
+    if (pb.disabled) return;
+    const row = pb.closest('.part');
+    const pid = `${row.dataset.dir}::${row.dataset.part}`;
+    const verdict = state.decisions[pid]?.verdict === pb.dataset.pv ? null : pb.dataset.pv;
+    row.dataset.v = verdict ?? '';
+    row.querySelectorAll('button[data-pv]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.pv === verdict)));
+    return save(pid, { kind: 'part', direction: row.dataset.dir, part: row.dataset.part, verdict }, $('.saved', row.closest('.card')));
+  }
   const b = e.target.closest('.seg button');
   if (!b || b.disabled) return;
   const card = b.closest('.card');
@@ -578,6 +631,14 @@ $('#cards').addEventListener('click', (e) => {
   render();
 });
 $('#cards').addEventListener('input', (e) => {
+  if (e.target.matches('input[data-pnote]')) {
+    const row = e.target.closest('.part');
+    const pid = `${row.dataset.dir}::${row.dataset.part}`;
+    const value = e.target.value;
+    clearTimeout(timers[pid]);
+    timers[pid] = setTimeout(() => save(pid, { kind: 'part', direction: row.dataset.dir, part: row.dataset.part, note: value }, $('.saved', row.closest('.card'))), 700);
+    return;
+  }
   if (e.target.tagName !== 'TEXTAREA') return;
   const card = e.target.closest('.card');
   const id = card.dataset.id;
@@ -642,7 +703,9 @@ async function boot() {
   db.collection('decisions').where('gate', '==', g.gate_id).onSnapshot((snap) => {
     if (!snap.metadata.fromCache) { clearTimeout(timer); }
     for (const d of snap.docs) { const v = d.data(); if (v?.item) state.decisions[v.item] = v; }
-    render();
+    // Don't rebuild the cards under the owner's cursor: a re-render would drop what they're typing.
+    if (document.activeElement?.closest?.('#cards') && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)) renderTally();
+    else render();
     if (g.questions?.length && !document.activeElement?.closest?.('#questions')) renderQuestions();
   }, () => { clearTimeout(timer); notice('Saved decisions could not be loaded.'); });
   db.doc(`gates/${g.gate_id}`).onSnapshot((snap) => {

@@ -8,7 +8,7 @@ with seat names removed) and `OUT_FILE`.
 ## Do
 
 1. Re-read `LAB/seats/SEAT.md`, your round-1 report in `MINE`, and the artifacts in `PACK_DIR`.
-   Re-read `LAB/brief/spec.md`, `LAB/brief/decisions.md` and `LAB/rubrics/stages.json` when a
+   Re-read `LAB/brief/spec.md`, `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule) and `LAB/rubrics/stages.json` when a
    disagreement turns on them.
 2. Read every report in `OTHERS_DIR` (`other-1.json`, `other-2.json`, …). They are already
    relabeled, so their labels mean the same directions as yours.
@@ -22,7 +22,7 @@ with seat names removed) and `OUT_FILE`.
    `[{ "label", "what": "score|rank|problem", "from", "to", "because": "…what in the artifact convinced you…" }]`.
    An empty `changes` array is a fine answer.
 
-The round-1 rules still hold. Don't read `taste.md`, `stages/`, `references/`, score files, council
+The round-1 rules still hold. Don't read `taste.md` or `taste/`, `stages/`, `references/`, score files, council
 summaries or anything outside `PACK_DIR` and the files named above.
 
 ## Output

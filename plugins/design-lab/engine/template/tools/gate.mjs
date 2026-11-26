@@ -18,7 +18,7 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { CONFIG, LAB, ensureDir, readJson, scenarios, writeJson } from './lib.mjs';
+import { CONFIG, LAB, ensureDir, heroScenarios, readJson, scenarios, writeJson } from './lib.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, dflt = null) => { const i = args.indexOf(name); if (i < 0) return dflt; const v = args[i + 1]; args.splice(i, 2); return v; };
@@ -101,6 +101,9 @@ if (cmd === 'build') {
   rmSync(join(BUILD, 'proto', gateId), { recursive: true, force: true });
   const viewer = {};
   const scenarioTitles = Object.fromEntries(scenarios().map((s) => [s.id, s.goal]));
+  // Hero scenarios lead each card; the rest fold away (the council, walks and taste check cover them).
+  const heroIds = new Set(heroScenarios().map((s) => s.id));
+  const heroLimited = heroIds.size < scenarios().length;
   const firstSeat = council.seats[0].seat;
   const labelOf = Object.fromEntries(Object.entries(mapping[firstSeat]).map(([l, id]) => [id, l]));
   const noise = noiseFloor(council.stage);
@@ -133,7 +136,8 @@ if (cmd === 'build') {
       }
       for (const g of [...new Set(frames.map((f) => f.group))]) {
         const i = frames.findIndex((f) => f.group === g);
-        images.push({ src: frames[i].src, caption: `${g} · ${frames.filter((f) => f.group === g).length} frames`, start: i });
+        const sc = scenarioOf(frames[i]);
+        images.push({ src: frames[i].src, caption: `${g} · ${frames.filter((f) => f.group === g).length} frames`, start: i, hero: !heroLimited || !sc || heroIds.has(sc) });
       }
       viewer[id] = frames;
     } else {
@@ -144,6 +148,14 @@ if (cmd === 'build') {
     }
     const prev = rank > 0 ? summary.directions[summary.ranking[rank - 1]] : null;
     const c = chair.per_direction?.[id] ?? {};
+    // Parts: the direction's key features, each pointing at one frame or state. The owner keeps or
+    // drops parts, which is how they actually think about directions once there are a few good ones.
+    const frameList = viewer[id] ?? [];
+    const parts = (c.parts ?? []).map((pt, k) => {
+      const at = frameList.findIndex((f) => f.id === pt.where || (pt.where && f.id?.startsWith(pt.where)));
+      return { id: pt.id ?? `p${k + 1}`, name: pt.name ?? '', what: pt.what ?? '', where: pt.where ?? null, start: at >= 0 ? at : null, src: at >= 0 ? frameList[at].src : images[0]?.src ?? null };
+    });
+    const tc = existsSync(join(dir, 'taste-check.json')) ? readJson(join(dir, 'taste-check.json')) : null;
     return {
       kind: 'direction',
       id,
@@ -157,6 +169,14 @@ if (cmd === 'build') {
       summary: c.summary ?? '',
       strengths: c.strengths ?? [],
       top_problems: c.top_problems ?? [],
+      // Correctness problems (broken flows, wrong numbers, leaks): the loop fixes these before the
+      // next stage whatever the owner decides, so the board folds them away.
+      defects: c.defects ?? [],
+      parts,
+      // Parts that depend on technology or data the brief doesn't say exists. North-star ideas are
+      // welcome; the owner should just see what they lean on.
+      assumes: meta.assumes ?? [],
+      taste_check: tc ? { found: (tc.violations ?? []).length, fixed: existsSync(join(dir, 'taste-fixed.md')), open: (tc.violations ?? []).filter((v) => v.needs_owner).map((v) => v.what) } : null,
       images,
       frames: viewer[id] ?? null,
       prototype: copyPrototype(dir, gateId, id),
@@ -177,6 +197,9 @@ if (cmd === 'build') {
     families: summary.families ?? [],
     own_family_bias: summary.own_family_bias ?? {},
     chair_md: chairMd,
+    hero_scenarios: heroLimited ? [...heroIds] : null,
+    // A question may name the directions it's about ({ question, directions }); the board shows it
+    // on those cards as well as in the list.
     questions: chair.questions ?? [],
     items,
   });
@@ -209,6 +232,8 @@ if (cmd === 'build') {
   const gateDoc = extra && existsSync(resolve(extra)) ? JSON.parse(readFileSync(resolve(extra), 'utf8')) : {};
   const docOf = (v) => { let r = null; const w = (x) => { if (r) return; if (x && typeof x === 'object') { if ('submitted' in x) r = x; else Object.values(x).forEach(w); } }; w(v); return r ?? {}; };
   const g = docOf(gateDoc);
+  const parts = found.filter((d) => d.kind === 'part');
+  found.splice(0, found.length, ...found.filter((d) => d.kind !== 'part'));
   const record = {
     gate: gateId,
     submitted: !!g.submitted,
@@ -217,6 +242,9 @@ if (cmd === 'build') {
     nudged: found.filter((d) => d.verdict === 'nudge').map((d) => ({ id: d.item, note: d.note ?? '' })),
     scrapped: found.filter((d) => d.verdict === 'scrap').map((d) => ({ id: d.item, note: d.note ?? '' })),
     picks: found.filter((d) => d.pick).map((d) => ({ id: d.item, pick: d.pick, note: d.note ?? '' })),
+    // Per-part verdicts: { direction, part, verdict: keep|drop, note }. Kept parts of scrapped
+    // directions are grafts; dropped parts of kept directions are cuts.
+    parts: parts.filter((d) => d.verdict).map((d) => ({ direction: d.direction, part: d.part, verdict: d.verdict, note: d.note ?? '' })),
     // "decide": the owner leaves it to the loop. "both": build or test both options.
     answers: found.filter((d) => d.kind === 'question').sort((a, b) => Number(a.item.slice(1)) - Number(b.item.slice(1)))
       .map((d) => ({ id: d.item, question: d.question ?? '', choice: d.choice ?? null, answer: d.answer ?? '' })),

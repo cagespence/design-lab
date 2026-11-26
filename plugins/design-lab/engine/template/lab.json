@@ -2,8 +2,18 @@
   "name": "TODO: short name of what this lab designs, e.g. \"Checkout\"",
   "subject": "TODO: one sentence, e.g. \"the checkout and payment experience of an online grocery store\"",
   "generic_baseline": "TODO: the obvious, generic version a direction must beat, e.g. \"a standard multi-step checkout form\"",
+  "track": "full",
+  "entry": {
+    "trigger": "TODO: new product | new feature | insider insight | user feedback | metric | mandate | competitor | new technology | redesign",
+    "stakes": "TODO: low | medium | high: how much it matters and how hard it is to reverse",
+    "note": "Set by the design-lab:new intake. track: full, standard or quick (see tools/lib.mjs TRACKS)."
+  },
   "first_class": [
-    { "id": "phone", "name": "Phone", "definition": "The phone version is designed for the phone, not squeezed down from desktop." }
+    {
+      "id": "phone",
+      "name": "Phone",
+      "definition": "The phone version is designed for the phone, not squeezed down from desktop."
+    }
   ],
   "edge_cases": [
     "empty state: nothing to show yet",
@@ -13,10 +23,22 @@
   ],
   "constraints": [],
   "viewports": {
-    "desktop": { "width": 1440, "height": 900 },
-    "phone": { "width": 390, "height": 844, "mobile": true }
+    "desktop": {
+      "width": 1440,
+      "height": 900
+    },
+    "phone": {
+      "width": 390,
+      "height": 844,
+      "mobile": true
+    }
   },
-  "families": { "claude": true, "codex": false, "gemini": false },
+  "owner_scenarios": [],
+  "families": {
+    "claude": true,
+    "codex": false,
+    "gemini": false
+  },
   "references": {
     "source": "web",
     "collection_id": null,
@@ -28,17 +50,57 @@
     "notes": "Set source to a folder or file that holds the product's tokens and primitive components. F3 copies them into stages/F3/ds/. Leave null and F3 builds a small design system from taste.md and the references."
   },
   "councils": {
-    "F0": ["interface-designer", "ai-native", "complexity-critic", "glance-reader", "power-user"],
-    "F1": ["interface-designer", "complexity-critic", "accessibility", "glance-reader", "power-user"],
-    "F2": ["interface-designer", "ai-native", "accessibility", "glance-reader", "power-user"],
-    "F3": ["interface-designer", "accessibility", "glance-reader", "power-user"]
+    "F0": [
+      "interface-designer",
+      "ai-native",
+      "complexity-critic",
+      "glance-reader",
+      "power-user"
+    ],
+    "F1": [
+      "interface-designer",
+      "complexity-critic",
+      "content-designer",
+      "glance-reader",
+      "power-user"
+    ],
+    "F2": [
+      "interface-designer",
+      "ai-native",
+      "accessibility",
+      "trust",
+      "glance-reader",
+      "power-user"
+    ],
+    "F3": [
+      "interface-designer",
+      "content-designer",
+      "glance-reader",
+      "power-user"
+    ]
   },
   "stages": {
-    "F0": { "keep": 6 },
-    "F1": { "keep": 3, "scenarios": "all" },
-    "F2": { "keep": 1, "scenarios": "all", "walks": { "desktop": "all", "phone": "all" } },
-    "F3": { "rounds": 4, "rivals": 3 }
+    "F0": {
+      "keep": 6
+    },
+    "F1": {
+      "keep": 3,
+      "scenarios": "all"
+    },
+    "F2": {
+      "keep": 1,
+      "scenarios": "all",
+      "walks": {
+        "desktop": "all",
+        "phone": "all"
+      }
+    },
+    "F3": {
+      "rounds": 4,
+      "rivals": 3
+    }
   },
   "noise_floor": null,
-  "playwright_from": null
+  "playwright_from": null,
+  "taste_library": null
 }

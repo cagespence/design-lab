@@ -30,10 +30,14 @@ as the runbook says.
   Claude files one after another, wait for notifications (never poll), check one output per
   family, log a row.
 - Never patch an agent's output by hand. Fix the prompt in `prompts/` and run the step again.
+- From F1 on, run the taste check and fix before every council (RUNBOOK "Gate steps" step 0).
+- New context is normal. When a note, answer or fact changes what the brief says, follow RUNBOOK
+  "Late context": log it in `brief/frame.md`, write it into the brief, and say on the next board
+  what it changed.
 - At a gate: build, publish, ping, then **end your turn**. Gates block until the owner says
   they've submitted. Don't start the next stage on your own.
 - When the owner says they've submitted: read the decisions, record them, act on the answers
-  (RUNBOOK "Gate steps" 5 to 9), and continue.
+  (RUNBOOK "Gate steps" 5 to 10), and continue.
 - If the owner says usage is running high, move work to another family with `--family <name>`
   (for example `--family codex` or `--family gemini`) where the runbook allows it.
 - Keep `log.md` current: it's how the next session resumes.
@@ -44,3 +48,6 @@ as the runbook says.
 - Judges never read `taste.md`. Builders always do, and `brief/decisions.md`.
 - Nothing is published that holds anything but lab sample data.
 - The owner's words go into `taste.md` and `brief/decisions.md` verbatim.
+- After recording a gate, run `node tools/taste.mjs record <gateId>` and `node tools/taste.mjs export`.
+- The owner's attention is the budget. Fix defects without asking. Read notes for answers before
+  asking again. Never ask the owner to review what the taste check or the council already covers.

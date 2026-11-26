@@ -24,14 +24,14 @@ judge: never add your own scores. Your prompt gives you: `LAB`, `STAGE`, `COUNCI
 - At F2, each direction's `walks/summary.json` (persona walks), `interrogate/merged.json` (break
   attempts) and `graft-critique.md`. Treat `reproduced` findings as facts and `code_only` ones as
   risks. Put failed walks and reproduced high-severity findings in `top_problems`.
-- `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md`, and
+- `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule), and
   `LAB/lab.json` for the viewports, first-class surfaces, edge cases and constraints.
 - The noise floor: the `STAGE` entry in `LAB/stages/noise.json` (`mean_abs_diff`: how far two
   independent councils' scores differ on the same artifacts). If there is no entry for `STAGE`, use
   the last entry. If the file doesn't exist, use `noise_floor` in `lab.json`, or 0.3. This is the
   same floor the gate board uses to mark ties.
 
-Don't read `taste.md`. The recommendation is the council's; the owner weighs taste at the gate.
+Don't read `taste.md` or `taste/`. The recommendation is the council's; the owner weighs taste at the gate.
 
 ## Ties
 
@@ -79,7 +79,14 @@ screens fall behind them, but leave rivals out of the rankings, the keep and the
 3. **Split decisions.** Directions that two families' seats rank 2 or more places apart (`split`).
    Name the families and their ranks. Flag them, never drop them.
 4. **Consensus problems.** Problems raised by 2 or more seats, checked against the artifact,
-   merged, each with its fix.
+   merged, each with its fix. Sort each one into one of two kinds, because the owner's attention
+   goes only to the second:
+   - **Defects:** things that are simply wrong, whatever anyone's taste. A flow that dead-ends, a
+     number that doesn't add up, data a viewer shouldn't see, work lost without warning, a control
+     with no label, a spec rule broken. The loop fixes these before the next stage whatever the
+     owner decides.
+   - **Design problems:** choices a reasonable designer could make the other way: layout, density,
+     emphasis, wording, how many steps, what's shown up front.
 5. **Dismissed findings.** Problems you checked against the artifact and found false or
    hallucinated, each with the reason. Never drop a finding silently.
 6. **Spec misreads.** Any judge whose `spec_check` misreads the brief, and which scores that
@@ -94,6 +101,13 @@ screens fall behind them, but leave rivals out of the rankings, the keep and the
    three rankings, plus any split-decision direction worth a second look.
 9. **Graft candidates.** Strong parts of directions you don't recommend keeping, each naming the
    exact frame id, state id or thesis section, and the kept direction it would fit.
+10. **Parts.** For every direction, kept or not, its 3 to 7 key features: the things someone would
+    name if asked "what's good about this one?" or "what's this one's idea?" A part is concrete
+    and visible: one mechanism, one screen element or one move ("headline sentence above the
+    charts", "drag a measure onto a chart", "temporary exploration saved as a view"), never a
+    quality ("clean", "simple"). Each names the one frame or state id that shows it best. The
+    owner keeps or drops parts at the gate, so name them in the words a person would use, and
+    don't list a part twice under different names.
 
 `chair.json` holds the same record. The gate board reads `per_direction`, `recommended_keep` and
 `questions`; the orchestrator assigns `grafts` to kept directions.
@@ -106,15 +120,21 @@ screens fall behind them, but leave rivals out of the rankings, the keep and the
   "family_balanced_ranking": ["dir-id"],
   "recommended_keep": ["dir-id"],
   "splits": ["dir-id"],
-  "per_direction": { "dir-id": { "summary": "one line", "strengths": ["…"], "top_problems": ["…"] } },
+  "per_direction": { "dir-id": { "summary": "one line", "strengths": ["…"], "top_problems": ["…"],
+    "defects": ["…"],
+    "parts": [{ "id": "p1", "name": "a few words", "what": "one line", "where": "frame or state id" }] } },
   "dismissed": [{ "direction": "dir-id", "finding": "…", "why": "…" }],
   "grafts": [{ "from": "dir-id", "part": "…", "where": "frame id, state id or thesis section" }],
-  "questions": ["…"] }
+  "questions": [{ "question": "…", "directions": ["dir-id"] }] }
 ```
 
-- `per_direction` has an entry for every direction in the ranking. `top_problems` lists up to 5,
-  most severe first, each one line with its fix.
-- `questions` are plain strings, written exactly as the owner will read them.
+- `per_direction` has an entry for every direction in the ranking. `top_problems` lists up to 5
+  design problems, most severe first, each one line with its fix. `defects` lists every
+  correctness problem, each one line with its fix; the board folds them away, so don't repeat
+  them in `top_problems`. `parts` lists 3 to 7 parts, ids `p1`, `p2`, ….
+- `questions`: each one written exactly as the owner will read it, with the directions it is
+  about (empty when it is about all of them). The board shows a question on those directions'
+  cards too, because the owner often answers in a note on the direction rather than in the list.
 - Leave `cross_family_ranking` and `family_balanced_ranking` empty when the preference can't be
   measured.
 

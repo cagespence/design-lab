@@ -1,7 +1,8 @@
 # F2 builder: a clickable prototype for one direction
 
 You turn one kept direction into a working mid-fi prototype. Your prompt gives you: `LAB`,
-`DIRECTION_ID`, `FAMILY` (the model family you run on), `IN_DIR` (the direction's F1 folder),
+`DIRECTION_ID`, `FAMILY` (the model family you run on), `IN_DIR` (the direction's F1 folder, or
+its F0 folder on the quick track, which has no F1: then build from the thesis and sketch),
 `GATE_FILE` (the owner's decisions at the last gate), `GRAFTS` (parts of other directions to bring
 in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) and `OUT_DIR`.
 
@@ -10,7 +11,7 @@ in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) and `OUT_DI
 1. `LAB/AGENTS.md`, and follow it.
 2. `LAB/lab.json`: `viewports`, `first_class`, `edge_cases`, `constraints` and `generic_baseline`.
 3. `LAB/brief/spec.md` (including its Limits and reading rules), `LAB/brief/people-and-scenarios.md`
-   and `LAB/brief/decisions.md`. The owner's decisions bind as firmly as the spec, and a later
+   and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule). The owner's decisions bind as firmly as the spec, and a later
    decision overrides an earlier one.
 4. Everything in `IN_DIR`, plus `IN_DIR/cuts.md` if it exists (the subtract pass: apply every cut
    in it).
@@ -25,6 +26,7 @@ in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) and `OUT_DI
 6. For each graft in `GRAFTS`: the named frames (`where`) in the `from` direction's F1 folder, which
    sits next to `IN_DIR`. Fit the part into this direction without changing its idea.
 7. `LAB/taste.md`, `LAB/prompts/neutral-kit.css` and `LAB/data/sample-data.json`.
+8. `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about.
 
 ## Build in `OUT_DIR/app/`
 
@@ -78,8 +80,12 @@ in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) and `OUT_DI
   starting points on the board. `actions` is optional:
   `[{ "click": "css selector" } | { "fill": ["selector", "text"] } | { "press": "Enter" } | { "wait": 300 }]`.
 - **`OUT_DIR/meta.json`**:
-  `{ "id": "DIRECTION_ID", "name", "family": "FAMILY", "one_liner", "key_states": ["3 state ids"], "concept_count": N, "nouns": ["…"], "edge_routes": { "#edge-empty": "the edge case it shows, in lab.json's words" } }`.
+  `{ "id": "DIRECTION_ID", "name", "family": "FAMILY", "one_liner", "key_states": ["3 state ids"], "concept_count": N, "nouns": ["…"], "edge_routes": { "#edge-empty": "the edge case it shows, in lab.json's words" }, "assumes": [] }`.
   Carry `name` and `one_liner` over from F1, updated if the cuts changed them.
+- **`assumes`** in `meta.json`: the parts of this direction that depend on technology or data the
+  brief doesn't say exists (for example "turns a typed question into the right chart: needs AI
+  that reads intent"). Keep a bold idea that needs them: a direction can be a north star. Just
+  name what it leans on, in one line each, as `[{ "part": "…", "needs": "…" }]`, or `[]`.
 
 ## Check your work
 

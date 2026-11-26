@@ -9,13 +9,13 @@ on, such as `claude`, `codex` or `gemini`) and `OUT_DIR`.
 1. `LAB/AGENTS.md`, and follow it. Never read outside the lab or other directions' folders.
 2. `LAB/lab.json`: `name` and `subject` (what you are designing), `generic_baseline` (the obvious
    version every direction must beat), `first_class`, `edge_cases`, `constraints` and `viewports`.
-3. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md`. This is
+3. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule). This is
    the whole brief. The owner's decisions bind as firmly as the spec, and a later decision
    overrides an earlier one.
 4. Your lens: the entry in `LAB/lenses.json` whose `id` is `DIRECTION_ID`. The lens's `force` is a
    constraint, not a suggestion. Push it further than feels comfortable. Other generators cover the
    other lenses, so don't hedge toward them.
-5. `LAB/taste.md`.
+5. `LAB/taste.md`, and `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about.
 6. The references in `LAB/references/`: one folder per area in `LAB/references/areas.json`, each
    with an `INDEX.md`. Skim every index, then look at the images in the areas that matter most to
    your lens. Use them for inspiration and cite what you borrow. Don't copy any product's look.
@@ -70,8 +70,13 @@ nothing overflows it.
 
 ```json
 { "id": "DIRECTION_ID", "name": "short name", "family": "FAMILY",
-  "one_liner": "…", "concept_count": 0 }
+  "one_liner": "…", "concept_count": 0, "assumes": [] }
 ```
+
+- **`assumes`** in `meta.json`: the parts of this direction that depend on technology or data the
+  brief doesn't say exists (for example "turns a typed question into the right chart: needs AI
+  that reads intent"). Keep a bold idea that needs them: a direction can be a north star. Just
+  name what it leans on, in one line each, as `[{ "part": "…", "needs": "…" }]`, or `[]`.
 
 ## Rules
 

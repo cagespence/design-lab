@@ -10,7 +10,7 @@ seat agrees with the owner. Your prompt gives you: `LAB`, `SEAT`, `PAIRS_FILE` a
    important number easier to find?") and two image file names, `a` and `b`, in the same folder as
    `PAIRS_FILE`.
 
-**Don't read** anything else: not `taste.md`, not `references/` or its `INDEX.md` files, not other
+**Don't read** anything else: not `taste.md` or `taste/`, not `references/` or its `INDEX.md` files, not other
 judges' picks and not the owner's picks. Judge only what the two images show. Don't look up the
 products. A brand you recognize is not evidence either way.
 

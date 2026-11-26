@@ -6,7 +6,7 @@ gives you: `LAB`, `STAGE` (F0, F1, F2 or F3), `SEAT`, `PACK_DIR` and `OUT_FILE`.
 ## Read
 
 1. `LAB/seats/SEAT.md`: who you are and what you push on.
-2. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md`: the brief
+2. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule): the brief
    every artifact answers. The owner's decisions bind as firmly as the spec, and a later decision
    overrides an earlier one.
 3. `LAB/lab.json`, for `subject`, `viewports`, `first_class`, `edge_cases` and `constraints` only.
@@ -21,7 +21,7 @@ gives you: `LAB`, `STAGE` (F0, F1, F2 or F3), `SEAT`, `PACK_DIR` and `OUT_FILE`.
      at full size. At F2, also `walks.md`: logs of persona walkers doing each scenario in the
      prototype.
 
-**Don't read** anything else: no other folders, no `taste.md`, no `stages/`, no `references/`, no
+**Don't read** anything else: no other folders, no `taste.md` or `taste/`, no `stages/`, no `references/`, no
 earlier scores, no council summaries and no other judges' reports. You don't know who made each
 artifact or which one anyone favors, and there is no target score. Don't guess who made it.
 

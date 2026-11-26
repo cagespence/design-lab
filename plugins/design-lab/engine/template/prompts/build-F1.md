@@ -9,7 +9,7 @@ to bring in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) an
 
 1. `LAB/AGENTS.md`, and follow it.
 2. `LAB/lab.json`: `viewports`, `first_class`, `edge_cases`, `constraints` and `generic_baseline`.
-3. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md`. The
+3. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule). The
    owner's decisions bind as firmly as the spec, and a later decision overrides an earlier one.
 4. `IN_DIR/thesis.md`, `IN_DIR/sketch.html` and `IN_DIR/cuts.md`, if there is one (the subtract
    pass: apply every cut in it). The thesis is the direction. Don't drift into a different idea.
@@ -23,7 +23,7 @@ to bring in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) an
      say which in your summary.
 6. For each graft in `GRAFTS`: read the named part (`where`) in the `from` direction's folder,
    which sits next to `IN_DIR`. Fit it into this direction without changing its idea.
-7. `LAB/taste.md`.
+7. `LAB/taste.md`, and `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about.
 8. `LAB/data/sample-data.json` for realistic content.
 
 ## Write into `OUT_DIR`
@@ -42,8 +42,12 @@ to bring in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) an
     show how the direction handles it in that scenario's frames.
 - **`index.html`**: links to every storyboard, with one sentence per scenario.
 - **`meta.json`**:
-  `{ "id": "DIRECTION_ID", "name", "family": "FAMILY", "one_liner", "key_frames": ["3 frame ids that best show the direction"], "concept_count": N, "nouns": ["…"] }`.
+  `{ "id": "DIRECTION_ID", "name", "family": "FAMILY", "one_liner", "key_frames": ["3 frame ids that best show the direction"], "concept_count": N, "nouns": ["…"], "assumes": [] }`.
   Carry `name` and `one_liner` over from F0, updated if the cuts changed them.
+- **`assumes`** in `meta.json`: the parts of this direction that depend on technology or data the
+  brief doesn't say exists (for example "turns a typed question into the right chart: needs AI
+  that reads intent"). Keep a bold idea that needs them: a direction can be a north star. Just
+  name what it leans on, in one line each, as `[{ "part": "…", "needs": "…" }]`, or `[]`.
 
 ## Lo-fi rules
 

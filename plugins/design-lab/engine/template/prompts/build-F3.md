@@ -11,10 +11,11 @@ You may write in `DS_DIR` and `OUT_DIR`, and nowhere else.
 ## Read first
 
 1. `LAB/AGENTS.md`, and follow it.
-2. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md`.
+2. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule).
 3. `LAB/lab.json`: `viewports`, `first_class`, `edge_cases`, `constraints` and `design_system`
    (`name`, `source`, `notes`).
-4. `LAB/taste.md`, all of it. At F3 the owner's visual preferences matter most.
+4. `LAB/taste.md`, all of it. At F3 the owner's visual preferences matter most. Then
+   `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about. At F3, the calibration picks matter as much as the gate notes.
 5. `IN_DIR`: the whole source in `app/`, `states.json`, `meta.json`, `thesis.md`, `sources.md` or
    `applied.md` if they exist, and the PNGs in `captures/`. This is what you must keep.
 6. `DS_DIR/README.md` and every file it names, if it exists.

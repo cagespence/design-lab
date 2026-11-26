@@ -20,7 +20,7 @@ prompt gives you: `LAB` (the lab's absolute path), `DIRECTION_ID`, `DIR` (the pr
 5. If they exist: `DIR/walks/summary.json` (where persona walkers got stuck) and
    `DIR/interrogate/merged.json` (what broke). Build on them, but don't just repeat them.
 
-Don't read `taste.md`. Your critique answers the brief, not what the owner likes.
+Don't read `taste.md` or `taste/`. Your critique answers the brief, not what the owner likes.
 
 ## Critique
 

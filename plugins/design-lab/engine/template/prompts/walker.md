@@ -15,7 +15,7 @@ brief), `VIEWPORT` (a viewport name from `LAB/lab.json`), `SESSION` (a unique se
 2. Read `LAB/lab.json` for `VIEWPORT` and `first_class`. If the person in your scenario works
    through one of the first-class surfaces (for example an agent working through another client),
    act only as that surface allows.
-3. Don't read the direction's thesis, notes, `states.json` or code, `taste.md`, or other walks. You
+3. Don't read the direction's thesis, notes, `states.json` or code, `taste.md` or `taste/`, or other walks. You
    only know what the person would know.
 4. Start a browser session:
    `node LAB/tools/walker.mjs start SESSION "URL#sNN-start" VIEWPORT SHOTS_DIR`

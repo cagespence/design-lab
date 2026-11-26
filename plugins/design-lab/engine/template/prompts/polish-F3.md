@@ -10,9 +10,9 @@ prompt gives you: `LAB` (the lab's absolute path), `DIRECTION_ID`, `IN_DIR` (the
 ## Read first
 
 1. `LAB/AGENTS.md`, and follow it.
-2. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md`.
+2. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule).
 3. `LAB/lab.json`: `viewports`, `first_class`, `edge_cases` and `constraints`.
-4. `LAB/taste.md`.
+4. `LAB/taste.md`, and `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about.
 5. `DS_DIR/README.md` and every file it names.
 6. `IN_DIR`: `meta.json` (its `id` is the previous round's id), `states.json`, `changes.md`, the
    whole source in `app/`, and the PNGs in `captures/`.

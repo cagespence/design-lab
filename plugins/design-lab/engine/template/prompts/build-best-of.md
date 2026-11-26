@@ -11,11 +11,11 @@ Your prompt gives you: `LAB` (the lab's absolute path), `BASE_DIR` (the prototyp
 ## Read first
 
 1. `LAB/AGENTS.md`, and follow it.
-2. `LAB/brief/spec.md`, all of it, and `LAB/brief/decisions.md`. The decisions bind as firmly as
+2. `LAB/brief/spec.md`, all of it, and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule). The decisions bind as firmly as
    the spec, and a later decision overrides an earlier one.
 3. `LAB/brief/people-and-scenarios.md`.
 4. `LAB/lab.json`: `viewports`, `first_class`, `edge_cases` and `constraints`.
-5. `LAB/taste.md`, the latest gate's section above all.
+5. `LAB/taste.md`, the latest gate's section above all, and `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about.
 6. `MATRIX`, and the markdown next to it (same name, `.md`) for the reasoning behind each pick.
 7. `CHAIR`: the council's ranking, consensus problems and graft candidates. It may be missing; if
    so, say so in `sources.md`.

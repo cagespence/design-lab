@@ -12,6 +12,8 @@
 //   node tools/jobs.mjs build <F1|F2> <gateId> [--from <stage>]
 //   node tools/jobs.mjs combine <fromStage> <toStage> <gateId>   (reads stages/gates/<gateId>.mixes.json)
 //   node tools/jobs.mjs walks <stage> [--scenarios 1,2|all] [--viewports desktop,phone]
+//   node tools/jobs.mjs taste-check <stage> [--only id,id]          (before every gate from F1 on)
+//   node tools/jobs.mjs taste-fix <stage>                          (fixes what taste-check found)
 //   node tools/jobs.mjs interrogate <stage>
 //   node tools/jobs.mjs reproduce <stage>
 //   node tools/jobs.mjs graft <stage> <gateId>
@@ -30,7 +32,7 @@
 // Output: stages/runs/<name>.claude-<n>.json and stages/runs/<name>.families.json.
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
-import { CONFIG, FAMILIES, LAB, ensureDir, familyOr, nthFamily, nthOther, readJson, scenarios, writeJson } from './lib.mjs';
+import { CONFIG, FAMILIES, LAB, TRACK, activeLenses, ensureDir, familyOr, heroScenarios, nthFamily, nthOther, readJson, scenarios, writeJson } from './lib.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, dflt = null) => { const i = argv.indexOf(name); if (i < 0) return dflt; const v = argv[i + 1]; argv.splice(i, 2); return v; };
@@ -43,10 +45,11 @@ const fromFlag = flag('--from');
 const baseFlag = flag('--base');
 const roundFlag = flag('--round');
 const councilFlag = flag('--council');
+const only = flag('--only');
 const [task, a1, a2, a3] = argv;
 const L = (p) => join(LAB, p);
 const RUNS = ensureDir(L('stages/runs'));
-const PREV = { F1: 'F0', F2: 'F1', F3: 'F2' };
+const PREV = { F1: 'F0', F2: TRACK.f1 ? 'F1' : 'F0', F3: 'F2' };
 const NAME = CONFIG.name ?? 'the product';
 const NO_WRITE = 'You cannot write files in this sandbox. Return the JSON object as your final message and nothing else; the lab saves it to OUT_FILE for you.';
 const NO_WRITE_MD = 'You cannot write files in this sandbox. Return the markdown as your final message and nothing else; the lab saves it to OUT_FILE for you.';
@@ -110,7 +113,7 @@ if (task === 'scout') {
   }
 } else if (task === 'generate-F0') {
   // Lenses take turns across the families, unless a lens names a family that's on.
-  readJson(L('lenses.json')).lenses.forEach((lens, i) => {
+  activeLenses().forEach((lens, i) => {
     const out = ensureDir(L(`stages/F0/${lens.id}`));
     const family = pick(FAMILIES[lens.family] ? lens.family : nthFamily(i));
     push({ family, label: `generate ${lens.id}`, promptFile: 'generate-F0.md', values: { DIRECTION_ID: lens.id, FAMILY: family, OUT_DIR: out }, mode: 'work', dir: out, out: join(out, '.cli-final.md') });
@@ -176,7 +179,9 @@ if (task === 'scout') {
   }
 } else if (task === 'walks') {
   const stage = a1;
-  const plan = CONFIG.stages?.F2?.walks ?? { desktop: 'all', phone: 'all' };
+  // The quick and standard tracks walk only the hero scenarios unless lab.json says otherwise.
+  const dflt = TRACK.walks === 'hero' ? heroScenarios().map((s) => s.n) : 'all';
+  const plan = CONFIG.stages?.F2?.walks ?? Object.fromEntries(Object.keys(CONFIG.viewports ?? { desktop: 1, phone: 1 }).map((vp) => [vp, dflt]));
   const viewports = viewportFlag ? viewportFlag.split(',') : Object.keys(plan);
   name = `walks-${stage}-${viewports.join('+')}`;
   const all = scenarios().map((s) => s.n);
@@ -191,6 +196,27 @@ if (task === 'scout') {
       push({ family: 'claude', label: `walk ${id} s${nn} ${vp}`, promptFile: 'walker.md', effort: 'medium', schema: 'json', values: { DIRECTION_ID: id, URL: fileUrl(dir), SCENARIO: n, VIEWPORT: vp, SESSION: `${id}-s${nn}-${vp}`, OUT_FILE: join(dir, `walks/s${nn}-${vp}.json`) } });
     }
   }
+} else if (task === 'taste-check' || task === 'taste-fix') {
+  // Taste check: before a gate, one agent per direction holds the build to the owner's own words and
+  // judgements (taste.md, taste/exemplars.json, brief/decisions.md) and lists every place it goes
+  // against them. taste-fix then fixes only those places. Judges never see either: this is the
+  // builders' side of the loop, so the owner doesn't have to catch the same thing twice.
+  const stage = a1;
+  name = `${task}-${stage}`;
+  const ids = readdirSync(L(`stages/${stage}`)).filter((d) => existsSync(L(`stages/${stage}/${d}/meta.json`)) && (!only || only.split(',').includes(d)));
+  ids.forEach((id, i) => {
+    const dir = L(`stages/${stage}/${id}`);
+    if (task === 'taste-check') {
+      const out = join(dir, 'taste-check.json');
+      // Reading captures needs no browser, so the check can run on any family.
+      push({ family: pick(nthFamily(i)), label: `taste-check ${id}`, promptFile: 'taste-check.md', schema: 'json', effort: 'high', values: { STAGE: stage, DIRECTION_ID: id, DIR: dir, OUT_FILE: out }, dir, out, images: keyImages(dir) });
+    } else {
+      const check = join(dir, 'taste-check.json');
+      if (!existsSync(check) || !(readJson(check).violations ?? []).length) return;
+      // Fixers re-capture their work in a browser, so they stay on Claude.
+      push({ family: 'claude', label: `taste-fix ${id}`, promptFile: 'taste-fix.md', effort: 'high', values: { STAGE: stage, DIRECTION_ID: id, DIR: dir, CHECK_FILE: check } });
+    }
+  });
 } else if (task === 'interrogate') {
   const stage = a1;
   name = `interrogate-${stage}`;

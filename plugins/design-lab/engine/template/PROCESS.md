@@ -8,10 +8,42 @@ at a time, so effort goes only to directions that survived.
 [RUNBOOK.md](RUNBOOK.md) has the exact steps. This file says why each part exists, and what the
 first real run taught.
 
+## Taste decides
+
+The lab is built for one person with taste, not for a committee or a focus group. Steve Jobs
+argued that people often don't know what they want until you show it to them, and that it isn't
+the customer's job to know. He started from the customer's experience and worked backwards to the
+technology, and he put the final call on taste: exposing yourself to the best work people have
+done, and bringing that into your own. The lab takes the same stance:
+
+- **The owner decides.** The loop generates, tests and ranks, but at every gate the owner chooses,
+  and the owner's choices steer every build after it. Nothing synthetic outvotes them.
+- **Synthetic checks find what's broken, not what's good.** Councils, persona walks and
+  interrogation are very good at correctness: a dead end, a number that doesn't add up, data a
+  viewer shouldn't see, a rule the brief set. They are poor proxies for taste. In the first run,
+  calibrated judges agreed with the owner's picks 51% of the time, about chance. So the loop fixes
+  defects without asking, and leaves taste to the owner.
+- **Empathy comes first, through the frame.** The people, their jobs and their scenarios come
+  before any design, so every direction starts from someone's experience, not from a technology or
+  a feature request.
+- **Exposure feeds taste.** The scouts bring the best screens in each area. Calibration and every
+  gate put real work in front of the owner, and the judgements they make sharpen their taste for
+  the next round.
+
+Taste is hard to put into words, and the lab doesn't try to reduce it to rules. The owner described
+it as opinions formed from many experiences in a domain, judged mostly below conscious thought,
+refined by judgement in a loop that needs constant exposure, and living in the thing produced, not
+in a description of it. So the lab keeps taste the way it exists: as judgements on real artifacts.
+`taste.md` holds the owner's words, but `taste/` holds what those words were about: the screens and
+parts the owner kept and let go, with the words as captions. Builders look at the images. The taste
+library carries them from one lab to the next.
+
 ## The shape
 
 ```mermaid
 flowchart LR
+  X[Context extraction<br/>if the subject exists] -.-> FR
+  FR[Frame: assume, then confirm<br/>track from entry point and stakes] --> B
   B[Brief] --> S[Scout references]
   S --> C[Calibrate judges on the owner's taste]
   C --> F0[F0 Theses<br/>16 directions]
@@ -25,9 +57,13 @@ flowchart LR
   G3 --> F3[F3 Hi-fi, polished<br/>against rivals]
   G3b -.-> F3
   F3 --> G4{{Gate 4: final}}
-  G1 & G2 & G3 -.notes.-> T[(taste.md and<br/>brief/decisions.md)]
+  G1 & G2 & G3 -.notes.-> T[(taste.md, taste/ exemplars,<br/>brief/decisions.md)]
+  G1 & G2 & G3 -.late context.-> FR
   T -.-> F1 & F2 & F3
 ```
+
+The quick track skips F1 and builds F2 from the F0 theses. The standard track runs half the F0
+lenses and no noise council. The Tracks row below says why.
 
 Every stage follows the same pattern:
 
@@ -38,11 +74,14 @@ Every stage follows the same pattern:
    except grafts the orchestrator hands it on purpose.
 3. **Test** (F2 and later): persona walks drive each prototype the way a person would, and two
    agents try to break it, one in the browser and one reading the source.
-4. **Council** in two rounds. Judges score alone (blind, read-only, every family). Then each
+4. **Taste check** (F1 and later): one agent per direction holds the build to the owner's earlier
+   words and judgements, and a fixer changes only what it flags, before anyone scores it.
+5. **Council** in two rounds. Judges score alone (blind, read-only, every family). Then each
    judge reads the others' anonymized reports and may revise once. A chair merges the results,
    writes the dissents and the findings it dismissed, and turns open product questions into
-   questions for the owner.
-5. **Gate.** The loop publishes a board, pings the owner and stops. Keep, nudge or scrap, notes,
+   questions for the owner. It sorts problems into defects (fixed either way) and design
+   problems, and lists each direction's parts.
+6. **Gate.** The loop publishes a board, pings the owner and stops. Keep, nudge or scrap, notes,
    and answers go into `taste.md` and `brief/decisions.md`. Only then does the next stage start.
 
 Within a stage the loop never waits on the owner. It sends one-line FYI pings and carries on.
@@ -51,6 +90,10 @@ Within a stage the loop never waits on the owner. It sends one-line FYI pings an
 
 | Part | Why |
 |---|---|
+| **Frame first: assume, then confirm.** | The commonest failure in design is solving before framing ("add a dashboard"). The intake reads everything first, drafts the problem, jobs, goals, non-goals, constraints and assumptions itself, then asks the owner to confirm or correct numbered statements. Answering is much cheaper than writing, and every assumption stays visible with its status. |
+| **Context extraction.** | Designing from first principles needs a fresh start, but a design still has to fit the system around it. When the subject exists today, one agent describes it as capabilities (no screen words) plus the system it touches, and the lab designs from that. |
+| **Late context.** | Nobody has all the context up front. New facts arrive at every gate. They're logged in the frame's Changes table, classified by impact, and written into the brief, so no later stage repeats the mistake. |
+| **Tracks.** | A one-line fix and a new product shouldn't get the same process. The entry point (new product, feature, insight, feedback, metric, mandate…) and the stakes pick a full, standard or quick track. |
 | **Isolation.** Agents read only the lab. | Designers anchor on what exists. The lab holds the brief and nothing else, so directions start from the problem, not from today's screens. |
 | **Brief with reading rules.** | Judges misread specs, and all of them tend to misread the same rule. Reading rules settle the ambiguous parts, and every judge restates them before scoring, so the chair catches misreadings. |
 | **Scout references.** | Generators borrow from real products and cite what they took. Calibration pairs and F3 rivals come from the same references. |
@@ -62,6 +105,10 @@ Within a stage the loop never waits on the owner. It sends one-line FYI pings an
 | **Blind, shuffled packs.** | Each seat gets its own A/B/C labels and never sees who built what, past scores or the owner's taste. |
 | **Deliberation and a chair.** | One round of reading the others' reports catches what a single judge missed, without collapsing into consensus. The chair keeps the dissents. |
 | **Owner at every gate.** | The loop can rank, but only the owner decides. Notes flow forward to builders, never to judges. |
+| **Taste check.** | Builders drift back to what the owner already let go, and the owner ends up repeating notes. A checker reads the owner's words and exemplars and finds those places before the owner does. Judges still never see taste. |
+| **Parts, hero scenarios and folded defects.** | Owners think in parts ("keep the headline sentence, drop the change list"), not in whole directions. The board asks for keep or drop on each direction's parts, leads with the 3 or 4 hero scenarios, and folds away the defects the loop fixes anyway. |
+| **North stars allowed.** | Build cost is low with AI, and a direction can exist to convince someone of an idea. Directions list what they lean on (`assumes`) instead of being scored down for it. |
+| **Taste library.** | Taste builds across projects. The owner's judgements from every lab, as images with words, carry into the next one, and the next lab can calibrate its judges on picks the owner already made. |
 | **Files as state.** | Everything lives in the lab folder: brief, taste, log, stages, councils, gate records. A loop can stop, resume in a new session, or be audited. |
 
 ## Lessons from the first run
@@ -129,6 +176,52 @@ than 250 agent runs). These lessons are now built into the engine.
 - **Publishing has limits.** One publish takes at most 255 files, and an artifact version holds at
   most 511. `gate.mjs` now splits the board into ordered publishes and removes the last gate's files.
 
+### The owner's attention
+
+A second look at the first run's gates, after the fact, changed how gates work:
+
+- **The owner's review grew with fidelity.**
+
+  | Gate | Notes | Frames reviewed |
+  |---|---|---|
+  | 1 | about 390 words | — |
+  | 2 | about 1,600 words | 475 |
+  | 3 | about 1,900 words | 280, plus three prototypes |
+
+  The last gate before F3 was never recorded.
+- **Much of it was filler or repetition.**
+  - 14 of 50 scenario notes at gate 2 were "Fine", "Perfect", "Meh" or "—".
+  - The same dislike of an inline change list came up seven times across three gates, after it
+    was already in `taste.md`.
+  - The same feasibility doubt came up four times. It was domain knowledge the brief should have
+    held.
+
+  Now the taste check catches repeats, hero scenarios lead the board, and domain facts in notes go
+  straight into the brief.
+- **The owner thought in parts.** At gate 3 they invented their own format, "Key features" and
+  "Feedback", nudged all three prototypes, and asked to combine them. The board now asks about
+  parts, and its note box starts with that format.
+- **Questions were answered in notes.** Of six questions at gate 3, two got explicit answers. The
+  owner answered another in a direction's note ("I really love the overview sentence"). Questions
+  now show on the cards they're about, and the orchestrator reads notes for answers.
+- **The council and the owner covered different ground.**
+  - **The council:** data leaks, totals that didn't reconcile and lost drafts. The owner never
+    mentioned any of these, so the council can own correctness.
+  - **The owner:** labels, wording, placement and domain realities. The council caught almost
+    none of these, and once recommended a graft the owner had already disliked. Hence the content
+    designer seat, the taste check, and grafts filtered against taste.
+
+## What the lab leaves to implementation
+
+The prototype the owner picks is the spec. These come later, in the real codebase:
+- detailed state-by-state specs;
+- accessibility audits and keyboard work;
+- instrumentation;
+- launch, rollout and measurement.
+
+The lab keeps them in mind (an accessibility seat at F2, edge-case routes, first-class surfaces) but
+doesn't spend the owner's time on them.
+
 ## Sources
 
 | Source | What the loop takes from it |
@@ -137,3 +230,9 @@ than 250 agent runs). These lessons are now built into the engine.
 | pstack (Lauren Tan) | Arena (parallel attempts, a judge from another family, pick a base and graft), exhaust the design space, interrogate, subtract before you add, trust before parallel, never block on the human, and a "ketchup" of everything waiting on you. |
 | Luke Wroblewski's published writing | The interface designer seat's principles. The seat never speaks as him. |
 | Mobbin | Optional reference source: screens and flows from real products. |
+| obra/superpowers `brainstorming` | Look before you ask; play back what you understood with an invitation to correct; a default they never heard is one they couldn't reject. |
+| GitHub spec-kit `/specify` and `/clarify` | Draft with informed guesses recorded as assumptions; at most a few blocking questions, each with a recommended answer that "yes" accepts; write each answer back immediately and leave no stale text. |
+| Matt Pocock's grilling skill | Ask the decision frontier in rounds: only questions whose prerequisites are settled. Facts are the agent's job, decisions are the person's. |
+| BMAD Method (analyst brief) | List premises for the owner to agree or disagree with; a yes to a group accepts nothing; calibrate depth to stakes; an append-only log of facts, decisions and changes. |
+| Shape Up, JTBD, Teresa Torres, David Bland | The problem as one concrete story of today failing; no-gos and rabbit holes; job stories; opportunities that are needs, not solutions in disguise; assumptions sorted by importance and evidence. |
+| Steve Jobs | Taste as the deciding instrument; people often don't know what they want until they see it; start from the customer's experience. |

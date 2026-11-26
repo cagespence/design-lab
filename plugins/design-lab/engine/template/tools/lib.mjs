@@ -116,6 +116,46 @@ export function scenarios() {
     .map((m) => ({ n: Number(m[1]), id: `s${m[1].padStart(2, '0')}`, person: m[2].trim(), entry: m[3].trim(), goal: m[4].trim(), success: m[5].trim() }));
 }
 
+// Hero scenarios: the few flows the owner reviews closely at every gate (lab.json "owner_scenarios",
+// scenario numbers). The councils, walks and taste check cover the rest; the board folds them away.
+// Empty means every scenario is a hero, as before.
+export function heroScenarios() {
+  const want = (CONFIG.owner_scenarios ?? []).map(Number).filter(Boolean);
+  const all = scenarios();
+  return want.length ? all.filter((s) => want.includes(s.n)) : all;
+}
+
+// Tracks scale the loop to the bet (lab.json "track"). The intake picks one from where the idea came
+// from and how hard it is to reverse; lab.json "stages" still overrides any number here.
+//   full:     a new product or a hard-to-reverse change. Every stage, 16 lenses.
+//   standard: a new feature in a known area. 8 lenses (one per kind), no noise council, walks on
+//             the hero scenarios only.
+//   quick:    a focused change or a single insight. 4 lenses, no F1 (F2 builds straight from F0),
+//             a short calibration (or none when the taste library already holds picks).
+export const TRACKS = {
+  full: { lenses: 16, f1: true, noise: true, calibration: 'full', walks: 'all', keep: { F0: 6, F1: 3, F2: 1 } },
+  standard: { lenses: 8, f1: true, noise: false, calibration: 'full', walks: 'hero', keep: { F0: 4, F1: 2, F2: 1 } },
+  quick: { lenses: 4, f1: false, noise: false, calibration: 'short', walks: 'hero', keep: { F0: 2, F2: 1 } },
+};
+export const TRACK_NAME = TRACKS[CONFIG.track] ? CONFIG.track : 'full';
+export const TRACK = TRACKS[TRACK_NAME];
+
+// The F0 lenses this lab runs. A lens with "off": true never runs. Otherwise, when the track wants
+// fewer lenses than the file holds, take one lens of each kind first (the file keeps two of each
+// kind side by side), then fill in file order.
+export function activeLenses() {
+  const p = join(LAB, 'lenses.json');
+  if (!existsSync(p)) return [];
+  const on = (readJson(p).lenses ?? []).filter((l) => !l.off);
+  const want = Number(CONFIG.stages?.F0?.lenses) || TRACK.lenses;
+  if (on.length <= want) return on;
+  const seen = new Set();
+  const first = on.filter((l) => !seen.has(l.kind) && seen.add(l.kind));
+  const rest = on.filter((l) => !first.includes(l));
+  const picked = new Set([...first, ...rest].slice(0, want));
+  return on.filter((l) => picked.has(l));
+}
+
 // Judges sometimes wrap JSON in fences or prose. Take the outermost object.
 export function parseLooseJson(text) {
   const start = text.indexOf('{');

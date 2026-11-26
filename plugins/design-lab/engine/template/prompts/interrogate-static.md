@@ -20,7 +20,7 @@ prototype's folder) and `OUT_FILE` (your JSON report).
    (`captures/manifest.json` lists each one with its caption). If you can't open images, work from
    the captions and the code.
 
-Don't read `taste.md`, other directions' folders, or `DIR/interrogate/`. Your findings must be
+Don't read `taste.md` or `taste/`, other directions' folders, or `DIR/interrogate/`. Your findings must be
 independent of the browser agent's.
 
 ## Look for places where the prototype

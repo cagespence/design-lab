@@ -18,7 +18,7 @@ report).
    `/app/index.html`). It lists the routes you can start from: `#sNN-start` for each scenario,
    named mid-flow states, one `#edge-…` route per edge case, and states for first-class surfaces.
 
-Don't read `app/` itself: the other agent covers the source. Don't read `taste.md` either. You
+Don't read `app/` itself: the other agent covers the source. Don't read `taste.md` or `taste/` either. You
 measure the prototype against the brief and the decisions, not against what the owner likes.
 
 ## Drive

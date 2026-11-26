@@ -12,7 +12,8 @@ Run every command from the lab folder. All paths below are relative to it.
    has entries, the loop is already under way: continue from the last step it records, and don't
    redo finished steps.
 2. Run `node tools/check.mjs`. Fix every setup problem it lists before you start a step. It also
-   names the next step.
+   names the next step, and follows the lab's track (`lab.json` `track`): the standard and quick
+   tracks skip steps, and `check.mjs` lists what it skips.
 3. Load the deferred tools you need in one call: `ToolSearch select:Workflow,ArtifactData,PushNotification`.
    Load the Mobbin tools only for the scout, and only if `lab.json` says `"source": "mobbin"`.
 4. Stay inside the lab. Only two steps may read outside it: the F3 design system copy
@@ -94,13 +95,35 @@ Read the chair's output before you build the gate:
 ### Gate steps (the same at every gate)
 
 Gate ids: `calibration`, `gate-1` (F0), `gate-2` (F1), `gate-3` (F2), `gate-3b` (a combine round),
-`gate-4` (F3).
+`gate-4` (F3). The quick track has no gate 2.
 
+The owner's attention is the scarcest thing in the loop. In the first run the owner reviewed 475
+frames at one gate, wrote "Fine" or "Perfect" in 14 of 50 scenario notes, and repeated the same
+dislike seven times across three gates. Every step below exists to spend that attention only on
+what needs their taste:
+
+- the taste check catches what they already said;
+- the council's defects are fixed without asking them;
+- the board leads with the hero scenarios and asks about parts, not whole directions.
+
+0. **Taste check (F1 and later), before the council.**
+   1. Run `node tools/jobs.mjs taste-check <stage>`, then `node tools/jobs.mjs taste-fix <stage>`
+      for the directions it flagged.
+   2. Re-run `capture.mjs` for each fixed direction if the fixer didn't.
+   3. Judges score the fixed build.
+
+   Violations marked `needs_owner` stay as they are; the board shows them on the card.
 1. **Build the board data.** `node tools/gate.mjs build <gateId> <councilDir> --keep N --intro "…"`.
-   Start the intro with a catch-up: what changed since the owner last looked, what the scores do
-   and don't tell (ties inside the noise floor, own-family preference, build defects), and
-   everything that waits on them. Cluster near-duplicate directions, so the owner can scrap one of
-   each pair.
+   Start the intro with a catch-up:
+   - what changed since the owner last looked;
+   - which brief assumptions changed (`frame.md` Changes);
+   - what the taste check fixed;
+   - what the scores do and don't tell: ties inside the noise floor, own-family preference;
+   - everything that waits on them.
+
+   Say what they can skip: the scenarios outside `owner_scenarios` are folded away, correctness
+   defects are listed but fixed either way, and parts need a verdict only where they have a view.
+   Cluster near-duplicate directions, so the owner can scrap one of each pair.
 2. **Publish the board.** `gate.mjs` prints one or more `files` maps. Publish each one, in order,
    with the Artifact tool:
    - `file_path: "board/index.html"`, `root: "board/build"`, `files:` that map. The first map
@@ -120,7 +143,23 @@ Gate ids: `calibration`, `gate-1` (F0), `gate-2` (F1), `gate-3` (F2), `gate-3b` 
    - `ArtifactData` `get` on `gates/<gateId>`. Write it to `stages/gates/<gateId>.doc.json`.
    - `node tools/gate.mjs record <gateId> stages/gates/<gateId>.dump.json stages/gates/<gateId>.doc.json`.
    - If `submitted` is false, or a direction has no verdict, ask the owner before going on.
-6. **Act on the answers** to the chair's questions (`answers` in the record):
+   - `node tools/taste.mjs record <gateId>`, before the next board is built: the owner's verdicts
+     and part verdicts become exemplars (images plus their words) in `taste/`. Then
+     `node tools/taste.mjs export`, so the owner's next lab starts with this taste.
+6. **Read every note for what it really is.** An owner's note mixes four kinds of thing. Sort each
+   sentence:
+   - **Taste:** how something should look, read or feel. It goes in `taste.md` (step 7).
+   - **A domain fact:** something true about the product or the world that the brief didn't say,
+     for example "we meter anything, not only cloud cost", or "there's no such thing as running a
+     view". It goes into the brief now (see "Late context"), so no later stage repeats the mistake.
+   - **A decision:** a product call. It goes in `brief/decisions.md`.
+   - **An answer** to a chair's question, written in a direction's note instead of the answer box.
+     Treat it as that question's answer.
+
+   A chair's question left unanswered and not answered in any note is "you decide", unless it
+   blocks the next build. Then ask once, in chat.
+7. **Act on the answers** to the chair's questions (`answers` in the record, plus those you found
+   in notes):
    - A written answer that settles a product question: add a numbered decision to
      `brief/decisions.md`, in the owner's words, with the gate id.
    - "You decide": make the call, write it in `brief/decisions.md` marked "(orchestrator's call)",
@@ -131,20 +170,52 @@ Gate ids: `calibration`, `gate-1` (F0), `gate-2` (F1), `gate-3` (F2), `gate-3b` 
    - The owner's overall note may change the brief (a new first-class surface, a new kind of
      user). Change `brief/` or `lab.json` and log it. If `lab.json` changed, run
      `node tools/rubrics.mjs`.
-7. **Update `taste.md`.** Add the owner's overall note and every keep, nudge, scrap and answer
-   note, in the owner's words, under a heading for the gate. Then a short "Patterns" list in your
-   words. Generators and builders read it. Judges never do.
-8. **Write the grafts file** `stages/gates/<gateId>.grafts.json` as
-   `{ "<kept id>": [{ "from": "<id>", "part": "…", "where": "frame or section" }] }`. Take grafts
-   from scrap notes that name a part, and from the chair's grafts that the owner didn't reject.
-   Assign each graft to the one kept direction it fits best. Write `{}` if there are none.
-9. **Log the gate** in `log.md`: what was kept, nudged and scrapped, the answers, and the grafts.
+8. **Update `taste.md`.** Add the owner's overall note and every keep, nudge, scrap, part and
+   answer note, in the owner's words, under a heading for the gate. Then a short "Patterns" list in
+   your words: anything said twice, or about more than one direction, is a pattern, and the taste
+   check holds every direction to it. Generators and builders read it. Judges never do.
+9. **Write the grafts file** `stages/gates/<gateId>.grafts.json` as
+   `{ "<kept id>": [{ "from": "<id>", "part": "…", "where": "frame or section" }] }`.
+   - **Where grafts come from:**
+     - parts the owner kept on directions they scrapped (`parts` in the record, verdict `keep`);
+     - scrap notes that name a part;
+     - the chair's grafts.
+   - **Drop any graft that goes against `taste.md`** or a part verdict. The chair never reads
+     taste, so the run's chair once proposed a part the owner had already said they didn't want.
+   - **Assign** each graft to the one kept direction it fits best. Write `{}` if there are none.
+   - **Dropped parts on kept directions** are cuts: the subtract pass reads them from the record.
+10. **Log the gate** in `log.md`: what was kept, nudged and scrapped, the part verdicts, the
+    answers, the domain facts that changed the brief, and the grafts.
 
 ### Pings
 
 - **Gates** (blocking): one push per gate, as above.
 - **FYI** (the loop keeps going): when the scout finishes, when F0 generation finishes, and when
   any step fails twice. Keep FYI pings to one line.
+
+### Late context
+
+Context keeps arriving: the owner's notes at a gate, an answer, a fact someone outside the lab
+supplies, a constraint a builder trips over. That's normal. Absorb it the same way every time:
+
+1. **Log it** as a row in the Changes table of `brief/frame.md`: the date, where it came from, its
+   type (fact, decision, change or assumption), and what changed, with ids.
+2. **Classify its impact.**
+   - **Additive** (a new fact or constraint): write it into the right brief file, and mention it
+     in one line on the next board.
+   - **Touches an assumption:** flip its status (`confirmed`, `corrected` or `invalidated`) and
+     cite the source.
+   - **Contradicts a confirmed decision or assumption:** don't apply it. Put the conflict to the
+     owner as a recommendation, at the next gate or in chat if it blocks.
+   - **Changes the problem itself** (a new kind of person, a different outcome): stop, say so, and
+     offer to re-frame. That can mean a new first-class surface, new scenarios, or a step back to
+     an earlier stage. A big enough change can move the lab to a bigger track.
+3. **Rewrite in place.** Leave no contradicting text in the brief. If `lab.json` changed, run
+   `node tools/rubrics.mjs`.
+4. **Propagate.** Say which stage outputs the change makes stale. Usually the current stage's
+   builds pick it up at the next step. When kept directions would now fail it, run their builder,
+   or the taste fix, again before the council.
+5. **Batch small inputs.** Re-read the whole frame every few changes rather than after each one.
 
 ## 2. Scout references
 
@@ -158,10 +229,16 @@ Gate ids: `calibration`, `gate-1` (F0), `gate-2` (F1), `gate-3` (F2), `gate-3b` 
 
 ## 3. Calibrate the judges
 
-1. `node tools/calibration.mjs pairs 2`: two pairs per area, plus a judge pack in
-   `calibration/pack/`. Each pair holds two different products.
+1. `node tools/calibration.mjs pairs 2` (1 on the quick track): pairs per area, plus a judge pack
+   in `calibration/pack/`. Each pair holds two different products.
+   **If `taste/library/picks.json` exists** (the owner calibrated in an earlier lab), you can
+   instead run `node tools/taste.mjs calibration`. It reuses the owner's earlier picks and records
+   them as the calibration gate, so the owner isn't asked again. Do this on the quick track. On
+   the others, ask the owner which they prefer: new pairs from this lab's references are closer
+   to the subject.
 2. `node tools/gate.mjs pairs calibration calibration/pairs.json`, then publish and ping as in
-   "Gate steps". The owner picks the better screen in each pair and says why.
+   "Gate steps". The owner picks the better screen in each pair and says why. (Skip this step
+   after `taste.mjs calibration`: the picks are already recorded.)
 3. Record the gate as `calibration`. Start `taste.md` from the owner's reasons, verbatim, plus the
    patterns you see.
 4. `node tools/jobs.mjs calibrate`: every seat once per enabled family.
@@ -182,21 +259,24 @@ Gate ids: `calibration`, `gate-1` (F0), `gate-2` (F1), `gate-3` (F2), `gate-3b` 
 
 ## 4. F0: theses (16 directions)
 
-1. `node tools/jobs.mjs generate-F0`: one generator per lens in `lenses.json`. The lenses take
-   turns across the families that are on.
+1. `node tools/jobs.mjs generate-F0`: one generator per active lens. The full track runs all 16;
+   standard runs 8 (one of each kind) and quick runs 4. `lab.json` `stages.F0.lenses` overrides
+   the count, and a lens with `"off": true` never runs. The lenses take turns across the families
+   that are on.
 2. Capture every direction: `for d in stages/F0/f0-*/; do node tools/capture.mjs frames "$d"; done`.
    Each needs `thesis.md`, `meta.json` and one capture per viewport. Run the missing ones again.
 3. Send an FYI ping.
 4. Council: `node tools/pack.mjs F0 stages/F0/council stages/F0/f0-*`, then the council steps
    with `--keep` from `lab.json` (`stages.F0.keep`, about 6).
-5. **Noise floor (once, here).** Pack the same directions again into `stages/F0/council-noise/`
+5. **Noise floor (once, here; full track only).** Other tracks use `noise_floor` from `lab.json`,
+   or 0.3. Pack the same directions again into `stages/F0/council-noise/`
    (new shuffles). Run only round 1 there, then
    `node tools/score.mjs stages/F0/council --round round1 --compare stages/F0/council-noise`.
    This writes `stages/noise.json`. The board marks gaps smaller than the noise floor as ties, at
    this gate and every later one. You can run both round 1s in the same Workflow and families batch.
 6. Gate 1: `node tools/gate.mjs build gate-1 stages/F0/council --keep N`, then the gate steps.
 
-## 5. F1: grayscale storyboards (about 6 directions)
+## 5. F1: grayscale storyboards (about 6 directions; not on the quick track)
 
 1. `node tools/jobs.mjs subtract F0 gate-1`: one agent per kept or nudged direction writes
    `cuts.md` into its F0 folder.
@@ -204,6 +284,7 @@ Gate ids: `calibration`, `gate-1` (F0), `gate-2` (F1), `gate-3` (F2), `gate-3b` 
    in each folder records which family built it.
 3. Capture every kept direction with `node tools/capture.mjs frames stages/F1/<id>`. Fix every
    frame-size warning and every `captures/qa.json` entry by running that builder again.
+   Then run the taste check and fix ("Gate steps" step 0).
 4. Council: `node tools/pack.mjs F1 stages/F1/council stages/F1/<id>... --scenarios <list>`. Pick 6
    to 8 scenarios that cover every entry point and every first-class surface, plus any the owner
    asked about at gate 1. Then run the council steps with `--keep` (about 3).
@@ -212,20 +293,23 @@ Gate ids: `calibration`, `gate-1` (F0), `gate-2` (F1), `gate-3` (F2), `gate-3b` 
 
 ## 6. F2: clickable prototypes (about 3 directions)
 
-1. `node tools/jobs.mjs subtract F1 gate-2`.
+1. `node tools/jobs.mjs subtract F1 gate-2`. On the quick track, `subtract F0 gate-1`.
 2. `node tools/jobs.mjs build F2 gate-2`: Claude builds every prototype, with the grafts applied.
+   On the quick track, `build F2 gate-1`: the builders work from the F0 theses.
 3. Capture: `node tools/capture.mjs states stages/F2/<id>` for each. Fix `qa.json` entries.
 4. Start these at the same time:
    - `node tools/jobs.mjs graft F2 gate-2`: a family other than Claude reads each prototype and the dropped
      F1 directions, and writes `graft-critique.md`.
    - Walks: `node tools/jobs.mjs walks F2`. The scenarios per viewport come from `lab.json`
-     (`stages.F2.walks`); `--viewports` and `--scenarios` override them. Run the walk files one at
+     (`stages.F2.walks`), else every scenario on the full track and the hero scenarios
+     (`owner_scenarios`) on the others; `--viewports` and `--scenarios` override them. Run the walk files one at
      a time, so only about 10 browsers are open at once. Then run
      `node tools/walks-summary.mjs stages/F2/<id>` for each prototype.
 5. `node tools/jobs.mjs interrogate F2`: Claude drives each prototype in a browser while a second
    agent, on another family, reads its source at the same time. Then `node tools/jobs.mjs reproduce F2`: Claude checks
    the source reader's findings in the browser and writes `interrogate/merged.json`.
-6. Council: `node tools/pack.mjs F2 stages/F2/council stages/F2/<id>... --scenarios <list>`
+6. Taste check and fix ("Gate steps" step 0), then council:
+   `node tools/pack.mjs F2 stages/F2/council stages/F2/<id>... --scenarios <list>`
    (packs include `walks.md`), then the council steps with `--keep 1`.
 7. Gate 3: `node tools/gate.mjs build gate-3 stages/F2/council --keep 1`, then the gate steps. The
    board lets the owner open each prototype inside the page, at any viewport, from any state.
@@ -250,7 +334,7 @@ When the owner nudges several prototypes and asks for them combined:
    "thesis": "…", "stance": "the side this mix takes on an open question, or none" }]`. One mix
    per base the owner named; give each open "explore both" question a different stance.
 2. `node tools/jobs.mjs combine F2 F2-mix <gateId>`, then capture, interrogate, reproduce (walks
-   are optional here), and the council on `stages/F2-mix/council` with
+   are optional here), the taste check and fix (`taste-check F2-mix`), and the council on `stages/F2-mix/council` with
    `node tools/pack.mjs F2 stages/F2-mix/council stages/F2-mix/*`.
 3. Gate 3b: `node tools/gate.mjs build gate-3b stages/F2-mix/council --keep 1`.
 
@@ -295,6 +379,9 @@ When the owner wants every flow side by side, or one prototype that takes the be
    `node tools/pack.mjs F3 stages/F3/final stages/F2/<id> stages/F3/<id>/r<best> …`, run the
    council steps, then `gate.mjs build gate-4 stages/F3/final`. The owner picks the best round,
    which isn't always the last.
+6. **After the final gate,** record and export the taste (`taste.mjs record gate-4`, then
+   `taste.mjs export`). The chosen prototype is the design's spec. Detailed specs, accessibility
+   work, instrumentation and launch happen in implementation, outside the lab.
 
 ## 9. When something goes wrong
 
@@ -318,6 +405,9 @@ When the owner wants every flow side by side, or one prototype that takes the be
 |---|---|
 | `name`, `subject` | What the lab designs. Shown on the board and in every prompt to another family. |
 | `generic_baseline` | The obvious version a direction must beat. Used by the F0 distinctiveness score. |
+| `track`, `entry` | `full`, `standard` or `quick`, chosen at intake from `entry` (`trigger`: where the idea came from; `stakes`: how much it matters and how hard it is to reverse). The track sets how many lenses run, whether F1 and the noise council run, and which scenarios are walked. `tools/lib.mjs` `TRACKS` has the numbers. |
+| `owner_scenarios` | The hero scenarios (numbers) the owner reviews closely at every gate. The board shows these first and folds the rest away. Empty means all of them. |
+| `taste_library` | Where `tools/taste.mjs` exports and imports the owner's taste across labs. Default `~/.design-lab/taste` (or `$DESIGN_LAB_TASTE`). |
 | `first_class` | `[{ id, name, definition }]`: surfaces every direction designs for from the start. Each becomes a rubric category at F1–F3. |
 | `edge_cases`, `constraints` | Fill the edge-case and soundness rubric lines, and every builder's checklist. |
 | `viewports` | `{ name: { width, height, mobile? } }`. The first is the default. Every frame and capture exists at each one. |
@@ -325,6 +415,6 @@ When the owner wants every flow side by side, or one prototype that takes the be
 | `references` | `source`: `mobbin`, `web` or `folder`; `collection_id` for Mobbin; `intent`. |
 | `design_system` | `source`: a path the F3 copy step reads, or `null` to have the port build one. |
 | `councils` | Seats per stage. `tools/rubrics.mjs` assigns families. |
-| `stages` | `F0.keep`, `F1.keep`, `F2.keep`, `F2.walks` (`{ viewport: "all" or [scenario numbers] }`), `F3.rounds`, `F3.rivals`. |
+| `stages` | `F0.keep`, `F0.lenses` (how many lenses run), `F1.keep`, `F2.keep`, `F2.walks` (`{ viewport: "all" or [scenario numbers] }`), `F3.rounds`, `F3.rivals`. |
 | `noise_floor` | A fallback tie threshold, used until `stages/noise.json` exists. |
 | `playwright_from` | A `package.json` path whose dependencies include Playwright, if the lab doesn't install its own. |

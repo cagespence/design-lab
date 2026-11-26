@@ -14,13 +14,15 @@ side on, and its side), `GRAFTS` (JSON: the parts to bring in, as `[{ "from", "p
 ## Read first
 
 1. `LAB/AGENTS.md`, and follow it.
-2. `LAB/brief/spec.md`, all of it, and `LAB/brief/decisions.md`. The decisions bind as firmly as
+2. `LAB/brief/spec.md`, all of it, and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule). The decisions bind as firmly as
    the spec, and a later decision overrides an earlier one. The decisions from this gate are the
    newest.
 3. `LAB/brief/people-and-scenarios.md`.
 4. `LAB/lab.json`: `viewports`, `first_class`, `edge_cases` and `constraints`.
-5. `LAB/taste.md`, this gate's section above all. Read the owner's notes on every prototype, not
-   only on your base: each note applies to your mix wherever it touches what you build.
+5. `LAB/taste.md`, this gate's section above all, and `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about.
+   Read the owner's notes on every prototype, not only on your base: each note applies to your mix
+   wherever it touches what you build. The owner's part verdicts in the gate record (`parts`) bind
+   too: kept parts must survive the mix, dropped ones must go.
 6. `GATE_FILE`: the same notes, the owner's overall note, and the answers to the chair's questions.
 7. Your base: `BASE_DIR/app/` (the whole source), `BASE_DIR/states.json` and
    `BASE_DIR/meta.json`. Then, if they exist: `BASE_DIR/thesis.md`,
@@ -98,7 +100,11 @@ scenario. Put them in `states.json` and make one of them a key state.
   `actions` is optional:
   `[{ "click": "css selector" } | { "fill": ["selector", "text"] } | { "press": "Enter" } | { "wait": 300 }]`.
 - **`OUT_DIR/meta.json`**:
-  `{ "id": "MIX_ID", "name", "one_liner", "base": "BASE_ID", "key_states": ["3 state ids"], "concept_count": N, "nouns": ["…"] }`.
+  `{ "id": "MIX_ID", "name", "one_liner", "base": "BASE_ID", "key_states": ["3 state ids"], "concept_count": N, "nouns": ["…"], "assumes": [] }`.
+- **`assumes`** in `meta.json`: the parts of this direction that depend on technology or data the
+  brief doesn't say exists (for example "turns a typed question into the right chart: needs AI
+  that reads intent"). Keep a bold idea that needs them: a direction can be a north star. Just
+  name what it leans on, in one line each, as `[{ "part": "…", "needs": "…" }]`, or `[]`.
 
 ## Check
 

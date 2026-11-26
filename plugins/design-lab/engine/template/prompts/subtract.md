@@ -8,9 +8,9 @@ decisions at that gate).
 
 1. `LAB/AGENTS.md`, and follow it.
 2. `LAB/lab.json`: `first_class`, `edge_cases`, `constraints` and `viewports`.
-3. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md`. The
+3. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule). The
    owner's decisions bind as firmly as the spec.
-4. `LAB/taste.md`.
+4. `LAB/taste.md`, and `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about. Parts the owner dropped at the gate (`parts` in the gate file, verdict `drop`) are the first cuts.
 5. Everything in `DIR`: the thesis, storyboards or prototype, `meta.json` and the captures.
 6. `GATE_FILE`: this direction's entry (under `kept` or `nudged`) and its note, the owner's overall
    `note`, and `answers` to the council's questions.

@@ -324,6 +324,75 @@ try {
   ok(item.frames.length === 3 && item.frames.some((f) => f.group.startsWith('Scenario 1: Book a room')), 'gate frames are grouped with scenario titles');
   ok(/"img\/gate-1\/[^"]+":null/.test(g3), 'gate build removes the previous gate\'s images');
 
+  // ---------------------------------------------------------------- parts, hero scenarios, taste
+  section('Gate parts, hero scenarios, taste check and taste library');
+  const labJson = R('lab.json');
+  W('lab.json', { ...labJson, owner_scenarios: [1] });
+  tool('rubrics.mjs');
+  fakeRound('stages/F1/council', 'round2');
+  tool('score.mjs', 'stages/F1/council', '--round', 'round2');
+  W('stages/F1/council/chair.json', {
+    recommended_keep: ['f0-01-document'],
+    per_direction: { 'f0-01-document': { summary: 's', strengths: ['a'], top_problems: ['tight header'], defects: ['totals do not add up'],
+      parts: [{ id: 'p1', name: 'Headline sentence', what: 'the answer first', where: 'f0-01-document-s01-1' }, { id: 'p2', name: 'Change list', what: 'inline diff', where: 'f0-01-document-s02-1' }] } },
+    questions: [{ question: 'Sentence or no sentence?', directions: ['f0-01-document'] }, 'Phone authoring?'],
+  });
+  W('stages/F1/f0-01-document/meta.json', { id: 'f0-01-document', name: 'Document', one_liner: 'x', key_frames: ['f0-01-document-s01-1'], assumes: [{ part: 'question to chart', needs: 'AI that reads intent' }] });
+  W('stages/F1/f0-01-document/taste-check.json', { violations: [{ rule: 'no inline change list', where: ['f0-01-document-s02-1'], what: 'x', fix: 'y', needs_owner: false }, { rule: 'a', what: 'conflict', needs_owner: true }], respected: [] });
+  tool('gate.mjs', 'build', 'gate-2', 'stages/F1/council', '--keep', '1');
+  const gate2 = R('board/build/gate.json');
+  const doc2 = gate2.items.find((i) => i.id === 'f0-01-document');
+  ok(gate2.hero_scenarios?.join() === 's01' && doc2.images.some((im) => im.hero === false && /Scenario 2/.test(im.caption)) && doc2.images.some((im) => im.hero === true && /Scenario 1/.test(im.caption)), 'gate build marks hero scenarios and folds the rest');
+  ok(doc2.parts.length === 2 && doc2.parts[0].start != null && doc2.parts[0].src && doc2.parts[1].start != null, 'gate parts point at their frames');
+  ok(doc2.defects.length === 1 && doc2.top_problems.join() === 'tight header' && doc2.assumes.length === 1, 'gate items carry defects apart from design problems, and assumptions');
+  ok(doc2.taste_check?.found === 2 && doc2.taste_check.open.length === 1 && !doc2.taste_check.fixed, 'gate items carry the taste check result');
+  ok(typeof gate2.questions[0] === 'object' && gate2.questions[0].directions[0] === 'f0-01-document', 'questions can name their directions');
+  W('stages/gates/gate-2.dump.json', { results: [
+    { gate: 'gate-2', item: 'f0-01-document', verdict: 'keep', note: 'Key features: headline' },
+    { gate: 'gate-2', item: 'f0-03-table', verdict: 'scrap', note: '' },
+    { gate: 'gate-2', item: 'f0-01-document::p1', kind: 'part', direction: 'f0-01-document', part: 'p1', verdict: 'keep', note: 'love it' },
+    { gate: 'gate-2', item: 'f0-01-document::p2', kind: 'part', direction: 'f0-01-document', part: 'p2', verdict: 'drop', note: '' },
+    { gate: 'gate-2', item: 'f0-03-table::p1', kind: 'part', direction: 'f0-03-table', part: 'p1', verdict: null, note: '' },
+  ] });
+  W('stages/gates/gate-2.doc.json', { data: { submitted: true, note: '' } });
+  tool('gate.mjs', 'record', 'gate-2', 'stages/gates/gate-2.dump.json', 'stages/gates/gate-2.doc.json');
+  const rec2 = R('stages/gates/gate-2.json');
+  ok(rec2.kept.length === 1 && rec2.scrapped.length === 1 && rec2.parts.length === 2 && rec2.parts[1].verdict === 'drop', 'gate record keeps part verdicts apart from direction verdicts');
+  env.DESIGN_LAB_TASTE = join(ROOT, 'taste-library');
+  tool('taste.mjs', 'record', 'gate-2');
+  const ex = R('taste/exemplars.json');
+  ok(ex.some((e) => e.part === 'Headline sentence' && e.verdict === 'kept' && has(e.image)) && ex.some((e) => e.part === 'Change list' && e.verdict === 'dropped'), 'taste record keeps part verdicts as exemplars with images');
+  ok(ex.some((e) => !e.part && e.direction === 'f0-01-document' && e.verdict === 'kept' && has(e.image)) && /Headline sentence/.test(readFileSync(join(LAB, 'taste/README.md'), 'utf8')), 'taste record keeps direction verdicts and writes taste/README.md');
+  const notBoard = run(process.execPath, ['tools/taste.mjs', 'record', 'gate-1'], { allowFail: true });
+  ok(notBoard.status !== 0 && /holds gate-2/.test(notBoard.stderr), 'taste record refuses a gate the board no longer holds');
+  tool('taste.mjs', 'export');
+  const libDir = join(ROOT, 'taste-library', 'smoke-lab');
+  ok(existsSync(join(libDir, 'exemplars.json')) && JSON.parse(readFileSync(join(libDir, 'picks.json'), 'utf8')).length === 4 && readdirSync(join(libDir, 'img')).length >= 4, 'taste export writes exemplars, calibration picks and images to the library');
+  // A second lab picks up the first lab's taste, and calibrates from it on the quick track.
+  const LAB2 = join(ROOT, 'lab2');
+  spawnSync(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB2, '--name', 'Second Lab', '--no-git'], { env, encoding: 'utf8' });
+  const lab2 = (...a) => spawnSync(process.execPath, a, { cwd: LAB2, env, encoding: 'utf8' });
+  const cfg2 = JSON.parse(readFileSync(join(LAB2, 'lab.json'), 'utf8'));
+  writeFileSync(join(LAB2, 'lab.json'), JSON.stringify({ ...cfg2, track: 'quick', families: { claude: true } }, null, 2));
+  const imp = lab2('tools/taste.mjs', 'import');
+  ok(/1 lab\(s\).*4 calibration picks/.test(imp.stdout) && existsSync(join(LAB2, 'taste/library/smoke-lab/img')), 'taste import copies other labs\' exemplars and picks', imp.stderr);
+  const cal = lab2('tools/taste.mjs', 'calibration');
+  const cal2 = existsSync(join(LAB2, 'stages/gates/calibration.json')) ? JSON.parse(readFileSync(join(LAB2, 'stages/gates/calibration.json'), 'utf8')) : {};
+  ok(cal.status === 0 && cal2.picks?.length === 4 && readdirSync(join(LAB2, 'calibration/pack')).length === 9, 'taste calibration records the owner\'s earlier picks and a judge pack', cal.stderr);
+  lab2('tools/jobs.mjs', 'generate-F0');
+  ok(JSON.parse(readFileSync(join(LAB2, 'stages/runs/generate-F0.claude-1.json'), 'utf8')).count === 4, 'the quick track runs 4 lenses, one of each kind first');
+  const check2 = JSON.parse(lab2('tools/check.mjs', '--json').stdout);
+  ok(check2.track === 'quick' && check2.skipped.includes('F1 council') && check2.skipped.includes('noise floor') && !check2.progress.some((p) => p.id === 'gate 2'), 'check.mjs follows the quick track and skips F1 and the noise council');
+  // Taste check jobs: one check per direction; a fix only where the check found something to fix.
+  tool('jobs.mjs', 'taste-check', 'F1');
+  const tcRuns = [...(has('stages/runs/taste-check-F1.families.json') ? R('stages/runs/taste-check-F1.families.json') : []), ...(has('stages/runs/taste-check-F1.claude-1.json') ? R('stages/runs/taste-check-F1.claude-1.json').tasks : [])];
+  ok(tcRuns.length === 2, `taste-check makes one job per direction (${tcRuns.length})`);
+  tool('jobs.mjs', 'taste-fix', 'F1');
+  const fixRun = R('stages/runs/taste-fix-F1.claude-1.json');
+  ok(fixRun.count === 1 && fixRun.tasks[0].values.DIRECTION_ID === 'f0-01-document', 'taste-fix runs only where the check found violations');
+  W('lab.json', labJson);
+  tool('rubrics.mjs');
+
   // ---------------------------------------------------------------- jobs
   section('jobs.mjs: every task');
   W('stages/gates/gate-3.json', { gate: 'gate-3', submitted: true, note: '', kept: [], nudged: F2.map((id) => ({ id, note: '' })), scrapped: [], picks: [], answers: [] });

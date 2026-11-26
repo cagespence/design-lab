@@ -15,7 +15,7 @@
         { "id": "simplicity", "name": "Simplicity", "definition": "How few concepts and modes a person must learn. Matches the concept count, but judged as a whole." },
         { "id": "first_class", "name": "First-class surfaces", "definition": "Whether {first_class} are designed in from the start, not bolted on." },
         { "id": "distinctiveness", "name": "Distinctiveness", "definition": "How different the idea is from {baseline}, in ways that matter to the people in the brief." },
-        { "id": "soundness", "name": "Soundness", "definition": "How likely the idea is to survive real data, the edge cases ({edge_cases}){constraints_clause}. Higher means fewer risks." }
+        { "id": "soundness", "name": "Soundness", "definition": "How likely the idea is to survive real data, the edge cases ({edge_cases}){constraints_clause}. Higher means fewer risks. A part listed in meta.json \"assumes\" is judged as if what it needs exists: name the assumption in your notes, but don't score a bold idea down for it." }
       ]
     },
     "F1": {
