@@ -11,7 +11,7 @@ Many AI agents come up with ideas, build them and test them. You make the calls:
 In Claude Code:
 
 ```
-/plugin marketplace add <owner>/design-lab
+/plugin marketplace add cagespence/design-lab
 /plugin install design-lab@design-lab
 ```
 

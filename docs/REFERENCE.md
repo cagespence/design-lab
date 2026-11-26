@@ -113,9 +113,10 @@ The taste library lives in `~/.design-lab/taste` (or `$DESIGN_LAB_TASTE`, or `ta
 
 ## Without the plugin
 
-From a copy of this repository:
+From a copy of [this repository](https://github.com/cagespence/design-lab):
 
 ```bash
+git clone https://github.com/cagespence/design-lab
 node design-lab/plugins/design-lab/engine/bin/lab.mjs init ~/my-checkout-lab --name "Checkout"
 cd ~/my-checkout-lab && npm install && node tools/check.mjs
 ```

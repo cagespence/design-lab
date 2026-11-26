@@ -1,6 +1,6 @@
 {
   "name": "design-lab",
-  "owner": { "name": "design-lab maintainers" },
+  "owner": { "name": "Cage Spence" },
   "metadata": {
     "description": "A first-principles design loop for Claude Code: many agents from two model families generate directions, blind councils judge them, and you decide at every gate.",
     "version": "0.3.0"
@@ -10,7 +10,7 @@
       "name": "design-lab",
       "description": "Set up and run a design lab: brief intake, reference scouting, judge calibration, F0–F3 fidelity stages with blind councils, persona walks, and a gate board you decide on from your phone.",
       "version": "0.3.0",
-      "author": { "name": "design-lab maintainers" },
+      "author": { "name": "Cage Spence" },
       "source": "./plugins/design-lab"
     }
   ]
