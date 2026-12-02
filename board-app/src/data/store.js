@@ -32,9 +32,11 @@ export function createStore(gate, { readOnly = false, io = api } = {}) {
     saveError: null,
     serverSubmitted: false, // what the file on disk says: the header only claims Submitted once it's there
     live: false,         // the event stream from the server is connected
+    unsaved: [],
   };
   const subs = new Set();
-  const set = (patch) => { state = { ...state, ...patch }; subs.forEach((f) => f(state)); };
+  // `unsaved` lists the notes not on disk yet, so a failed save can say which (edge-savefail).
+  const set = (patch) => { state = { ...state, ...patch, unsaved: [...dirty] }; subs.forEach((f) => f(state)); };
 
   // Ids changed here and not yet on disk, and ids removed here and not yet on disk.
   let dirty = new Set();
@@ -197,7 +199,11 @@ export function memoryIO({ seed = 'empty', fail = null } = {}) {
   return {
     getFeedback: async (gate) => {
       if (fail === 'load') throw new Error('the saved notes could not be read');
-      if (seed === 'file') return api.getFeedback(gate);
+      if (seed === 'file') {
+        // The fixture's saved feedback for this gate, else the gate's own file.
+        try { const r = await fetch(`/files/board/fixture/${gate}.feedback.json`, { cache: 'no-store' }); if (r.ok) return await r.json(); } catch { /* none */ }
+        return api.getFeedback(gate);
+      }
       return { format: 1, gate, submitted: false, submitted_at: null, saved_at: null, notes: [], picks: [] };
     },
     putFeedback: async () => { if (fail === 'save' || fail === 'send') throw new Error('no connection'); return { ok: true }; },

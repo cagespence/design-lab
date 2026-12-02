@@ -90,6 +90,55 @@ mkdirSync(join(out, 'stages/gates'), { recursive: true });
 for (const f of readdirSync(join(handoff, 'examples')).filter((f) => f.endsWith('.feedback.json'))) {
   cpSync(join(handoff, 'examples', f), join(out, 'stages/gates', f));
 }
+// The reference keeps gate 1's and gate 2's saved feedback in an older shape; write it as
+// data-contract.md feedback files, so the "coming back to saved notes" states have something to
+// come back to. They sit apart, in board/fixture/, so the gates themselves still start empty; the
+// named states read them (src/data/store.js memoryIO).
+const MARK_AT = {
+  'f0-06-thread@s07-2': { x: 0.33, y: 0.095, w: 0.645, h: 0.09 }, 'f0-02-inbox@s10-1': { x: 0.62, y: 0.15, w: 0, h: 0 },
+  'f0-05-ledger@s02-2': { x: 0.012, y: 0.215, w: 0.975, h: 0.53 }, 'f0-06-thread@s02-3': { x: 0.66, y: 0.935, w: 0, h: 0 },
+  'f0-08-desk@s02-7': { x: 0.5, y: 0.73, w: 0, h: 0 },
+};
+function toContract(gid, fb) {
+  const gate = D.gates[gid];
+  const dirs = Object.fromEntries(gate.items.filter((i) => i.kind === 'direction').map((i) => [i.id, i]));
+  const frameOf = (id) => { for (const d of Object.values(dirs)) { const f = (d.frames ?? []).find((x) => x.id === id); if (f) return f; } return null; };
+  const sub = fb.gate_doc.submitted_at;
+  const after = (t) => !!(sub && t > sub);
+  const notes = [];
+  let k = 0, num = 0;
+  const add = (note) => {
+    const t = { written_at: note.written_at, updated_at: note.updated_at ?? note.written_at };
+    notes.push({ ...note, ...t, after_submit: after(t.written_at) || after(t.updated_at) });
+  };
+  if (fb.gate_doc.note) add({ id: 'gate', about: {}, text: fb.gate_doc.note, written_at: fb.gate_doc.updated_at });
+  for (const d of [...fb.decisions].sort((a, b) => a.written_at.localeCompare(b.written_at))) {
+    const t = { written_at: d.written_at, updated_at: d.updated_at };
+    if (d.kind === 'question') { add({ id: `a-${d.item}`, about: { question: d.item }, question: d.question, text: d.answer ?? '', choice: d.choice ?? null, ...t }); continue; }
+    if (!d.note) continue;
+    let about;
+    if (d.kind === 'part') {
+      const p = dirs[d.direction].parts.find((x) => x.id === d.part);
+      const f = frameOf(p.frame);
+      about = { direction: d.direction, scenario: f?.scenario, frame: p.frame, ...(f?.step != null ? { step: f.step } : {}), part: d.part, region: partRegion(p) };
+    } else if (d.kind === 'frame') {
+      const f = frameOf(d.frame);
+      about = { direction: d.direction, scenario: d.scenario, frame: d.frame, ...(f?.step != null ? { step: f.step } : {}), ...(MARK_AT[d.frame] ? { region: MARK_AT[d.frame] } : {}) };
+    } else if (d.kind === 'note') {
+      about = Object.fromEntries(Object.entries(d.about).filter(([, v]) => v != null));
+    } else about = { direction: d.item };
+    const note = { id: `n${++k}`, about, text: d.note, ...t };
+    if (about.region) { note.number = ++num; if (about.region.w > 0) note.kind = 'note'; }
+    add(note);
+  }
+  return { format: 1, gate: gid, submitted: !!fb.gate_doc.submitted, submitted_at: sub, saved_at: fb.gate_doc.updated_at, notes, picks: [] };
+}
+mkdirSync(join(out, 'board/fixture'), { recursive: true });
+for (const gid of ['gate-1', 'gate-2']) {
+  const file = join(out, 'board/fixture', `${gid}.feedback.json`);
+  if (D.feedback?.[gid]) writeFileSync(file, JSON.stringify(toContract(gid, D.feedback[gid]), null, 2) + '\n');
+}
+
 const proto = flag('proto');
 if (proto) {
   const abs = resolve(proto);

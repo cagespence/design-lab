@@ -90,7 +90,9 @@ try {
     const [n, a] = await countOf(page);
     assert(n === '8' && a === '2', `count ${n} notes, ${a} answers`);
     await panel(page);
-    assert(await page.locator('[data-note]').count() === original.notes.length - 1, 'every non-gate note listed');
+    const answers = original.notes.filter((n) => n.about.question).length;
+    assert(await page.locator('[data-note]').count() === original.notes.length - 1 - answers, 'every non-gate note listed');
+    assert(await page.locator('[data-testid=question][data-folded]').count() === answers, 'every answer, folded under its question');
     assert(await page.getByLabel('Note on the whole gate').inputValue() === original.notes.find((n) => n.id === 'gate').text, 'gate note text');
     assert(await page.getByTestId('submitted').isVisible(), 'header says Submitted (row 51)');
     assert((await page.getByTestId('late').first().textContent()).includes('sent as'), 'submitted words shown (row 80)');
@@ -209,7 +211,7 @@ try {
     assert(await p.locator('[data-count=picks]').count() === 1, 'calibration picks loaded');
     assert(await p.getByText('Read only').isVisible(), 'says Read only (m9)');
     assert(await p.getByTestId('submit').count() === 0, 'no Submit');
-    assert(await p.getByLabel('Note on the whole gate').getAttribute('readonly') !== null, 'fields read-only');
+    assert(await p.getByTestId('home-panel').locator('textarea').count() === 0, 'no fields: the words read as text');
     const res = await p.evaluate(async () => (await fetch('/api/gates/calibration/feedback', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: 1, gate: 'calibration', submitted: true, notes: [], picks: [] }) })).status);
     assert(res === 409, `PUT to an earlier gate → ${res}`);
     const cal = JSON.parse(readFileSync(join(HANDOFF, 'examples/calibration.feedback.json'), 'utf8'));

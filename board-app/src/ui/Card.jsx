@@ -7,6 +7,7 @@ import { counts } from '../data/feedback.js';
 import { dirById, groupOf, keyOf } from '../model/gate.js';
 import { canStep, close, currentFrame, currentStart, effMode, navList, navPos, open, showFrame, step, ZOOMS } from '../model/view.js';
 import { marksOn, newComp, targetOf } from '../model/marks.js';
+import { answered, answerOf } from '../model/notes.js';
 import { cropLive } from '../pick/crop.js';
 import { describe, elementAt, regionOf, screenOf, scrollAt } from '../pick/picker.js';
 import { Across } from './Across.jsx';
@@ -27,6 +28,9 @@ export function Card({ g, view, set, state, store, panel, act, draft }) {
   const label = (x) => itemLabel(g, x);
   const backTo = view.back ? (view.back.t === 'across' ? 'every direction' : view.back.t === 'item' ? dirById(g, view.back.dir)?.name : g.words.items) : g.words.items;
   const n = counts(state.doc);
+  // The judges' questions about this direction, beside the count (E1).
+  const qs = d ? g.questions.filter((q) => (q.directions ?? []).includes(d.id)) : [];
+  const qOpen = qs.filter((q) => !answered(answerOf(state.doc, q.id))).length;
   const t = targetOf(g, view);
   const canComment = !act.readOnly && (c.t === 'item' || c.t === 'sketch');
   const mk = { t, act, draft, doc: state.doc };
@@ -67,9 +71,10 @@ export function Card({ g, view, set, state, store, panel, act, draft }) {
             </Button>
           )}
           <Button className="count-b" aria-pressed={view.panelCard} data-testid="card-count"
-            aria-label={`${view.panelCard ? 'Hide' : 'Show'} your notes (${n.notes})`} title={`${view.panelCard ? 'Hide' : 'Show'} your notes`}
+            aria-label={`${view.panelCard ? 'Hide' : 'Show'} your notes (${n.notes})${qs.length ? `, ${qOpen} questions to answer` : ''}`} title={`${view.panelCard ? 'Hide' : 'Show'} your notes`}
             onClick={() => set((v) => ({ ...v, panelCard: !v.panelCard }))}>
             <Icon name="notes" /><span data-count="notes">{n.notes}</span>
+            {qs.length > 0 && <span className="count-q" data-count="questions" title={`${qOpen} of ${qs.length} questions about this direction still open`}>· {qOpen ? `${qOpen} to answer` : 'answered'}</span>}
           </Button>
           <IconButton icon="close" label="Close (Esc)" onClick={() => set((v) => close(v, true))} data-testid="close" />
         </div>

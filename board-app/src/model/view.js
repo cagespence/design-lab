@@ -24,6 +24,9 @@ export function initialView(over = {}) {
     sel: null,         // a saved box selected in comment mode: its handles and kinds show
     peek: null,        // read only: the note a number opened
     flash: null,       // the note just saved, flashed once
+    left: false,       // the notes panel shows only what has no words yet (E4)
+    toast: null,       // { text, undo: the deleted note } (reference m1)
+    scrollTo: null,    // an element id the panel brings into view once
     ...over,
   };
 }
@@ -110,3 +113,20 @@ export function canStep(g, v, dd) {
 export const showFrame = (v, dir, scn, frameId) => ({ ...v, mode: 'frames', fpos: { ...v.fpos, [`${dir}|${scn}`]: frameId } });
 
 export const filtered = (v) => !!(v.filter.dirs || v.filter.scns);
+
+// Open a note where it was made (model/notes.js noteCard), with the notes beside it.
+export function goNote(v, target, id = null) {
+  if (!target) return v;
+  const { card, mode, frame, start, screen } = target;
+  const nv = { ...open(v, card, null), panelCard: true, marking: false, comp: null, sel: null, flash: id ?? v.flash };
+  if (card.t !== 'item') return nv;
+  const k = `${card.dir}|${card.scn}`;
+  if (mode) nv.mode = mode;
+  if (frame) nv.fpos = { ...v.fpos, [k]: frame };
+  if (start) {
+    nv.starts = { ...v.starts, [k]: start };
+    nv.screens = { ...v.screens, [k]: screen ?? null };
+    nv.runs = { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 };
+  }
+  return nv;
+}

@@ -12,7 +12,9 @@ import { Banners } from './ui/Banners.jsx';
 import { Card } from './ui/Card.jsx';
 import { Grid } from './ui/Grid.jsx';
 import { Header } from './ui/Header.jsx';
-import { NotesPanel } from './ui/NotesPanel.jsx';
+import { CardPanel, HomePanel } from './ui/NotesPanel.jsx';
+import { Toast } from './ui/Toast.jsx';
+import { nextNoteId } from './data/feedback.js';
 import { PickCheck } from './ui/PickCheck.jsx';
 
 const params = new URLSearchParams(location.search);
@@ -74,7 +76,13 @@ function Board({ g, state, store, list, readOnly, demo }) {
   // Acting out the error states of a named state, once its feedback has loaded.
   useEffect(() => {
     if (!demo || !state.loaded) return;
-    if (demo.fail === 'send') store.submit();
+    for (const { id, ...n } of demo.seedNotes ?? []) store.putNote(id ?? nextNoteId(store.get().doc), { text: '', ...n });
+    if (demo.submit || demo.fail === 'send') store.submit();
+    const find = (frame) => store.get().doc.notes.find((n) => n.about?.frame === frame)?.id ?? null;
+    if (demo.flashOn) set((v) => ({ ...v, flash: find(demo.flashOn) }));
+    if (demo.peekOn) set((v) => ({ ...v, peek: find(demo.peekOn) }));
+    if (demo.longNote) { const id = store.get().doc.notes.at(-1)?.id; set((v) => ({ ...v, flash: id, expanded: demo.longNote === 'open' ? id : null })); }
+    if (demo.focusGate) setTimeout(() => { const t = document.querySelector('textarea[data-nid=gate]'); t?.focus(); t?.setSelectionRange(t.value.length, t.value.length); }, 50);
     if (demo.fail === 'save') { const n = state.doc.notes.at(-1); if (n) store.putNote(n.id, { text: n.text }); }
     const t = targetOf(g, view);
     if (t && demo.marks) {
@@ -113,7 +121,8 @@ function Board({ g, state, store, list, readOnly, demo }) {
   });
 
   const proto = new URLSearchParams(location.search).get('proto');
-  const panel = <NotesPanel g={g} state={state} store={store} />;
+  const home = <HomePanel g={g} view={view} set={set} state={state} store={store} />;
+  const panel = view.card ? <CardPanel g={g} view={view} set={set} state={state} store={store} /> : null;
   return (
     <div className="board" data-card={view.card ? '' : undefined}>
       <div className="page" inert={view.card ? true : undefined}>
@@ -121,10 +130,11 @@ function Board({ g, state, store, list, readOnly, demo }) {
         <Banners state={state} store={store} />
         <div className="body" data-panel={view.panelHome ? '' : undefined}>
           {proto ? <PickCheck gate={{ items: [] }} state={state} store={store} /> : <Grid g={g} view={view} set={set} doc={state.doc} tw={view.tw ?? fitTw} />}
-          {view.panelHome && <aside className="side" aria-label="Your notes" data-testid="home-panel">{panel}</aside>}
+          {view.panelHome && <aside className="side" aria-label="Your notes" data-testid="home-panel">{home}</aside>}
         </div>
       </div>
       {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} />}
+      {view.toast && <Toast toast={view.toast} store={store} set={set} />}
     </div>
   );
 }
