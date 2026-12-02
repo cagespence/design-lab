@@ -1,18 +1,27 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as api from './data/api.js';
+import { memoryIO } from './data/store.js';
 import { useFeedbackStore } from './data/useStore.js';
 import { stageWords, tabTitle, when } from './data/words.js';
-import { Bar } from './ui/Bar.jsx';
+import { buildGate } from './model/gate.js';
+import { close, initialView, step } from './model/view.js';
+import { stateFromHash } from './states/fixture.js';
 import { Banners } from './ui/Banners.jsx';
-import { DataView } from './ui/DataView.jsx';
+import { Card } from './ui/Card.jsx';
+import { Grid } from './ui/Grid.jsx';
+import { Header } from './ui/Header.jsx';
+import { NotesPanel } from './ui/NotesPanel.jsx';
+import { PickCheck } from './ui/PickCheck.jsx';
 
-// Which gate to show: ?gate=<id> for an earlier gate (read-only), otherwise the live one.
-const askedGate = () => new URLSearchParams(location.search).get('gate');
+const params = new URLSearchParams(location.search);
+// A named state (#s02-monday…) opens the board as the reference did, on a fixture lab only.
+const named = stateFromHash();
+addEventListener('hashchange', () => { if (stateFromHash() || named) location.reload(); });
 
 export function App() {
   const [list, setList] = useState(null);
   const [listError, setListError] = useState(null);
-  const [gate, setGate] = useState(null);
+  const [data, setData] = useState(null);
   const [gateError, setGateError] = useState(null);
 
   useEffect(() => {
@@ -22,33 +31,91 @@ export function App() {
     return () => { stop = true; clearTimeout(t); };
   }, []);
 
-  const gateId = list ? (askedGate() ?? list.live) : null;
-  const meta = list?.gates.find((g) => g.id === gateId) ?? null;
-  const readOnly = !!list && gateId !== list.live;
-
+  // A named state applies only when its gate is a fixture; on a real lab the hash is ignored.
+  const [notFixture, setNotFixture] = useState(false);
+  const useNamed = named && !notFixture;
+  const gateId = list ? (useNamed ? named.gate : params.get('gate') ?? list.live) : null;
   useEffect(() => {
     if (!gateId) return;
-    setGate(null); setGateError(null);
-    api.getGate(gateId).then(setGate, (e) => setGateError(e.message));
+    setData(null); setGateError(null);
+    api.getGate(gateId).then((d) => { if (useNamed && !d.fixture) setNotFixture(true); else setData(d); }, (e) => (useNamed ? setNotFixture(true) : setGateError(e.message)));
   }, [gateId]);
 
-  useEffect(() => { document.title = gate ? tabTitle(gate) : 'Gate board'; }, [gate]);
-
-  const [store, state] = useFeedbackStore(gate ? gateId : null, readOnly);
+  const demo = useNamed && data?.fixture ? named : null;
+  const readOnly = demo ? !!demo.readOnly : !!list && gateId !== list.live;
+  const io = useMemo(() => (demo ? memoryIO({ seed: demo.seed, fail: demo.fail }) : null), [demo?.id]);
+  const g = useMemo(() => (data ? buildGate(data) : null), [data]);
+  const [store, state] = useFeedbackStore(g ? gateId : null, readOnly, io);
 
   if (listError && !list) return <Empty title="Can't reach the board's server" body={`${listError}. Start it again with node tools/board.mjs; this page reconnects by itself.`} error />;
   if (!list) return <Empty title="Loading…" />;
-  if (!gateId) return <NoGate list={list} />;
+  if (demo?.nogate || !gateId) return <NoGate list={list} />;
   if (gateError) return <Empty title={`Gate ${gateId} can't be opened`} body={gateError} error />;
-  if (!gate || !state) return <Empty title="Loading…" />;
+  if (!g || !state) return <Empty title="Loading…" />;
+  return <Board g={g} state={state} store={store} list={list} readOnly={readOnly} demo={demo} />;
+}
 
+function Board({ g, state, store, list, readOnly, demo }) {
+  const [view, set] = useState(() => initialView(demo?.view ?? {}));
+  const fitTw = useFitWidth(g, view.panelHome);
+  useEffect(() => { document.title = tabTitle({ lab_name: g.lab, stage: g.stage }); }, [g]);
+
+  // Acting out the error states of a named state, once its feedback has loaded.
+  useEffect(() => {
+    if (!demo || !state.loaded) return;
+    if (demo.fail === 'send') store.submit();
+    if (demo.fail === 'save') { const n = state.doc.notes.at(-1); if (n) store.putNote(n.id, { text: n.text }); }
+    if (demo.scrollTo) document.querySelector(`.tile[data-scn="${demo.scrollTo}"]`)?.scrollIntoView({ block: 'start' });
+  }, [state.loaded]);
+
+  // Escape steps back one layer at a time: a popover, the card's info, then the card (C3).
+  // ← and → step through the card when no field has focus.
+  useEffect(() => {
+    const onKey = (e) => {
+      const t = e.target;
+      const typing = t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+      if (e.defaultPrevented) return;
+      if (e.key === 'Escape') {
+        if (document.querySelector('[data-slot="popover-content"][data-open], [data-slot="menu-content"][data-open]')) return;
+        if (typing) { t.blur(); return; }
+        set((v) => (v.gateInfo ? { ...v, gateInfo: false } : v.info ? { ...v, info: false } : v.card ? close(v) : v));
+      } else if (!typing && view.card && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.metaKey && !e.altKey && !e.ctrlKey) {
+        if (t instanceof HTMLElement && t.closest('[data-slot="slider"], [data-slot="segmented-control"], [role="menu"]')) return;
+        e.preventDefault();
+        set((v) => step(g, v, e.key === 'ArrowRight' ? 1 : -1));
+      }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [g, view.card]);
+
+  const proto = new URLSearchParams(location.search).get('proto');
+  const panel = <NotesPanel g={g} state={state} store={store} />;
   return (
-    <div className="board">
-      <Bar gate={gate} meta={meta} state={state} store={store} list={list} readOnly={readOnly} />
-      <Banners state={state} store={store} />
-      <DataView gate={gate} state={state} store={store} />
+    <div className="board" data-card={view.card ? '' : undefined}>
+      <div className="page" inert={view.card ? true : undefined}>
+        <Header g={g} view={view} set={set} state={state} store={store} list={demo ? null : list} readOnly={readOnly} fitTw={fitTw} />
+        <Banners state={state} store={store} />
+        <div className="body" data-panel={view.panelHome ? '' : undefined}>
+          {proto ? <PickCheck gate={{ items: [] }} state={state} store={store} /> : <Grid g={g} view={view} set={set} doc={state.doc} tw={view.tw ?? fitTw} />}
+          {view.panelHome && <aside className="side" aria-label="Your notes" data-testid="home-panel">{panel}</aside>}
+        </div>
+      </div>
+      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} />}
     </div>
   );
+}
+
+// The default tile size fits four across the room there is (graft: four columns).
+function useFitWidth(g, panel) {
+  const calc = () => {
+    const W = innerWidth - (panel ? 380 : 0) - 48;
+    const gap = g.kind === 'scenarios' ? 16 : 20;
+    return Math.max(130, Math.min(330, Math.floor((W - gap * 3) / 4)));
+  };
+  const [w, setW] = useState(calc);
+  useEffect(() => { const f = () => setW(calc()); f(); addEventListener('resize', f); return () => removeEventListener('resize', f); }, [panel, g]);
+  return w;
 }
 
 function Empty({ title, body, error }) {
@@ -62,13 +129,13 @@ function Empty({ title, body, error }) {
 
 // No gate live (spec 1.4, B3): nothing waits on the owner; link to the last gate.
 function NoGate({ list }) {
-  const last = useMemo(() => [...list.gates].sort((a, b) => String(b.published_at ?? '').localeCompare(String(a.published_at ?? '')))[0], [list]);
+  const last = useMemo(() => [...list.gates].filter((x) => x.id !== 'extreme').sort((a, b) => String(b.published_at ?? '').localeCompare(String(a.published_at ?? '')))[0], [list]);
   useEffect(() => { document.title = `${last?.lab_name ?? 'Lab'} · Nothing waiting`; }, [last]);
   return (
     <main className="empty" data-state="nogate">
       <h1>Nothing is waiting on you</h1>
-      <p>No gate is open. The lab is building the next one; this page shows it when it's ready.</p>
-      {last && <p><a href={`?gate=${last.id}`}>Last gate: {stageWords(last.stage).noun}{last.submitted_at ? `, submitted ${when(last.submitted_at)}` : ''}</a></p>}
+      <p>No gate is open. The lab is building the next one; reload this page when it says so.</p>
+      {last && <p><a href={`/?gate=${last.id}`}>Last gate: {last.title ?? stageWords(last.stage).noun}{last.submitted_at ? `, submitted ${when(last.submitted_at)}` : ''}</a></p>}
     </main>
   );
 }

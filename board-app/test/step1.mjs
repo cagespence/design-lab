@@ -39,6 +39,13 @@ function makeLab(live) {
   execFileSync('node', args);
   return dir;
 }
+// Since step 2 the notes sit in the panel, which home opens closed (D43): open it to type.
+async function panel(p) {
+  await p.getByTestId('count').waitFor();
+  if (!(await p.getByTestId('home-panel').count())) await p.getByTestId('count').click();
+  await p.getByTestId('home-panel').waitFor();
+}
+const countOf = async (p) => [await p.locator('[data-testid=count] [data-count=notes]').textContent(), await p.locator('[data-testid=count] [data-count=answers]').count() ? (await p.locator('[data-testid=count] [data-count=answers]').textContent()).replace(/\D/g, '') : '0'];
 const fbPath = (lab, gate) => join(lab, 'stages/gates', `${gate}.feedback.json`);
 const readFb = (lab, gate) => JSON.parse(readFileSync(fbPath(lab, gate), 'utf8'));
 
@@ -80,8 +87,9 @@ try {
   });
 
   await check('G1 examples/gate-3.feedback.json loads: every note, answer and the after-submit gate note', async () => {
-    const count = await page.getByTestId('count').textContent();
-    assert(count === '8 notes · 2 answers', `count "${count}"`);
+    const [n, a] = await countOf(page);
+    assert(n === '8' && a === '2', `count ${n} notes, ${a} answers`);
+    await panel(page);
     assert(await page.locator('[data-note]').count() === original.notes.length - 1, 'every non-gate note listed');
     assert(await page.getByLabel('Note on the whole gate').inputValue() === original.notes.find((n) => n.id === 'gate').text, 'gate note text');
     assert(await page.getByTestId('submitted').isVisible(), 'header says Submitted (row 51)');
@@ -105,7 +113,7 @@ try {
   await check('E6 another window\'s change appears without a reload', async () => {
     const other = await ctx.newPage();
     await other.goto(BASE);
-    await other.getByTestId('count').waitFor();
+    await panel(other);
     await sleep(300);
     await other.getByLabel('Note on the whole gate').fill('From the other window.');
     await waitFor(async () => (await page.getByLabel('Note on the whole gate').inputValue()) === 'From the other window.', 3000, 'the first window to update');
@@ -115,7 +123,7 @@ try {
   await check('E6 typing is never overwritten by another window', async () => {
     const other = await ctx.newPage();
     await other.goto(BASE);
-    await other.getByTestId('count').waitFor();
+    await panel(other);
     const field = page.getByLabel('Note 4', { exact: true });
     await field.click();
     await field.pressSequentially(' Mine.');
@@ -146,7 +154,7 @@ try {
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     const label = await page.getByTestId('picked-label').textContent();
     assert(label.includes(name), `card names the element: ${label}`);
-    await page.getByLabel('Your note').fill('Picked inside the prototype.');
+    await page.locator('.note-card textarea').fill('Picked inside the prototype.');
     await page.keyboard.press('Enter');
     await waitFor(() => readFb(lab, 'gate-3').notes.some((n) => n.text === 'Picked inside the prototype.'), 1500, 'the pick note on disk');
     const n = readFb(lab, 'gate-3').notes.find((x) => x.text === 'Picked inside the prototype.');
@@ -163,7 +171,7 @@ try {
 
   await check('A6 a server stop is said at once in the error colour; nothing typed is lost; it saves when back', async () => {
     await page.goto(BASE);
-    await page.getByTestId('count').waitFor();
+    await panel(page);
     await sleep(300);
     await stopServer();
     await page.getByTestId('save-error').waitFor({ timeout: 4000 });
@@ -197,8 +205,8 @@ try {
   await check('A4 an earlier gate opens read-only with its notes as they were; the server refuses writes to it', async () => {
     const p = await ctx.newPage();
     await p.goto(`${BASE}/?gate=calibration`);
-    await p.getByTestId('count').waitFor();
-    assert((await p.getByTestId('count').textContent()).includes('pick'), 'calibration picks loaded');
+    await panel(p);
+    assert(await p.locator('[data-count=picks]').count() === 1, 'calibration picks loaded');
     assert(await p.getByText('Read only').isVisible(), 'says Read only (m9)');
     assert(await p.getByTestId('submit').count() === 0, 'no Submit');
     assert(await p.getByLabel('Note on the whole gate').getAttribute('readonly') !== null, 'fields read-only');
@@ -219,8 +227,8 @@ try {
 
   await check('row 67 edge-empty: a live gate with no notes', async () => {
     await p2.goto(BASE);
-    await p2.getByTestId('count').waitFor();
-    assert(await p2.getByTestId('count').textContent() === '0 notes', 'count 0');
+    await panel(p2);
+    assert((await countOf(p2)).join() === '0,0', 'count 0');
     assert(!existsSync(fbPath(lab2, 'gate-2')), 'nothing written before the owner writes');
     assert(await p2.title() === 'Tally · Storyboards', `title ${await p2.title()}`);
   });
@@ -265,7 +273,7 @@ try {
     assert(readFileSync(fbPath(lab3, 'gate-3'), 'utf8').endsWith('[ '), 'the broken file was not overwritten');
     writeFileSync(fbPath(lab3, 'gate-3'), readFileSync(join(HANDOFF, 'examples/gate-3.feedback.json')));
     await p3.getByTestId('load-error').waitFor({ state: 'detached', timeout: 20000 });
-    assert(await p3.getByTestId('count').textContent() === '8 notes · 2 answers', 'loads once fixed');
+    assert((await countOf(p3)).join() === '8,2', 'loads once fixed');
   });
   await p3.close();
   await stopServer();
@@ -282,7 +290,7 @@ try {
     await p4.goto(BASE);
     await p4.getByText('Nothing is waiting on you').waitFor();
     const href = await p4.getByRole('link', { name: /Last gate/ }).getAttribute('href');
-    assert(href === '?gate=gate-3' || href === '?gate=gate-2', `links to ${href}`);
+    assert(href === '/?gate=gate-3' || href === '/?gate=gate-2', `links to ${href}`);
   });
   await p4.close();
   await stopServer();

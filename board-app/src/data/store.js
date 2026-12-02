@@ -18,7 +18,10 @@ function stashWrite(gate, value) {
   try { if (value) localStorage.setItem(stashKey(gate), JSON.stringify(value)); else localStorage.removeItem(stashKey(gate)); } catch { /* private mode: memory still holds it */ }
 }
 
-export function createStore(gate, { readOnly = false } = {}) {
+// `io` swaps the server for something else: memoryIO() for the named fixture states, which never
+// touch the disk.
+export function createStore(gate, { readOnly = false, io = api } = {}) {
+  const keepLocal = io === api;
   let state = {
     gate,
     readOnly,
@@ -39,7 +42,7 @@ export function createStore(gate, { readOnly = false } = {}) {
   let focused = null; // the note whose field has focus
   let timer = null, retryTimer = null, attempt = 0, inFlight = null, events = null, closed = false;
 
-  function stash() { stashWrite(gate, dirty.size || removed.size ? { doc: state.doc, dirty: [...dirty], removed: [...removed] } : null); }
+  function stash() { if (keepLocal) stashWrite(gate, dirty.size || removed.size ? { doc: state.doc, dirty: [...dirty], removed: [...removed] } : null); }
 
   function change(fn, ids) {
     if (state.readOnly) return;
@@ -64,7 +67,7 @@ export function createStore(gate, { readOnly = false } = {}) {
     const sentDirty = new Set(dirty), sentRemoved = new Set(removed);
     const doc = { ...state.doc, saved_at: new Date().toISOString() };
     set({ save: 'saving' });
-    inFlight = api.putFeedback(gate, doc).then(
+    inFlight = io.putFeedback(gate, doc).then(
       () => {
         attempt = 0;
         // Only clear what this save carried; anything changed while it was in flight stays dirty.
@@ -101,8 +104,8 @@ export function createStore(gate, { readOnly = false } = {}) {
 
   async function load() {
     try {
-      const remote = normalize(await api.getFeedback(gate), gate);
-      const stashed = readOnly ? null : stashRead(gate);
+      const remote = normalize(await io.getFeedback(gate), gate);
+      const stashed = readOnly || !keepLocal ? null : stashRead(gate);
       let doc = remote;
       if (stashed?.doc) {
         // Changes that never reached the disk (a failed save, a closed tab): keep them and send them.
@@ -123,12 +126,12 @@ export function createStore(gate, { readOnly = false } = {}) {
 
   function listen() {
     if (events || closed) return;
-    events = api.feedbackEvents(gate, {
+    events = io.feedbackEvents(gate, {
       onFeedback: receive,
       onOpen: () => {
         set({ live: true, everLive: true });
         // Back after the server was away: pick up anything that changed, and send what's waiting.
-        api.getFeedback(gate).then(receive, () => {});
+        io.getFeedback(gate).then(receive, () => {});
         if (dirty.size || removed.size) schedule(0);
       },
       onError: () => set({ live: false }),
@@ -138,7 +141,7 @@ export function createStore(gate, { readOnly = false } = {}) {
   const onHide = () => {
     if (!dirty.size && !removed.size) return;
     stash();
-    if (state.loaded && !state.readOnly) api.putFeedbackOnUnload(gate, { ...state.doc, saved_at: new Date().toISOString() });
+    if (state.loaded && !state.readOnly) io.putFeedbackOnUnload(gate, { ...state.doc, saved_at: new Date().toISOString() });
   };
   const onOnline = () => { if (dirty.size || removed.size) schedule(0); };
   addEventListener('pagehide', onHide);
@@ -177,5 +180,20 @@ export function createStore(gate, { readOnly = false } = {}) {
       removeEventListener('pagehide', onHide); removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     },
+  };
+}
+
+// For the named fixture states: feedback starts from `seed` ('empty', or the gate's file, read once)
+// and every save stays in memory. `fail` acts out the error states: 'load', 'save' or 'send'.
+export function memoryIO({ seed = 'empty', fail = null } = {}) {
+  return {
+    getFeedback: async (gate) => {
+      if (fail === 'load') throw new Error('the saved notes could not be read');
+      if (seed === 'file') return api.getFeedback(gate);
+      return { format: 1, gate, submitted: false, submitted_at: null, saved_at: null, notes: [], picks: [] };
+    },
+    putFeedback: async () => { if (fail === 'save' || fail === 'send') throw new Error('no connection'); return { ok: true }; },
+    putFeedbackOnUnload: () => {},
+    feedbackEvents: () => ({ close() {} }),
   };
 }
