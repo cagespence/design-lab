@@ -24,6 +24,32 @@ const sandbox = { window: {} };
 vm.runInNewContext(readFileSync(join(handoff, 'reference/app/data.js'), 'utf8'), sandbox);
 const D = sandbox.window.DATA;
 
+const WHERE = [
+  [/summary sentence/, [0.31, 0.095, 0.665, 0.1]],
+  [/waiting total|list header/, [0.005, 0.075, 0.3, 0.07]],
+  [/holding it|by name/, [0.31, 0.09, 0.66, 0.2]],
+  [/blockers|close list|month-close/, [0.03, 0.1, 0.94, 0.34]],
+  [/undo after bulk/, [0.3, 0.915, 0.7, 0.085]],
+  [/totals bar|bottom of the table|bulk actions/, [0, 0.915, 1, 0.085]],
+  [/split/, [0.02, 0.18, 0.96, 0.42]],
+  [/left list|employee list|oldest-first/, [0, 0.075, 0.305, 0.6]],
+  [/under the amount|policy line/, [0.31, 0.09, 0.66, 0.22]],
+  [/reply box|send back as a reply/, [0.33, 0.86, 0.64, 0.11]],
+  [/right of amount|flag column/, [0.68, 0.08, 0.32, 0.6]],
+  [/action bar above|bulk approve selected/, [0, 0.07, 1, 0.12]],
+  [/pinned receipt|top of thread/, [0.33, 0.2, 0.64, 0.2]],
+  [/seen/, [0.33, 0.4, 0.64, 0.2]],
+  [/under the counter|undo after each/, [0.6, 0.07, 0.38, 0.1]],
+  [/counter|centre card/, [0.17, 0.16, 0.66, 0.56]],
+  [/centre of page|empty desk/, [0.15, 0.15, 0.7, 0.6]],
+  [/right pane|always under the receipt/, [0.31, 0.09, 0.66, 0.75]],
+];
+function partRegion(p) {
+  const t = `${p.name} ${p.where ?? ''}`.toLowerCase();
+  const [, [x, y, w, h]] = WHERE.find(([re]) => re.test(t)) ?? [null, [0.1, 0.1, 0.8, 0.8]];
+  return { x, y, w, h };
+}
+
 const live = flag('live');
 for (const [id, gate] of Object.entries(D.gates)) {
   const g = structuredClone(gate);
@@ -31,6 +57,9 @@ for (const [id, gate] of Object.entries(D.gates)) {
   // Scenario names come from the lab; real gate data carries them as `scenarios` (or frame groups).
   g.scenarios = D.lab.scenarios.map((x) => ({ id: x.id, person: x.person, goal: x.goal }));
   for (const it of g.items) {
+    // Part regions (data-contract.md: "when the chair gave one"). The fixture's parts say where they
+    // sit only in words, so give them a region the way a chair would (D36).
+    for (const p of it.parts ?? []) if (!p.region) p.region = partRegion(p);
     const kind = STAND_INS[it.id];
     if (!it.prototype || !kind) continue;
     const appDir = join(out, dirname(it.prototype));

@@ -12,6 +12,6 @@ prototypes, on one origin at `http://127.0.0.1:4317/`.
 - `src/pick/` element picking on a live prototype through the same-origin iframe
 - `src/ui/` the board's parts
 - `scripts/fixture-lab.mjs` makes a throwaway lab from a handoff folder's fixture data
-- `test/step1.mjs` build step 1: `GATE_BOARD_LAB=<lab with handoff/> npm test`
+- `test/step1.mjs`, `step2.mjs`, `step3.mjs`: one per build step. All of them: `GATE_BOARD_LAB=<lab with handoff/> npm test`
 
 Dependencies are pinned to releases at least two weeks old.

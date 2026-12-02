@@ -1,4 +1,5 @@
 import { Button } from '@ui-sdk/react/button';
+import { fileUrl } from '../data/api.js';
 import { level } from '../data/feedback.js';
 import { dirById } from '../model/gate.js';
 import { NoteText } from './NoteText.jsx';
@@ -32,7 +33,7 @@ export function NotesPanel({ g, state, store }) {
                 {n.choice && <span className="tag">{n.choice === 'decide' ? 'You decide' : 'Explore both'}</span>}
                 {!ro && <Button className="quiet" aria-label={`Remove note ${n.number ?? n.id}`} onClick={() => store.removeNote(n.id)}>Remove</Button>}
               </div>
-              {n.crop && <img className="crop" src={`/files/${n.crop}`} alt="" loading="lazy" onError={(e) => { e.currentTarget.hidden = true; }} />}
+              {n.crop && <img className="crop" src={n.crop.startsWith('blob:') ? n.crop : `${fileUrl(n.crop)}?v=${encodeURIComponent(n.updated_at ?? '')}`} alt="" loading="lazy" onError={(e) => { e.currentTarget.hidden = true; }} />}
               <NoteText id={n.id} text={n.text} store={store} readOnly={ro} label={`Note ${n.number ?? n.id}`} />
               <Late note={n} />
             </li>

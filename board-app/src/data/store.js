@@ -160,6 +160,14 @@ export function createStore(gate, { readOnly = false, io = api } = {}) {
       dirty.delete(id); removed.add(id);
       set({ doc: removeNote(state.doc, id), save: 'pending' }); stash(); schedule(DEBOUNCE);
     },
+    // A mark's crop: saved as a PNG next to the feedback, then named on the note (data-contract.md).
+    async putCrop(id, blob) {
+      if (state.readOnly || !blob) return;
+      try {
+        const { crop } = await io.putCrop(gate, id, blob);
+        if (crop && state.doc.notes.some((n) => n.id === id)) change((d) => putNote(d, id, { crop }), [id]);
+      } catch { /* the note stands without its picture; the lab can cut one from the frame */ }
+    },
     putPick(pair, pick) { change((d) => putPick(d, pair, pick), [`pick:${pair}`]); },
     removePick(pair) {
       if (state.readOnly) return;
@@ -194,6 +202,7 @@ export function memoryIO({ seed = 'empty', fail = null } = {}) {
     },
     putFeedback: async () => { if (fail === 'save' || fail === 'send') throw new Error('no connection'); return { ok: true }; },
     putFeedbackOnUnload: () => {},
+    putCrop: async (gate, id, blob) => ({ crop: URL.createObjectURL(blob) }),
     feedbackEvents: () => ({ close() {} }),
   };
 }

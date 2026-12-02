@@ -19,7 +19,11 @@ export function initialView(over = {}) {
     panelCard: false,
     info: false,       // the direction's info popover
     gateInfo: false,   // this round's ask and the catch-up
-    marking: false,    // comment mode (step 3)
+    marking: false,    // comment mode (D1)
+    comp: null,        // the note card open at a mark (model/marks.js)
+    sel: null,         // a saved box selected in comment mode: its handles and kinds show
+    peek: null,        // read only: the note a number opened
+    flash: null,       // the note just saved, flashed once
     ...over,
   };
 }
@@ -34,7 +38,7 @@ export function open(v, card, back = null) {
 // where it was, with the item just viewed marked (spec 2.7, m17).
 export function close(v, all = false) {
   if (v.back && !all) return { ...v, card: v.back, back: null, info: false };
-  return { ...v, last: keyOf(v.card), card: null, back: null, info: false, marking: false };
+  return { ...v, last: keyOf(v.card), card: null, back: null, info: false, marking: false, sel: null, peek: null };
 }
 
 // What the card shows: the switch's choice, unless this scenario has only one of the two. The view

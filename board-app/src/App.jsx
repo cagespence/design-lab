@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './data/api.js';
 import { memoryIO } from './data/store.js';
 import { useFeedbackStore } from './data/useStore.js';
 import { stageWords, tabTitle, when } from './data/words.js';
+import { makeActions } from './marking.js';
 import { buildGate } from './model/gate.js';
+import { newComp, targetOf } from './model/marks.js';
 import { close, initialView, step } from './model/view.js';
 import { stateFromHash } from './states/fixture.js';
 import { Banners } from './ui/Banners.jsx';
@@ -58,6 +60,15 @@ export function App() {
 function Board({ g, state, store, list, readOnly, demo }) {
   const [view, set] = useState(() => initialView(demo?.view ?? {}));
   const fitTw = useFitWidth(g, view.panelHome);
+  const draft = useRef(null);
+  const act = makeActions({ view, set, state, store, draft });
+  // The note card belongs to what's in view: moving on (next, previous, the switch, Back, close)
+  // saves what it holds and closes it, and drops a box's selection.
+  const tkey = targetOf(g, view)?.key ?? null;
+  useEffect(() => {
+    if (view.comp && view.comp.tkey !== tkey) act.settle({ sel: null });
+    else if (view.sel || view.peek) set((v) => ({ ...v, sel: null, peek: null }));
+  }, [tkey]);
   useEffect(() => { document.title = tabTitle({ lab_name: g.lab, stage: g.stage }); }, [g]);
 
   // Acting out the error states of a named state, once its feedback has loaded.
@@ -65,10 +76,19 @@ function Board({ g, state, store, list, readOnly, demo }) {
     if (!demo || !state.loaded) return;
     if (demo.fail === 'send') store.submit();
     if (demo.fail === 'save') { const n = state.doc.notes.at(-1); if (n) store.putNote(n.id, { text: n.text }); }
+    const t = targetOf(g, view);
+    if (t && demo.marks) {
+      const ids = demo.marks.map((m) => act.saveNow(newComp(t, m.region, { text: m.text ?? '', kind: m.kind ?? 'note', part: m.part ?? null })));
+      set((v) => ({ ...v, sel: demo.selMark != null ? ids[demo.selMark] : null, flash: demo.flashMark != null ? ids[demo.flashMark] : null }));
+    }
+    if (t && demo.comp) {
+      const p = demo.comp.part ? t.dir.parts.find((x) => x.id === demo.comp.part) : null;
+      act.open(newComp(t, demo.comp.region ?? p.region, { text: demo.comp.text ?? '', kind: demo.comp.kind ?? 'note', part: p?.id ?? null }));
+    }
     if (demo.scrollTo) document.querySelector(`.tile[data-scn="${demo.scrollTo}"]`)?.scrollIntoView({ block: 'start' });
   }, [state.loaded]);
 
-  // Escape steps back one layer at a time: a popover, the card's info, then the card (C3).
+  // Escape steps back one layer at a time: a popover, the card's info… (C3, D1).
   // ← and → step through the card when no field has focus.
   useEffect(() => {
     const onKey = (e) => {
@@ -78,7 +98,10 @@ function Board({ g, state, store, list, readOnly, demo }) {
       if (e.key === 'Escape') {
         if (document.querySelector('[data-slot="popover-content"][data-open], [data-slot="menu-content"][data-open]')) return;
         if (typing) { t.blur(); return; }
-        set((v) => (v.gateInfo ? { ...v, gateInfo: false } : v.info ? { ...v, info: false } : v.card ? close(v) : v));
+        // …then the peek, the note card (keeping its words), a selected box, comment mode, the card.
+        if (!view.gateInfo && !view.info && !view.peek && view.comp) { act.commit(); return; }
+        set((v) => (v.gateInfo ? { ...v, gateInfo: false } : v.info ? { ...v, info: false } : v.peek ? { ...v, peek: null }
+          : v.sel ? { ...v, sel: null } : v.marking ? { ...v, marking: false } : v.card ? close(v) : v));
       } else if (!typing && view.card && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.metaKey && !e.altKey && !e.ctrlKey) {
         if (t instanceof HTMLElement && t.closest('[data-slot="slider"], [data-slot="segmented-control"], [role="menu"]')) return;
         e.preventDefault();
@@ -87,7 +110,7 @@ function Board({ g, state, store, list, readOnly, demo }) {
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [g, view.card]);
+  });
 
   const proto = new URLSearchParams(location.search).get('proto');
   const panel = <NotesPanel g={g} state={state} store={store} />;
@@ -101,7 +124,7 @@ function Board({ g, state, store, list, readOnly, demo }) {
           {view.panelHome && <aside className="side" aria-label="Your notes" data-testid="home-panel">{panel}</aside>}
         </div>
       </div>
-      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} />}
+      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} />}
     </div>
   );
 }

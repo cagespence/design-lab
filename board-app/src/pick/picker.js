@@ -15,7 +15,7 @@ export function canReach(iframe) {
 }
 
 // What a person would call the element they pointed at: a word inside a button means the button.
-function meaningful(el) {
+export function meaningful(el) {
   const hit = el.closest?.(INTERACTIVE);
   if (hit) return hit;
   // Bare inline text wrappers (span, b, em…) stand for their block.
@@ -76,7 +76,7 @@ export function selectorFor(el) {
 }
 
 // The element's box as fractions of the prototype's viewport (data-contract.md, about.region).
-function regionOf(el) {
+export function regionOf(el) {
   const win = el.ownerDocument.defaultView;
   const r = el.getBoundingClientRect();
   const W = win.innerWidth || 1, H = win.innerHeight || 1;
@@ -155,4 +155,40 @@ export function attachPicker(iframe, { onHover, onPick }) {
   iframe.addEventListener('load', bind);
   bind();
   return () => { iframe.removeEventListener('load', bind); unbind(); onHover(null); };
+}
+
+// Comment mode lays a sheet over the prototype, so the prototype never sees the owner's presses
+// (D37). These find what is under the pointer through the sheet, and pass the wheel on.
+function toFrame(iframe, x, y) {
+  const f = iframe.getBoundingClientRect();
+  const win = iframe.contentWindow;
+  const s = f.width / (win.innerWidth || f.width);
+  return [(x - f.left) / s, (y - f.top) / s];
+}
+
+export function elementAt(iframe, x, y) {
+  if (!canReach(iframe)) return null;
+  const [fx, fy] = toFrame(iframe, x, y);
+  const el = iframe.contentDocument.elementFromPoint(fx, fy);
+  return el && el.nodeType === 1 && !SKIP.has(el.tagName) ? meaningful(el) : null;
+}
+
+export function scrollAt(iframe, x, y, dx, dy) {
+  if (!canReach(iframe)) return;
+  const [fx, fy] = toFrame(iframe, x, y);
+  const win = iframe.contentWindow;
+  let el = iframe.contentDocument.elementFromPoint(fx, fy);
+  while (el && el.nodeType === 1 && !SKIP.has(el.tagName)) {
+    const st = win.getComputedStyle(el);
+    const can = (dy && /(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight) || (dx && /(auto|scroll)/.test(st.overflowX) && el.scrollWidth > el.clientWidth);
+    if (can) { el.scrollBy(dx, dy); return; }
+    el = el.parentElement;
+  }
+  win.scrollBy(dx, dy);
+}
+
+// The prototype's own name for the screen it's on, when it gives one (data-contract.md).
+export function screenOf(iframe) {
+  try { const w = iframe.contentWindow; if (typeof w.gateScreen === 'function') { const s = w.gateScreen(); return typeof s === 'string' ? s : null; } } catch { /* not reachable */ }
+  return null;
 }

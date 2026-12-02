@@ -1,12 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from '@ui-sdk/react/segmented-control';
-import { protoUrl } from '../data/api.js';
+import { fileUrl, protoUrl } from '../data/api.js';
 import { counts } from '../data/feedback.js';
 import { dirById, groupOf, keyOf } from '../model/gate.js';
 import { canStep, close, currentFrame, currentStart, effMode, navList, navPos, open, showFrame, step, ZOOMS } from '../model/view.js';
+import { marksOn, newComp, targetOf } from '../model/marks.js';
+import { cropLive } from '../pick/crop.js';
+import { describe, elementAt, regionOf, screenOf, scrollAt } from '../pick/picker.js';
 import { Across } from './Across.jsx';
+import { MarkLayer } from './Marks.jsx';
 import { Pick } from './Grid.jsx';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
@@ -15,7 +19,7 @@ import { FrameImage, StandIn } from './Thumb.jsx';
 
 // The fullscreen view over the dimmed grid, like Mobbin's flow view (C2, D34). It covers the header
 // too (chair defect 4). One slim bar: Back, what this is, the switch, one stepper, the notes.
-export function Card({ g, view, set, state, store, panel }) {
+export function Card({ g, view, set, state, store, panel, act, draft }) {
   const c = view.card;
   const d = c.dir ? dirById(g, c.dir) : null;
   const L = navList(g, view);
@@ -23,6 +27,9 @@ export function Card({ g, view, set, state, store, panel }) {
   const label = (x) => itemLabel(g, x);
   const backTo = view.back ? (view.back.t === 'across' ? 'every direction' : view.back.t === 'item' ? dirById(g, view.back.dir)?.name : g.words.items) : g.words.items;
   const n = counts(state.doc);
+  const t = targetOf(g, view);
+  const canComment = !act.readOnly && (c.t === 'item' || c.t === 'sketch');
+  const mk = { t, act, draft, doc: state.doc };
 
   let title;
   if (c.t === 'pair') { const i = g.pairs.findIndex((x) => x.id === c.pair); title = <b className="t-main">{i + 1}. {g.pairs[i].question}</b>; }
@@ -31,7 +38,7 @@ export function Card({ g, view, set, state, store, panel }) {
 
   return (
     <div className="scrim" role="dialog" aria-modal="true" aria-label={label(c)} data-testid="card">
-      <section className="card" data-kind={c.t}>
+      <section className="card" data-kind={c.t} data-commenting={view.marking ? '' : undefined}>
         <div className="cbar">
           <Button className="backb" onClick={() => set((v) => close(v))} title="Back (Esc)" data-testid="back">
             <Icon name="back" /><span>Back to {backTo}</span>
@@ -53,6 +60,12 @@ export function Card({ g, view, set, state, store, panel }) {
             <IconButton icon="across" label="This scenario in every direction" data-testid="to-across"
               onClick={() => set((v) => open(v, { t: 'across', scn: c.scn }, v.card))} />
           )}
+          {canComment && (
+            <Button className="cmb" aria-pressed={view.marking} data-testid="comment" onClick={() => act.toggle()}
+              title={view.marking ? 'Stop commenting (Esc)' : 'Comment: click or drag on the design'}>
+              <Icon name="comment" /><span>Comment</span>
+            </Button>
+          )}
           <Button className="count-b" aria-pressed={view.panelCard} data-testid="card-count"
             aria-label={`${view.panelCard ? 'Hide' : 'Show'} your notes (${n.notes})`} title={`${view.panelCard ? 'Hide' : 'Show'} your notes`}
             onClick={() => set((v) => ({ ...v, panelCard: !v.panelCard }))}>
@@ -63,7 +76,7 @@ export function Card({ g, view, set, state, store, panel }) {
         <div className="cbody">
           {c.t === 'across' ? <Across g={g} view={view} set={set} doc={state.doc} />
             : c.t === 'pair' ? <PairBody g={g} view={view} set={set} state={state} store={store} />
-            : <ItemBody g={g} view={view} set={set} doc={state.doc} />}
+            : <ItemBody g={g} view={view} set={set} doc={state.doc} mk={mk} />}
         </div>
       </section>
       {panel && <aside className="side card-panel" aria-label="Your notes" data-testid="card-panel">{panel}</aside>}
@@ -107,38 +120,76 @@ function Switch({ g, view, set }) {
   );
 }
 
-function ItemBody({ g, view, set, doc }) {
+function ItemBody({ g, view, set, doc, mk }) {
   const c = view.card;
   const d = dirById(g, c.dir);
-  if (c.t === 'sketch') return <FrameStage frame={d.frames[0]} view={view} set={set} caption={d.frames[0].shows} />;
+  if (c.t === 'sketch') return <FrameStage frame={d.frames[0]} view={view} set={set} caption={d.frames[0].shows} mk={mk} />;
   const gr = groupOf(g, c.dir, c.scn);
   const m = effMode(g, view);
   // When the scenario lacks what the switch is on, say what shows instead (D35: never swap silently).
   const said = g.proto && m !== view.mode
     ? <div className="said" data-testid="said">{view.mode === 'proto' ? 'This scenario has no prototype start, so its captured frames show.' : 'This scenario has no captured frames, so its prototype runs.'}</div>
     : null;
-  if (m === 'proto') return <>{said}<LiveStage g={g} d={d} gr={gr} view={view} set={set} /></>;
+  if (m === 'proto') return <>{said}<LiveStage g={g} d={d} gr={gr} view={view} set={set} mk={mk} /></>;
   const f = currentFrame(g, view);
   const i = gr.frames.indexOf(f);
   return (
     <>
       {said}
-      <FrameStage frame={f} view={view} set={set}
+      <FrameStage frame={f} view={view} set={set} mk={mk}
         caption={<><span className="scn-name">{g.scenarioName(c.scn)}</span><span className="dot">·</span><span>{i + 1} of {gr.frames.length}</span><span className="dot">·</span>{f.key && <span className="key" title="A key frame: the builder says it carries the idea">key</span>}<span className="ct">{f.caption}</span></>} />
       <Strip g={g} d={d} gr={gr} cur={f} set={set} doc={doc} />
     </>
   );
 }
 
+function useSize(ref) {
+  const [s, setS] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const f = () => setS((o) => (o.w === el.clientWidth && o.h === el.clientHeight ? o : { w: el.clientWidth, h: el.clientHeight }));
+    const ro = new ResizeObserver(f);
+    ro.observe(el); f();
+    return () => ro.disconnect();
+  }, []);
+  return s;
+}
+
 // A frame fits the card by default; Full size shows it at its own resolution, and 200% zooms in (A5).
-function FrameStage({ frame, view, set, caption }) {
+// The frame sits in a box of its own size, so marks on it are fractions of the frame (spec 4.3).
+function FrameStage({ frame, view, set, caption, mk }) {
   const z = view.zoom ?? 0;
+  const ref = useRef(null);
+  const { w: W, h: H } = useSize(ref);
+  const [nat, setNat] = useState(null);
+  useEffect(() => { setNat(null); }, [frame?.src]);
+  const aw = nat?.[0] ?? 1280, ah = nat?.[1] ?? 800;
+  const pad = 8;
+  const k = z === 0 ? Math.max(0.01, Math.min((W - pad) / aw, (H - pad) / ah)) : z === 1 ? 1 : 2;
+  const bw = aw * k, bh = ah * k;
+  const cw = Math.max(W, bw + pad), ch = Math.max(H, bh + pad);
+  const box = { x: (cw - bw) / 2, y: (ch - bh) / 2, w: bw, h: bh };
+  const t = mk?.t?.kind === 'frame' && mk.t.frame.id === frame?.id ? mk.t : null;
+  const parts = t ? t.dir.parts.filter((p) => p.frame === frame.id) : [];
+  const loaded = !frame?.src || nat;
   return (
     <>
-      <div className="stage" data-zoom={z} data-testid="frame-stage" tabIndex={-1}>
-        <div className="stage-in">
-          {frame?.src ? <FrameImage frame={frame} eager /> : <StandIn title={frame?.caption} body={frame?.shows} />}
-        </div>
+      <div className="stage" data-zoom={z} data-testid="frame-stage" data-comment={view.marking && t && !mk.act.readOnly ? '' : undefined} ref={ref} tabIndex={-1}>
+        {W > 0 && (
+          <div className="canvas" style={{ width: cw, height: ch }}>
+            <div className="fbox" style={{ left: box.x, top: box.y, width: bw, height: bh, fontSize: Math.max(9, 18 * k), visibility: loaded ? undefined : 'hidden' }}>
+              {frame?.src
+                ? <img className="fimg" src={fileUrl(frame.src)} alt={frame.caption ?? ''} draggable={false} decoding="async"
+                    onLoad={(e) => setNat([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])} onError={() => setNat([1280, 800])} />
+                : <StandIn title={frame?.caption} body={frame?.shows} />}
+              {t && loaded && (
+                <MarkLayer t={t} box={box} canvas={{ w: cw, h: ch }} view={view} act={mk.act} draft={mk.draft} notes={marksOn(mk.doc, t)} parts={parts}
+                  onPoint={(r) => mk.act.open(newComp(t, r))} onBox={(r) => mk.act.open(newComp(t, r))} />
+              )}
+            </div>
+          </div>
+        )}
       </div>
       <div className="cap">
         <span className="cap-t">{caption}</span>
@@ -177,7 +228,7 @@ function Strip({ g, d, gr, cur, set, doc }) {
 
 // A live prototype, running on the board's own origin. It always looks unlike a captured frame (C6):
 // a "Live" bar under it names the start it ran from, picks another, and restarts (C7).
-function LiveStage({ g, d, gr, view, set }) {
+function LiveStage({ g, d, gr, view, set, mk }) {
   const start = currentStart(g, view);
   const k = `${view.card.dir}|${view.card.scn}`;
   const run = view.runs[k] ?? 0;
@@ -185,16 +236,55 @@ function LiveStage({ g, d, gr, view, set }) {
   const frame = useRef(null);
   const [missing, setMissing] = useState(false);
   const screen = view.screens?.[k];
+  const stage = useRef(null);
+  const { w: W, h: H } = useSize(stage);
+  // The screen the prototype says it's on, so its marks show only there (data-contract.md).
+  const [now, setNow] = useState(null);
 
-  useEffect(() => { setMissing(false); }, [src, run]);
+  useEffect(() => { setMissing(false); setNow(null); }, [src, run]);
   const onLoad = () => {
     const f = frame.current;
     try {
       const doc = f.contentDocument;
       if (doc?.title?.startsWith('404') || doc?.body?.textContent?.startsWith('{"error"')) setMissing(true);
       if (screen && typeof f.contentWindow.gateApplyScreen === 'function') f.contentWindow.gateApplyScreen(screen);
+      const look = () => setTimeout(() => setNow(screenOf(f)), 30);
+      playDemo(f);
+      for (const ev of ['click', 'keyup', 'change', 'hashchange']) (ev === 'hashchange' ? f.contentWindow : doc).addEventListener(ev, look, true);
+      setNow(screenOf(f));
     } catch { /* not ours to read */ }
   };
+  const t = mk?.t?.kind === 'proto' ? mk.t : null;
+  const f = () => frame.current;
+  // The named fixture states act on the live prototype once it has loaded (s02-hover, s02-pick, s02-note).
+  const [forced, setForced] = useState(null);
+  const played = useRef(false);
+  const playDemo = (fr) => {
+    const dm = view.demo;
+    if (!dm || played.current || !t) return;
+    const el = fr.contentDocument.querySelector(dm.hover ?? dm.pick);
+    if (!el) return;
+    played.current = true;
+    if (dm.hover) { setForced(regionOf(el)); return; }
+    const info = describe(fr, el);
+    const c = newComp(t, info.about.region, { text: dm.text ?? '', element: info.about.element, about: withPlace(info.about), crop: cropLive(fr, el, info.about.region).catch(() => null) });
+    if (dm.save) mk.act.saveNow(c); else mk.act.open(c);
+  };
+  const withPlace = (about) => ({ ...t.about, url: about.url, ...(about.screen != null ? { screen: about.screen } : {}) });
+  // Comment mode: a click picks the element under the pointer (D2, D37); a drag draws a box.
+  const pick = (r, ev) => {
+    const b = f().getBoundingClientRect();
+    const el = elementAt(f(), ev ? ev.clientX : b.left + b.width / 2, ev ? ev.clientY : b.top + b.height / 2);
+    if (!el) return;
+    const info = describe(f(), el);
+    mk.act.open(newComp(t, info.about.region, { element: info.about.element, about: withPlace(info.about), crop: cropLive(f(), el, info.about.region).catch(() => null) }));
+  };
+  const drawn = (r) => {
+    const about = { url: f().contentWindow.location.href, screen: screenOf(f()) };
+    mk.act.open(newComp(t, r, { about: withPlace(about), crop: cropLive(f(), null, r).catch(() => null) }));
+  };
+  const hover = (e) => { const el = elementAt(f(), e.clientX, e.clientY); return el ? regionOf(el) : null; };
+  const wheel = (e) => scrollAt(f(), e.clientX, e.clientY, e.deltaX, e.deltaY);
   const picture = (s) => {
     const sg = d.groups.find((x) => x.scn === s.scenario);
     const fr = sg?.frames.find((x) => x.key) ?? sg?.frames[0];
@@ -202,10 +292,18 @@ function LiveStage({ g, d, gr, view, set }) {
   };
   return (
     <>
-      <div className="stage live-stage" data-testid="live-stage">
+      <div className="stage live-stage" data-testid="live-stage" ref={stage} data-comment={view.marking && t && !mk.act.readOnly ? '' : undefined}>
         {missing
           ? <p className="said">This prototype isn't where the gate says ({d.prototype}).</p>
-          : <iframe ref={frame} key={`${src}#${run}`} src={src} title={`${d.name}, live from ${start?.caption ?? 'its start'}`} onLoad={onLoad} data-testid="proto" />}
+          : (
+            <div className="fbox live-box">
+              <iframe ref={frame} key={`${src}#${run}`} src={src} title={`${d.name}, live from ${start?.caption ?? 'its start'}`} onLoad={onLoad} data-testid="proto" />
+              {t && W > 0 && (
+                <MarkLayer t={t} box={{ x: 0, y: 0, w: W, h: H }} canvas={{ w: W, h: H }} view={view} act={mk.act} draft={mk.draft}
+                  notes={marksOn(mk.doc, t, now)} onPoint={pick} onBox={drawn} onHover={hover} onWheel={wheel} forceHover={forced} />
+              )}
+            </div>
+          )}
       </div>
       <div className="live-bar">
         <span className="live-tag"><Icon name="play" />Live</span>
