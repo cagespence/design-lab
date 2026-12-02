@@ -25,7 +25,7 @@ export function Across({ g, view, set, doc }) {
   return (
     <div className="across" ref={ref} style={{ '--tw': `${tw}px` }} data-testid="across">
       <div className="across-tools">
-        <SizeControl label="Tile size" value={tw} min={120} max={640} onChange={(x) => set((v) => ({ ...v, atw: x }))} />
+        <SizeControl label="Tile size" target=".across" value={tw} min={120} max={640} onChange={(x) => set((v) => ({ ...v, atw: x }))} />
       </div>
       {dirs.map((d) => {
         const gr = d.groups.find((x) => x.scn === scn);

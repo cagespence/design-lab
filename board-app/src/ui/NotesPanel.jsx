@@ -255,7 +255,7 @@ function LeftList(p) {
                 </button>
                 <div className="nb">
                   <div className="wn"><button className="lnk" onClick={() => p.goDir(id)} title={d.name}>{d.name}</button>{d.pick && <Pick />}{!openD.has(id) && <Icon name="check" className="ok" />}</div>
-                  <NewNoteField about={{ direction: id }} store={store} placeholder="A word on it" label={`Your words on ${d.name}`}
+                  <NewNoteField about={{ direction: id }} store={store} placeholder="Add a note" label={`Your words on ${d.name}`}
                     newId={() => { keep(id); return nextNoteId(store.get().doc); }} />
                 </div>
               </div>

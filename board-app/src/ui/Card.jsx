@@ -68,7 +68,7 @@ export function Card({ g, view, set, state, store, panel, act, draft }) {
           {canComment && (
             <Button className="cmb" aria-pressed={view.marking} aria-label="Comment" data-testid="comment" onClick={() => act.toggle()}
               title={view.marking ? 'Stop commenting (Esc)' : 'Comment: click or drag on the design'}>
-              <Icon name="comment" /><span>Comment</span>
+              <Icon name="addcomment" /><span>Comment</span>
             </Button>
           )}
           <Button className="count-b" aria-pressed={view.panelCard} data-testid="card-count"
@@ -328,7 +328,7 @@ function LiveStage({ g, d, gr, view, set, mk }) {
         <IconButton icon="restart" label="Restart the prototype from here" data-testid="restart"
           onClick={() => set((v) => ({ ...v, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 }, screens: { ...v.screens, [k]: null } }))} />
         <span className="spacer" />
-        <a className="muted small" href={src} target="_blank" rel="noreferrer">Open on its own</a>
+        <IconButton icon="external" label="Open the prototype on its own page" render={<a href={src} target="_blank" rel="noreferrer" />}/>
       </div>
     </>
   );

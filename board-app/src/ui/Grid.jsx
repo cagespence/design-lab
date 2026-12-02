@@ -120,5 +120,6 @@ export function Grid({ g, view, set, doc, tw, inert }) {
 }
 
 // The judges' pick is a small hint, not a button, with no scores (B2, D15).
-export const Pick = () => <span className="pick" title="The judges would carry this one forward">judges' pick</span>;
+// The judges show only as a small hint on their pick, never as a button (B2, parked level 7).
+export const Pick = () => <span className="pick" title="The judges would carry this one forward"><Icon name="star" /><span className="pick-t">Judges' pick</span></span>;
 export { StandIn };

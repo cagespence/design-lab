@@ -20,7 +20,7 @@ export function Header({ g, view, set, state, store, list, readOnly, fitTw }) {
       <GateInfo g={g} view={view} set={set} />
       <span className="spacer" />
       {g.kind !== 'pairs' && (
-        <SizeControl label="Tile size" value={view.tw ?? fitTw} min={110} max={480}
+        <SizeControl label="Tile size" target="#ov" value={view.tw ?? fitTw} min={110} max={480}
           onChange={(tw) => set((v) => ({ ...v, tw }))} />
       )}
       {g.kind !== 'pairs' && <Filter g={g} view={view} set={set} />}

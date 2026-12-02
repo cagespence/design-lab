@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Textarea } from '@ui-sdk/react/textarea';
+import { IconButton } from './IconButton.jsx';
 
 // A note's words. Typing goes to the store as it happens (so a save can't miss it), and the field
 // tells the store it has focus, so another window's copy never overwrites it mid-sentence (spec 4.9).
@@ -33,6 +34,8 @@ export function NoteText({ id, text, store, readOnly, placeholder, label, patch,
 
 // A field for a new note (on a direction, a scenario, the card in view). The note is made on the
 // first keystroke and listed when the field lets go; left empty, it goes (reference m4, m5).
+// Compact, with its save beside it (parked level 5): one line that grows, and a send button that
+// lights once there are words. Enter does the same.
 export function NewNoteField({ about, store, placeholder, label, newId, onDone, testid }) {
   const [value, setValue] = useState('');
   const id = useRef(null);
@@ -44,8 +47,11 @@ export function NewNoteField({ about, store, placeholder, label, newId, onDone, 
     if (!value.trim()) store.removeNote(n); else onDone?.(n);
     setValue('');
   };
+  const ta = useRef(null);
   return (
+    <div className="nf">
     <Textarea
+      ref={ta}
       aria-label={label}
       autoResize
       rows={1}
@@ -61,5 +67,8 @@ export function NewNoteField({ about, store, placeholder, label, newId, onDone, 
         store.putNote(id.current, { about, text: v });
       }}
     />
+    <IconButton icon="send" label="Save note" className="ib nf-save" disabled={!value.trim()}
+      onPointerDown={(e) => e.preventDefault()} onClick={() => ta.current?.blur()} />
+    </div>
   );
 }

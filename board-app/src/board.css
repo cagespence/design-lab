@@ -1,5 +1,5 @@
 /* The board's own layout on ui-sdk's tokens (@ui-sdk/core/web.css). Colors, type and spacing come
-   from --ui-*; the board adds only what ui-sdk has no token for. No polish until the visual pass. */
+   from --ui-*; the board adds only what ui-sdk has no token for. The visual pass (step 6) is the last block. */
 @layer ui-sdk, board;
 
 @layer board {
@@ -394,4 +394,93 @@
   .btoast { position: fixed; z-index: 60; left: 50%; bottom: 1.25rem; translate: -50% 0; display: flex; align-items: center; gap: 0.75rem; padding: 0.375rem 0.375rem 0.375rem 1rem; background: var(--ui-foreground); color: var(--ui-background); border-radius: var(--ui-radius); box-shadow: var(--ui-shadow); }
   .btoast [data-slot="button"] { background: transparent; color: inherit; border-color: color-mix(in oklab, var(--ui-background) 40%, transparent); }
   .btoast .ib { color: inherit; }
+
+  /* ==== The visual pass (step 6), one parked level at a time (D31) ==== */
+
+  /* Level 4, layout and hierarchy: separate with space, type and alignment, not outlined boxes.
+     Pictures keep a hairline so a white screen still has an edge on a white page. */
+  :root { --gb-edge: color-mix(in oklab, var(--ui-foreground) 12%, transparent); --gb-r: 6px; }
+  .tile .th, .atile .th, .st-th, .crop-b, .pc {
+    border: 0; border-radius: var(--gb-r); box-shadow: 0 0 0 1px var(--gb-edge);
+    transition: box-shadow .12s;
+  }
+  .tile .th:hover, .atile .th:hover, .st:hover .st-th { border: 0; box-shadow: 0 0 0 1px var(--gb-edge), 0 0 0 3px color-mix(in oklab, var(--ui-foreground) 18%, transparent); }
+  .tile[data-last] .th { outline: 0; box-shadow: 0 0 0 2px var(--gb-comment); }
+  .st[aria-current="true"] .st-th { outline: 0; box-shadow: 0 0 0 2px var(--ui-foreground); }
+  .lasttag { border-radius: 4px; }
+  .dtiles, .cards { row-gap: calc(var(--ui-spacing) * 6); }
+  .dsec { margin-bottom: calc(var(--ui-spacing) * 12); }
+  .colh { padding-block: calc(var(--ui-spacing) * 3) calc(var(--ui-spacing) * 2); }
+  .cn { font-size: 1rem; }
+  .tile .nm, .tile .sn { margin-top: 0.25rem; }
+
+  /* the notes panel: groups by space and a quiet heading; questions are text, not boxes */
+  .pscroll { gap: 2rem; padding: 1.25rem 1.25rem 2rem; }
+  .gh { padding-bottom: 0.125rem; }
+  .gname { font-size: 0.75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--ui-muted-foreground); }
+  .gname.lnk { color: var(--ui-muted-foreground); }
+  .gname.lnk:hover { color: var(--ui-foreground); }
+  .grp { gap: 1rem; }
+  .q { padding: 0; border: 0; border-radius: 0; gap: 0.5rem; }
+  .qm { background: none; border: 1.5px solid var(--ui-border); font-size: 0.6875rem; }
+  .qline { padding: 0.25rem 0; margin-inline: -0.375rem; padding-inline: 0.375rem; }
+
+  /* Level 5, interaction: fields are compact. A written note reads as text and becomes a field
+     on hover or focus; an empty field is one filled line with its save beside it. */
+  .pscroll [data-slot="textarea"], .pfoot [data-slot="textarea"], .preason [data-slot="textarea"] {
+    min-height: 0; padding: 0.375rem 0.5rem; resize: none; line-height: 1.45;
+  }
+  .note [data-slot="textarea"] {
+    border-color: transparent; background: transparent; box-shadow: none; padding-inline: 0.375rem; margin-inline: -0.375rem;
+  }
+  .note [data-slot="textarea"]:hover { background: var(--ui-muted); }
+  .note [data-slot="textarea"]:focus-visible, .note [data-slot="textarea"]:focus { background: var(--ui-background); border-color: var(--ui-input); }
+  .q [data-slot="textarea"], .nf [data-slot="textarea"], .preason [data-slot="textarea"] {
+    border-color: transparent; background: var(--ui-muted);
+  }
+  .q [data-slot="textarea"]:focus, .nf [data-slot="textarea"]:focus, .preason [data-slot="textarea"]:focus { background: var(--ui-background); border-color: var(--ui-input); }
+  .nf { position: relative; display: flex; align-items: flex-end; }
+  .nf [data-slot="textarea"] { flex: 1; min-width: 0; padding-right: 2.25rem; }
+  [data-slot="button"].nf-save { position: absolute; right: 0.125rem; bottom: 0.125rem; width: calc(var(--ui-spacing) * 7); height: calc(var(--ui-spacing) * 7); border-radius: 999px; }
+  [data-slot="button"].nf-save:not([data-disabled]) { background: var(--ui-foreground); color: var(--ui-background); }
+  [data-slot="button"].nf-save[data-disabled] { opacity: .35; }
+  .pfoot { padding: 0.75rem 1.25rem 1rem; border-top-color: var(--gb-edge); }
+  .size-slider [data-slot="slider-thumb"] { transition: none; }
+  .grid .tile .th { will-change: auto; }
+
+  /* Level 7, surface */
+  /* the judges' pick is a hint, not a button (B2) */
+  .pick { display: inline-flex; align-items: center; gap: 0.25rem; border: 0; padding: 0; background: none; font-size: 0.75rem; font-weight: 500; color: var(--ui-muted-foreground); cursor: help; }
+  .ctitle .pick-t { display: none; }
+  .ctitle .pick { overflow: visible; }
+  .grp:has(> .q) { gap: 1.5rem; }
+  .q .qch { margin-top: -0.125rem; }
+  .pick .ic { width: 11px; height: 11px; fill: currentColor; stroke: none; }
+  /* the chrome around a live prototype: a quiet frame and one slim bar under it, not a black slab */
+  .live-stage { border: 0; border-radius: var(--gb-r) var(--gb-r) 0 0; box-shadow: 0 0 0 1px var(--gb-edge); margin: 1rem 1rem 0; }
+  .live-bar { margin-inline: 1rem; margin-bottom: 0.75rem; padding: 0.25rem 0.375rem 0.25rem 0.75rem; border-radius: 0 0 var(--gb-r) var(--gb-r);
+    background: var(--ui-muted); color: var(--ui-foreground); box-shadow: 0 0 0 1px var(--gb-edge); }
+  .live-bar .live-tag { color: var(--gb-comment); }
+  .live-bar .from { opacity: 1; color: var(--ui-muted-foreground); }
+  .live-bar .start-b { border-color: var(--ui-border); background: var(--ui-background); }
+  .live-bar a { opacity: 1; }
+  .stage[data-comment] { outline-offset: 0; }
+  .card { border-radius: var(--gb-r); overflow: hidden; }
+  .card .stage:not(.live-stage) { background: color-mix(in oklab, var(--ui-muted) 70%, var(--ui-background)); }
+  .switch { border-radius: var(--gb-r); overflow: hidden; }
+  /* box marks: rounder corners, kind badges that sit on the box's edge */
+  .boxm { border-radius: 3px; }
+  .boxm .kic { width: 1.375rem; height: 1.375rem; box-shadow: 0 0 0 1px var(--gb-edge), var(--ui-shadow); }
+  .hnd { border-radius: 999px; width: 10px; height: 10px; }
+  .kinds { border-radius: 999px; padding: 3px; border-color: var(--gb-edge); }
+  .kinds .kb { border-radius: 999px; }
+  .ptag { border-radius: 4px 4px 4px 0; }
+  .partr { border-radius: 3px; }
+  .notecard { border-color: var(--gb-edge); }
+  /* calibration: the picked side is plain to see, and its button reads (white on near-white before) */
+  .phd [data-slot="button"][aria-pressed="true"] { background: var(--ui-foreground); color: var(--ui-background); border-color: var(--ui-foreground); gap: 0.375rem; }
+  .pstage { border-radius: var(--gb-r); box-shadow: 0 0 0 1px var(--gb-edge); }
+  .pside[data-picked] .pstage { box-shadow: 0 0 0 2px var(--ui-foreground); }
+  .btoast { border-radius: 999px; padding-left: 1.25rem; }
+  .btoast [data-slot="button"] { border-radius: 999px; }
 }

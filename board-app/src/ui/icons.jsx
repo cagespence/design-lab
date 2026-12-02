@@ -22,6 +22,9 @@ const PATHS = {
   'k-rework': 'M10.5 2.5l3 3L6 13H3v-3l7.5-7.5Z',
   'k-variations': 'M5.5 2.5h8v8h-8zM2.5 5.5v8h8',
   'k-note': 'M3 2.5h10v9H7l-3 2.5v-2.5H3z',
+  addcomment: 'M3 2.5h10v9H7l-3 2.5v-2.5H3zM8 4.5v4.5M5.75 6.75h4.5',
+  send: 'M8 13V3.5M4 7.5l4-4 4 4',
+  external: 'M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4',
   grid: 'M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z',
 };
 

@@ -95,7 +95,7 @@ try {
     assert(Math.abs(w - 170) < 2, `tile ${w}px`);
     await page.getByRole('button', { name: 'Bigger tiles' }).click();
     const w2 = await page.locator('.grid .tile').first().evaluate((e) => e.getBoundingClientRect().width);
-    assert(Math.abs(w2 - 210) < 2, `bigger: ${w2}px`);
+    assert(Math.abs(w2 - 230) < 2, `bigger: ${w2}px`); // one press = 60px (step 6, level 5)
   });
 
   await check('rows 9 + C8 s02-across: one scenario, every direction: a larger prototype tile with a play mark, then frames; size control; nothing cut off', async () => {
