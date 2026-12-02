@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "board", "runtimeExecutable": "node", "runtimeArgs": ["tools/board.mjs"], "port": 4317 }
+  ]
+}

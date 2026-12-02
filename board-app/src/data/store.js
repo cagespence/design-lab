@@ -1,0 +1,181 @@
+// The gate's feedback, kept in step with the file on disk (server.md, "Saving and other windows").
+//
+// - Saves the whole document about 500 ms after each change, and on page hide.
+// - A failed save keeps the change in memory and in localStorage, says so, and retries until it lands.
+// - Another window's changes arrive over Server-Sent Events and merge in; a note this window hasn't
+//   saved yet, or is typing in, is never overwritten.
+import * as api from './api.js';
+import { emptyFeedback, merge, normalize, putNote, putPick, removeNote, removePick, submit } from './feedback.js';
+
+const DEBOUNCE = 500;
+const RETRY = [1000, 2000, 4000, 8000, 15000];
+const stashKey = (gate) => `gate-board:${gate}:unsaved`;
+
+function stashRead(gate) {
+  try { const s = localStorage.getItem(stashKey(gate)); return s ? JSON.parse(s) : null; } catch { return null; }
+}
+function stashWrite(gate, value) {
+  try { if (value) localStorage.setItem(stashKey(gate), JSON.stringify(value)); else localStorage.removeItem(stashKey(gate)); } catch { /* private mode: memory still holds it */ }
+}
+
+export function createStore(gate, { readOnly = false } = {}) {
+  let state = {
+    gate,
+    readOnly,
+    doc: emptyFeedback(gate),
+    loaded: false,
+    loadError: null,     // the saved feedback couldn't be read; Submit waits until it can
+    save: 'idle',        // idle | pending | saving | saved | error
+    saveError: null,
+    serverSubmitted: false, // what the file on disk says: the header only claims Submitted once it's there
+    live: false,         // the event stream from the server is connected
+  };
+  const subs = new Set();
+  const set = (patch) => { state = { ...state, ...patch }; subs.forEach((f) => f(state)); };
+
+  // Ids changed here and not yet on disk, and ids removed here and not yet on disk.
+  let dirty = new Set();
+  let removed = new Set();
+  let focused = null; // the note whose field has focus
+  let timer = null, retryTimer = null, attempt = 0, inFlight = null, events = null, closed = false;
+
+  function stash() { stashWrite(gate, dirty.size || removed.size ? { doc: state.doc, dirty: [...dirty], removed: [...removed] } : null); }
+
+  function change(fn, ids) {
+    if (state.readOnly) return;
+    const doc = fn(state.doc);
+    for (const id of ids) { dirty.add(id); removed.delete(id); }
+    set({ doc, save: 'pending' });
+    stash();
+    schedule(DEBOUNCE);
+  }
+
+  function schedule(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(flush, ms);
+  }
+
+  async function flush() {
+    clearTimeout(timer); clearTimeout(retryTimer);
+    if (state.readOnly || closed) return;
+    if (!dirty.size && !removed.size) return;
+    if (!state.loaded) return; // never write over a file we couldn't read
+    if (inFlight) { await inFlight; return flush(); }
+    const sentDirty = new Set(dirty), sentRemoved = new Set(removed);
+    const doc = { ...state.doc, saved_at: new Date().toISOString() };
+    set({ save: 'saving' });
+    inFlight = api.putFeedback(gate, doc).then(
+      () => {
+        attempt = 0;
+        // Only clear what this save carried; anything changed while it was in flight stays dirty.
+        for (const id of sentDirty) if (!changedSince(id, doc)) dirty.delete(id);
+        for (const id of sentRemoved) removed.delete(id);
+        stash();
+        set({ doc: { ...state.doc, saved_at: doc.saved_at }, save: dirty.size || removed.size ? 'pending' : 'saved', saveError: null, serverSubmitted: doc.submitted });
+        if (dirty.size || removed.size) schedule(DEBOUNCE);
+      },
+      (e) => {
+        set({ save: 'error', saveError: e.message });
+        const wait = RETRY[Math.min(attempt++, RETRY.length - 1)];
+        retryTimer = setTimeout(flush, wait);
+      },
+    ).finally(() => { inFlight = null; });
+    return inFlight;
+  }
+
+  function changedSince(id, sent) {
+    if (id.startsWith('pick:')) {
+      const pair = id.slice(5);
+      return state.doc.picks.find((p) => p.pair === pair)?.updated_at !== sent.picks.find((p) => p.pair === pair)?.updated_at;
+    }
+    return state.doc.notes.find((n) => n.id === id)?.updated_at !== sent.notes.find((n) => n.id === id)?.updated_at;
+  }
+
+  function receive(remoteRaw) {
+    const remote = normalize(remoteRaw, gate);
+    const keep = new Set(dirty);
+    if (focused) keep.add(focused);
+    const doc = merge(state.doc, remote, { keep, removed });
+    set({ doc, serverSubmitted: remote.submitted });
+  }
+
+  async function load() {
+    try {
+      const remote = normalize(await api.getFeedback(gate), gate);
+      const stashed = readOnly ? null : stashRead(gate);
+      let doc = remote;
+      if (stashed?.doc) {
+        // Changes that never reached the disk (a failed save, a closed tab): keep them and send them.
+        dirty = new Set(stashed.dirty ?? []);
+        removed = new Set(stashed.removed ?? []);
+        doc = merge(normalize(stashed.doc, gate), remote, { keep: dirty, removed });
+      }
+      set({ doc, loaded: true, loadError: null, serverSubmitted: remote.submitted, save: dirty.size || removed.size ? 'pending' : 'idle' });
+      if (dirty.size || removed.size) schedule(0);
+    } catch (e) {
+      set({ loadError: e.message });
+      retryTimer = setTimeout(load, RETRY[Math.min(attempt++, RETRY.length - 1)]);
+      return;
+    }
+    attempt = 0;
+    listen();
+  }
+
+  function listen() {
+    if (events || closed) return;
+    events = api.feedbackEvents(gate, {
+      onFeedback: receive,
+      onOpen: () => {
+        set({ live: true, everLive: true });
+        // Back after the server was away: pick up anything that changed, and send what's waiting.
+        api.getFeedback(gate).then(receive, () => {});
+        if (dirty.size || removed.size) schedule(0);
+      },
+      onError: () => set({ live: false }),
+    });
+  }
+
+  const onHide = () => {
+    if (!dirty.size && !removed.size) return;
+    stash();
+    if (state.loaded && !state.readOnly) api.putFeedbackOnUnload(gate, { ...state.doc, saved_at: new Date().toISOString() });
+  };
+  const onOnline = () => { if (dirty.size || removed.size) schedule(0); };
+  addEventListener('pagehide', onHide);
+  addEventListener('online', onOnline);
+  const onVisibility = () => { if (document.visibilityState === 'hidden') onHide(); };
+  document.addEventListener('visibilitychange', onVisibility);
+
+  load();
+
+  return {
+    get: () => state,
+    subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+    putNote(id, patch) { change((d) => putNote(d, id, patch), [id]); },
+    removeNote(id) {
+      if (state.readOnly) return;
+      dirty.delete(id); removed.add(id);
+      set({ doc: removeNote(state.doc, id), save: 'pending' }); stash(); schedule(DEBOUNCE);
+    },
+    putPick(pair, pick) { change((d) => putPick(d, pair, pick), [`pick:${pair}`]); },
+    removePick(pair) {
+      if (state.readOnly) return;
+      dirty.delete(`pick:${pair}`); removed.add(`pick:${pair}`);
+      set({ doc: removePick(state.doc, pair), save: 'pending' }); stash(); schedule(DEBOUNCE);
+    },
+    submit() {
+      if (state.readOnly || !state.loaded) return;
+      change((d) => submit(d), ['submitted']);
+      return flush();
+    },
+    focus(id) { focused = id; },
+    blur(id) { if (focused === id) focused = null; },
+    flush,
+    retry() { attempt = 0; return state.loaded ? flush() : load(); },
+    close() {
+      closed = true; clearTimeout(timer); clearTimeout(retryTimer); events?.close();
+      removeEventListener('pagehide', onHide); removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    },
+  };
+}
