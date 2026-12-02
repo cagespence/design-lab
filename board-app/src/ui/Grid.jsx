@@ -77,6 +77,7 @@ export function Grid({ g, view, set, doc, tw, inert }) {
           <h2 className="cn">{d.name}</h2>
           {d.pick && <Pick />}
           <span className="cp">{d.pitch}</span>
+          {d.base && <span className="cb" data-testid="mix-base">Built on {d.base.name}{d.stance ? ` · ${d.stance}` : ''}</span>}
         </div>
         <div className="dtiles">
           {d.groups.filter((gr) => scnOk(gr.scn)).map((gr) => {

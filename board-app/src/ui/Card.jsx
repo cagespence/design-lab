@@ -16,6 +16,7 @@ import { Pick } from './Grid.jsx';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
 import { InfoPopover } from './InfoPopover.jsx';
+import { NoteText } from './NoteText.jsx';
 import { FrameImage, StandIn } from './Thumb.jsx';
 
 // The fullscreen view over the dimmed grid, like Mobbin's flow view (C2, D34). It covers the header
@@ -44,7 +45,7 @@ export function Card({ g, view, set, state, store, panel, act, draft }) {
     <div className="scrim" role="dialog" aria-modal="true" aria-label={label(c)} data-testid="card">
       <section className="card" data-kind={c.t} data-commenting={view.marking ? '' : undefined}>
         <div className="cbar">
-          <Button className="backb" onClick={() => set((v) => close(v))} title="Back (Esc)" data-testid="back">
+          <Button className="backb" onClick={() => set((v) => close(v))} title="Back (Esc)" aria-label={`Back to ${backTo}`} data-testid="back">
             <Icon name="back" /><span>Back to {backTo}</span>
           </Button>
           <div className="ctitle" title={label(c)}>
@@ -65,7 +66,7 @@ export function Card({ g, view, set, state, store, panel, act, draft }) {
               onClick={() => set((v) => open(v, { t: 'across', scn: c.scn }, v.card))} />
           )}
           {canComment && (
-            <Button className="cmb" aria-pressed={view.marking} data-testid="comment" onClick={() => act.toggle()}
+            <Button className="cmb" aria-pressed={view.marking} aria-label="Comment" data-testid="comment" onClick={() => act.toggle()}
               title={view.marking ? 'Stop commenting (Esc)' : 'Comment: click or drag on the design'}>
               <Icon name="comment" /><span>Comment</span>
             </Button>
@@ -333,27 +334,48 @@ function LiveStage({ g, d, gr, view, set, mk }) {
   );
 }
 
-// Calibration: both screens of a pair at a size the owner can judge, "This one" above each (F1, step 5).
+// Calibration: both screens of a pair at a size the owner can judge, "This one" above each (F1).
+// A pick moves straight on to the next pair, with an Undo toast that takes it back and returns to
+// that pair (m13); the same pick clicked again also takes it back. The reason field sits under the pair, so it's always in reach.
 function PairBody({ g, view, set, state, store }) {
-  const p = g.pairs.find((x) => x.id === view.card.pair);
+  const i = g.pairs.findIndex((x) => x.id === view.card.pair);
+  const p = g.pairs[i];
   const pick = state.doc.picks.find((x) => x.pair === p.id)?.pick;
+  const reason = state.doc.notes.find((n) => n.about?.pair === p.id && n.about?.reason);
   const ro = state.readOnly;
+  const choose = (s) => {
+    if (pick === s) { store.removePick(p.id); return; }
+    store.putPick(p.id, s);
+    if (reason) store.putNote(reason.id, { about: { ...reason.about, side: s } });
+    if (i < g.pairs.length - 1) {
+      const toast = { text: `Pair ${i + 1}: picked ${s.toUpperCase()}, ${p[s].caption}.`, unpick: { pair: p.id, was: pick ?? null } };
+      set((v) => ({ ...step(g, v, 1), toast }));
+    }
+  };
   return (
-    <div className="pair2">
-      {['a', 'b'].map((s) => (
-        <div key={s} className="pside">
-          <div className="phd">
-            <b>{s.toUpperCase()}</b><span className="lbl" title={p[s].caption}>{p[s].caption}</span><span className="spacer" />
-            {ro ? (pick === s ? <b>Picked</b> : null) : (
-              <Button data-variant={pick === s ? 'solid' : undefined} aria-pressed={pick === s} data-testid={`pick-${s}`}
-                onClick={() => { store.putPick(p.id, s); set((v) => step(g, v, 1)); }}>
-                {pick === s ? <><Icon name="check" />Picked</> : 'This one'}
-              </Button>
-            )}
+    <div className="pairw">
+      <div className="pair2">
+        {['a', 'b'].map((s) => (
+          <div key={s} className="pside" data-picked={pick === s || undefined}>
+            <div className="phd">
+              <b>{s.toUpperCase()}</b><span className="lbl" title={p[s].caption}>{p[s].caption}</span><span className="spacer" />
+              {ro ? (pick === s ? <b>Picked</b> : null) : (
+                <Button data-variant={pick === s ? 'solid' : undefined} aria-pressed={pick === s} data-testid={`pick-${s}`}
+                  title={pick === s ? 'Picked. Click again to take it back' : undefined} onClick={() => choose(s)}>
+                  {pick === s ? <><Icon name="check" />Picked</> : 'This one'}
+                </Button>
+              )}
+            </div>
+            <div className="stage pstage"><div className="stage-in"><FrameImage frame={{ src: p[s].src, caption: p[s].caption, shows: p[s].shows }} eager /></div></div>
           </div>
-          <div className="stage pstage"><div className="stage-in"><FrameImage frame={{ src: p[s].src, caption: p[s].caption, shows: p[s].shows }} eager /></div></div>
-        </div>
-      ))}
+        ))}
+      </div>
+      <div className="preason" data-testid="reason">
+        {ro ? (reason?.text?.trim() ? <p className="ro-text"><span className="muted">Why:</span> {reason.text}</p> : null) : (
+          <NoteText key={p.id} id={reason?.id ?? `r-${p.id}`} text={reason?.text} store={store} label="Why, if you like" placeholder="Why, if you like"
+            patch={{ about: { pair: p.id, side: pick ?? null, reason: true } }} onEmpty={() => reason && store.removeNote(reason.id)} />
+        )}
+      </div>
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './data/api.js';
 import { memoryIO } from './data/store.js';
 import { useFeedbackStore } from './data/useStore.js';
-import { stageWords, tabTitle, when } from './data/words.js';
+import { stageOf, stageWords, tabTitle, when } from './data/words.js';
 import { makeActions } from './marking.js';
 import { buildGate } from './model/gate.js';
 import { newComp, targetOf } from './model/marks.js';
@@ -77,6 +77,7 @@ function Board({ g, state, store, list, readOnly, demo }) {
   useEffect(() => {
     if (!demo || !state.loaded) return;
     for (const { id, ...n } of demo.seedNotes ?? []) store.putNote(id ?? nextNoteId(store.get().doc), { text: '', ...n });
+    for (const [pair, pick] of demo.seedPicks ?? []) store.putPick(pair, pick);
     if (demo.submit || demo.fail === 'send') store.submit();
     const find = (frame) => store.get().doc.notes.find((n) => n.about?.frame === frame)?.id ?? null;
     if (demo.flashOn) set((v) => ({ ...v, flash: find(demo.flashOn) }));
@@ -168,7 +169,7 @@ function NoGate({ list }) {
     <main className="empty" data-state="nogate">
       <h1>Nothing is waiting on you</h1>
       <p>No gate is open. The lab is building the next one; reload this page when it says so.</p>
-      {last && <p><a href={`/?gate=${last.id}`}>Last gate: {last.title ?? stageWords(last.stage).noun}{last.submitted_at ? `, submitted ${when(last.submitted_at)}` : ''}</a></p>}
+      {last && <p><a href={`/?gate=${last.id}`}>Last gate: {last.title ?? stageWords(stageOf(last)).noun}{last.submitted_at ? `, submitted ${when(last.submitted_at)}` : ''}</a></p>}
     </main>
   );
 }

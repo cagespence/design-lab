@@ -3,7 +3,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
 import { counts } from '../data/feedback.js';
-import { stageWords, when } from '../data/words.js';
+import { stageOf, stageWords, when } from '../data/words.js';
 import { Filter } from './Filter.jsx';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
@@ -75,7 +75,7 @@ function GateMenu({ g, list }) {
       <MenuContent>
         {[...list.gates].reverse().map((x) => (
           <MenuItem key={x.id} value={x.id} disabled={x.id === g.id}>
-            {x.title ?? stageWords(x.stage).noun}{x.live ? ' · open now' : x.submitted_at ? ` · submitted ${when(x.submitted_at)}` : ''}
+            {x.title ?? stageWords(stageOf(x)).noun}{x.live ? ' · open now' : x.submitted_at ? ` · submitted ${when(x.submitted_at)}` : ''}
           </MenuItem>
         ))}
       </MenuContent>

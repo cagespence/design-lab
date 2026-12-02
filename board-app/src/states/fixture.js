@@ -44,6 +44,12 @@ const G1 = 'gate-1', G2 = 'gate-2', G3 = 'gate-3', CAL = 'calibration';
 // add `marks` (notes saved on what the card shows, once it has loaded: region, text, kind, part),
 // `selMark` / `flashMark` (an index into marks), `comp` (the note card open: region or part, text,
 // kind), and view.demo for a live prototype ({ hover: selector } or { pick: selector, text, save }).
+// The first three calibration picks, one with its reason (reference loadCal(3)).
+const CAL3 = {
+  seedPicks: [['p01', 'a'], ['p02', 'b'], ['p03', 'a']],
+  seedNotes: [{ id: 'r-p02', about: { pair: 'p02', side: 'b', reason: true }, text: 'Sorting the hard ones to the top is nice but the dots in date order are how I actually work.' }],
+};
+
 export const STATES = {
   's01-start': { gate: G1 },
   's01-all': { gate: G1, view: { panelHome: false } },
@@ -100,6 +106,9 @@ export const STATES = {
   's08-submitted': { gate: G2, seed: 'file', submit: true, view: { panelHome: true } },
   's09-start': { gate: CAL },
   's09-pair': { gate: CAL, view: { card: { t: 'pair', pair: 'p01' } } },
+  's09-picked': { gate: CAL, ...CAL3, view: { card: { t: 'pair', pair: 'p02' } } },
+  's09-overview': { gate: CAL, ...CAL3, view: { last: 'pair:p02', panelHome: true } },
+  's09-reason': { gate: CAL, ...CAL3, view: { card: { t: 'pair', pair: 'p04' } }, seedNotes: [...CAL3.seedNotes, { id: 'r-p04', about: { pair: 'p04', side: null, reason: true }, text: 'The edge detection saves a step on the train.' }] },
   's10-start': { gate: G2 },
   's10-across': { gate: G2, view: { card: { t: 'across', scn: 's02' } } },
   's10-picked': { gate: G2, view: { card: { t: 'across', scn: 's02' } } },
@@ -115,6 +124,9 @@ export const STATES = {
   'edge-savefail': { gate: G2, seed: 'file', fail: 'save', view: { ...frames('f0-05-ledger', 's02', 'f0-05-ledger@s02-1'), panelCard: true, marking: true }, marks: [{ region: { x: 0.5, y: 0.955, w: 0, h: 0 }, text: 'The totals bar is the best thing at this gate.' }], flashMark: 0 },
   'edge-notsent': { gate: G2, seed: 'file', fail: 'send' },
   'edge-475': { gate: 'extreme' },
+  // Not in the reference: a combine round (F2), made by scripts/fixture-lab.mjs from gate 3.
+  'edge-combine': { gate: 'gate-3b' },
+  'edge-combine-open': { gate: 'gate-3b', view: { card: { t: 'item', dir: 'mix-07-inbox', scn: 's02' } } },
   'edge-longnote': { gate: G2, seed: 'file', view: { panelHome: true, scrollTo: 'g-f0-05-ledger' }, seedNotes: [dirNote('f0-05-ledger', LONG_NOTE)] },
   'edge-longnote-open': { gate: G2, seed: 'file', view: { panelHome: true, scrollTo: 'g-f0-05-ledger' }, seedNotes: [dirNote('f0-05-ledger', LONG_NOTE)], longNote: 'open' },
   'edge-late': { gate: G1, seed: 'file', view: { card: { t: 'sketch', dir: 'f0-07-camera' }, panelCard: true }, seedNotes: [dirNote('f0-07-camera', 'One more thought: the camera is right for Zoë, just not as the front door.')] },

@@ -7,9 +7,12 @@ const STAGES = {
   F3: { noun: 'hi-fi prototype', items: 'scenarios' },
   Combine: { noun: 'combine round', items: 'scenarios' },
 };
+// A combine round (gate 3b in the lab's RUNBOOK) is built from F2's council, so its stage reads F2;
+// the board names it by its round instead.
+export const stageOf = (gate) => (gate?.round === 'combine' || /^gate-\d+b$/.test(gate?.gate_id ?? gate?.id ?? '') ? 'Combine' : gate?.stage);
 export const stageWords = (stage) => STAGES[stage] ?? { noun: String(stage ?? 'gate').toLowerCase(), items: 'items' };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-export const tabTitle = (gate) => `${gate?.lab_name ?? 'Lab'} · ${cap(stageWords(gate?.stage).noun)}`;
+export const tabTitle = (gate) => `${gate?.lab_name ?? 'Lab'} · ${cap(stageWords(stageOf(gate)).noun)}`;
 
 export function when(iso) {
   if (!iso) return '';

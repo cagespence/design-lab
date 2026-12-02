@@ -70,6 +70,21 @@ for (const [id, gate] of Object.entries(D.gates)) {
   mkdirSync(join(out, 'board/gates', id), { recursive: true });
   writeFileSync(join(out, 'board/gates', id, 'gate.json'), JSON.stringify(g, null, 2) + '\n');
 }
+// A combine round (RUNBOOK "Combine round", gate 3b). The reference has no data for one, so make it
+// from gate 3: each mix keeps its base's prototype and says what it builds on and the side it takes.
+{
+  const g3 = JSON.parse(readFileSync(join(out, 'board/gates/gate-3/gate.json'), 'utf8'));
+  const bases = g3.items.filter((i) => i.kind === 'direction' && i.prototype).slice(0, 2);
+  const stances = ['takes "You decide" on the open question', 'none'];
+  const items = bases.map((b, k) => ({
+    ...b, id: `mix-0${k + 7}-${b.id.split('-').slice(2).join('-')}`, name: `${b.name}, combined`, rank: k + 1,
+    recommended: k === 0, base: b.id, base_name: b.name, stance: stances[k],
+    one_liner: `${b.name} with the best of ${bases[1 - k].name}`,
+  }));
+  const g = { ...g3, gate_id: 'gate-3b', round: 'combine', title: 'Gate 3b: the combined prototypes', status: 'preview', published_at: null, submitted_at: null, items };
+  mkdirSync(join(out, 'board/gates/gate-3b'), { recursive: true });
+  writeFileSync(join(out, 'board/gates/gate-3b/gate.json'), JSON.stringify(g, null, 2) + '\n');
+}
 // The first real lab's heaviest gate, by counts only (edge-475): 6 directions × 13 scenarios.
 {
   const e = D.edge_cases.extreme_gate;

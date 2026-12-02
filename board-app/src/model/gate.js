@@ -1,7 +1,7 @@
 // The gate's data (data-contract.md, section 1) shaped for getting around: directions, their
 // scenarios, each scenario's prototype start and captured frames, and the order next steps in.
 // Pure; no DOM.
-import { stageWords } from '../data/words.js';
+import { stageOf, stageWords } from '../data/words.js';
 
 const hasProto = (stage) => stage === 'F2' || stage === 'F3' || stage === 'Combine';
 // F1+ gates are scenario grids; F0 is one sketch per direction; calibration is pairs.
@@ -42,7 +42,7 @@ function scenarioLabel(s) {
 }
 
 export function buildGate(gate) {
-  const stage = gate.stage;
+  const stage = stageOf(gate);
   const kind = gateKind(stage);
   const hero = gate.hero_scenarios ?? [];
   const { names, byGroup } = scenarioIndex(gate);
@@ -74,6 +74,8 @@ export function buildGate(gate) {
       prototype: hasProto(stage) ? it.prototype ?? null : null,
       starts: hasProto(stage) && it.prototype ? starts : [],
       frames, parts: it.parts ?? [],
+      // A combine round's mix names the prototype it builds on and the side it takes (RUNBOOK, Combine round).
+      base: it.base ? { id: it.base, name: it.base_name ?? it.base } : null, stance: it.stance && it.stance !== 'none' ? it.stance : '',
     };
   });
 
