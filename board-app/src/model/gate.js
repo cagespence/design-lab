@@ -50,8 +50,11 @@ export function buildGate(gate) {
   const order = (sid) => { const h = hero.indexOf(sid); return h >= 0 ? h : 100 + num(sid); };
 
   const items = gate.items ?? [];
+  // The judges' pick is the top-ranked recommended direction. Real gate records (gate.mjs) list the
+  // directions in ranking order and carry no `rank`, so the order stands in for it.
+  const rankOf = new Map(items.filter((i) => i.kind === 'direction').map((i, k) => [i, i.rank ?? k + 1]));
   const recs = items.filter((i) => i.kind === 'direction' && i.recommended);
-  const topRank = recs.length ? Math.min(...recs.map((i) => i.rank ?? 99)) : null;
+  const topRank = recs.length ? Math.min(...recs.map((i) => rankOf.get(i))) : null;
 
   const dirs = items.filter((i) => i.kind === 'direction').map((it) => {
     let frames;
@@ -70,7 +73,7 @@ export function buildGate(gate) {
     const starts = (it.prototype_starts ?? []).map((s) => ({ ...s, scenario: startScenario(s) }));
     return {
       id: it.id, name: it.name, pitch: it.one_liner ?? '', thesis: it.thesis ?? '', assumes: it.assumes ?? null,
-      pick: !!it.recommended && (it.rank ?? 99) === topRank,
+      pick: !!it.recommended && rankOf.get(it) === topRank,
       prototype: hasProto(stage) ? it.prototype ?? null : null,
       starts: hasProto(stage) && it.prototype ? starts : [],
       frames, parts: it.parts ?? [],
