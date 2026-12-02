@@ -105,9 +105,12 @@ screens fall behind them, but leave rivals out of the rankings, the keep and the
     name if asked "what's good about this one?" or "what's this one's idea?" A part is concrete
     and visible: one mechanism, one screen element or one move ("headline sentence above the
     charts", "drag a measure onto a chart", "temporary exploration saved as a view"), never a
-    quality ("clean", "simple"). Each names the one frame or state id that shows it best. The
-    owner keeps or drops parts at the gate, so name them in the words a person would use, and
-    don't list a part twice under different names.
+    quality ("clean", "simple"). Each names the one frame or state id that shows it best, and,
+    when you can see where it sits on that frame, its `region`: `{ "x", "y", "w", "h" }` as
+    fractions of the frame's width and height (0 to 1, from the top left). The board outlines it
+    there, and a click on it starts a note on that part (D5, D36). Leave `region` out rather than
+    guess. The owner keeps or drops parts at the gate, so name them in the words a person would
+    use, and don't list a part twice under different names.
 
 `chair.json` holds the same record. The gate board reads `per_direction`, `recommended_keep` and
 `questions`; the orchestrator assigns `grafts` to kept directions.
@@ -122,7 +125,7 @@ screens fall behind them, but leave rivals out of the rankings, the keep and the
   "splits": ["dir-id"],
   "per_direction": { "dir-id": { "summary": "one line", "strengths": ["…"], "top_problems": ["…"],
     "defects": ["…"],
-    "parts": [{ "id": "p1", "name": "a few words", "what": "one line", "where": "frame or state id" }] } },
+    "parts": [{ "id": "p1", "name": "a few words", "what": "one line", "where": "frame or state id", "region": { "x": 0.1, "y": 0.2, "w": 0.5, "h": 0.1 } }] } },
   "dismissed": [{ "direction": "dir-id", "finding": "…", "why": "…" }],
   "grafts": [{ "from": "dir-id", "part": "…", "where": "frame id, state id or thesis section" }],
   "questions": [{ "question": "…", "directions": ["dir-id"] }] }

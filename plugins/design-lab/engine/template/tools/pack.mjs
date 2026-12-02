@@ -71,6 +71,14 @@ for (const { seat } of seats) {
     mapping[seat][label] = d.id;
     const labelDir = ensureDir(join(packDir, label));
     const files = [];
+    // What the direction leans on (meta.json assumes), so judges don't score a stated answer as
+    // missing. Only the parts and needs: never the id or family, which would unblind the pack.
+    const assumes = d.meta.assumes ?? [];
+    if (assumes.length) {
+      const lines = assumes.map((a) => (typeof a === 'string' ? `- ${a}` : `- **${a.part ?? ''}**: ${a.needs ?? ''}`));
+      writeFileSync(join(labelDir, 'assumes.md'), ['# What this direction assumes', '', 'Parts that depend on technology or data the brief does not promise. A stated assumption is an answer, not a gap.', '', ...lines, ''].join('\n'));
+      files.push('assumes.md');
+    }
     if (stage === 'F0') {
       copyFileSync(join(d.dir, 'thesis.md'), join(labelDir, 'thesis.md'));
       files.push('thesis.md');

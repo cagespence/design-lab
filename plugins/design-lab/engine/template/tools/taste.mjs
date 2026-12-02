@@ -62,10 +62,15 @@ function index() {
 if (cmd === 'record') {
   if (!gateId) throw new Error('usage: taste.mjs record <gateId>');
   const rec = readJson(L(`stages/gates/${gateId}.json`));
-  const board = load(L('board/build/gate.json'), {});
-  if (board.gate_id !== gateId) throw new Error(`board/build/gate.json holds ${board.gate_id ?? 'nothing'}, not ${gateId}. Record taste before the next gate is built.`);
+  // The gate's data: board/gates/<gate>/gate.json, with lab-relative image paths. Labs built before
+  // the local board kept one gate at a time in board/build/, with paths relative to it.
+  const legacy = !existsSync(L(`board/gates/${gateId}/gate.json`));
+  const board = load(legacy ? L('board/build/gate.json') : L(`board/gates/${gateId}/gate.json`), {});
+  if (board.gate_id !== gateId) throw new Error(`No gate data for ${gateId} in board/gates/ (board/build/gate.json holds ${board.gate_id ?? 'nothing'}).`);
   const item = Object.fromEntries((board.items ?? []).map((i) => [i.id, i]));
-  const fromBoard = (src) => (src ? L(`board/build/${src}`) : null);
+  const fromBoard = (src) => (src ? L(legacy ? `board/build/${src}` : src) : null);
+  // A note's saved crop is sharper than its part's whole frame: the exact thing the owner pointed at.
+  const cropFor = (key) => (rec.notes ?? []).find((n) => n.item === key && n.crop && existsSync(L(n.crop)))?.crop ?? null;
   const out = [];
   if (board.items?.some((i) => i.kind === 'pair')) {
     for (const p of rec.picks) {
@@ -90,7 +95,7 @@ if (cmd === 'record') {
     // Parts: the sharpest exemplars, because each points at one thing on one screen.
     for (const p of rec.parts ?? []) {
       const part = (item[p.direction]?.parts ?? []).find((x) => x.id === p.part);
-      out.push({ gate: gateId, stage: board.stage, direction: p.direction, part: part?.name ?? p.part, verdict: p.verdict === 'drop' ? 'dropped' : 'kept', words: [part?.what, p.note].filter(Boolean).join(' — Owner: '), image: keepImage(fromBoard(part?.src), `${gateId}-${p.direction}-${p.part}`) });
+      out.push({ gate: gateId, stage: board.stage, direction: p.direction, part: part?.name ?? p.part, verdict: p.verdict === 'drop' ? 'dropped' : 'kept', words: [part?.what, p.note].filter(Boolean).join(' — Owner: '), image: keepImage(cropFor(`${p.direction}::${p.part}`) ? L(cropFor(`${p.direction}::${p.part}`)) : fromBoard(part?.src), `${gateId}-${p.direction}-${p.part}`) });
     }
   }
   const all = load(EX, []).filter((e) => e.gate !== gateId).concat(out);

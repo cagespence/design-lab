@@ -79,6 +79,13 @@ in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) and `OUT_DI
   `edge-<slug>` in the id. Captions say in plain words what the state shows; the owner sees them as
   starting points on the board. `actions` is optional:
   `[{ "click": "css selector" } | { "fill": ["selector", "text"] } | { "press": "Enter" } | { "wait": 300 }]`.
+- **The screen hooks**, in `app/` (any script the page loads): `window.gateScreen()` returns a
+  short string that says exactly which screen the prototype is on (the start hash plus what's open,
+  selected or done since, for example `#s02-monday:a;open=x-4103;done=x-4101:approve`), and
+  `window.gateApplyScreen(s)` puts the prototype back on that screen. The owner comments on the
+  live prototype at the gate; with these, the board can reopen a note on the exact screen it was
+  made on (data-contract.md, "The screen string"). Keep them small and honest: if a screen can't be
+  rebuilt exactly, apply the start hash and as much of the rest as you can.
 - **`OUT_DIR/meta.json`**:
   `{ "id": "DIRECTION_ID", "name", "family": "FAMILY", "one_liner", "key_states": ["3 state ids"], "concept_count": N, "nouns": ["…"], "edge_routes": { "#edge-empty": "the edge case it shows, in lab.json's words" }, "assumes": [] }`.
   Carry `name` and `one_liner` over from F1, updated if the cuts changed them.

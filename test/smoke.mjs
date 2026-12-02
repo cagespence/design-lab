@@ -87,10 +87,8 @@ try {
   let wfOk = true;
   try { new Function('args', 'phase', 'log', 'parallel', 'agent', `return (async () => { ${wf} })`); } catch (e) { wfOk = false; console.log(e.message); }
   ok(wfOk, 'workflows/claude-batch.js parses as a workflow body');
-  const board = readFileSync(join(ENGINE, 'template/board/index.html'), 'utf8');
-  let boardOk = true;
-  try { new Function(board.match(/<script>([\s\S]*)<\/script>/)[1]); } catch (e) { boardOk = false; console.log(e.message); }
-  ok(boardOk, 'board script parses');
+  const boardHtml = join(ENGINE, 'template/board/app/index.html');
+  ok(existsSync(boardHtml) && /<script[^>]+src="[^"]+\.js"/.test(readFileSync(boardHtml, 'utf8')), 'the built board ships in template/board/app');
   for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab/.claude-plugin/plugin.json']) {
     let j = null; try { j = JSON.parse(readFileSync(join(REPO, f), 'utf8')); } catch { /* fails below */ }
     ok(j?.name === 'design-lab', `${f} is valid JSON`);
@@ -177,10 +175,14 @@ try {
   ok(pairs.length === 4 && pairs.every((p) => p.a.file.split('/').pop().split('-')[0] !== p.b.file.split('/').pop().split('-')[0]), 'calibration pairs hold two different products each');
   ok(has('calibration/pack/pairs.json'), 'calibration writes a judge pack');
   tool('gate.mjs', 'pairs', 'calibration', 'calibration/pairs.json');
-  ok(R('board/build/gate.json').items.length === 4 && R('board/build/gate.json').lab_name === 'Smoke Lab', 'gate pairs builds the calibration board');
-  W('stages/gates/calibration.dump.json', { docs: pairs.map((p) => ({ gate: 'calibration', item: p.id, pick: 'a', note: 'clearer' })) });
-  tool('gate.mjs', 'record', 'calibration', 'stages/gates/calibration.dump.json');
-  ok(R('stages/gates/calibration.json').picks.length === 4, 'gate record reads calibration picks');
+  const calGate = R('board/gates/calibration/gate.json');
+  ok(calGate.items.length === 4 && calGate.lab_name === 'Smoke Lab' && calGate.status === 'live', 'gate pairs builds the live calibration board');
+  W('stages/gates/calibration.feedback.json', { format: 1, gate: 'calibration', submitted: true,
+    picks: pairs.map((p) => ({ pair: p.id, pick: 'a' })),
+    notes: pairs.map((p, i) => ({ id: `n${i + 1}`, about: { pair: p.id, side: 'a', reason: true }, text: 'clearer' })) });
+  tool('gate.mjs', 'record', 'calibration');
+  const calRec = R('stages/gates/calibration.json');
+  ok(calRec.picks.length === 4 && calRec.picks.every((p) => p.note === 'clearer'), 'gate record reads calibration picks and reasons');
   // The owner picks "a" everywhere. Claude agrees half the time; Codex always, except two seats;
   // Gemini always, except one.
   for (const seat of ['interface-designer', 'ai-native', 'complexity-critic', 'glance-reader', 'power-user', 'accessibility']) {
@@ -261,23 +263,27 @@ try {
   W('stages/F0/council/chair.json', { per_direction: { 'f0-01-document': { summary: 's', strengths: ['a'], top_problems: ['b'] } }, recommended_keep: ['f0-03-table'], questions: ['Should the agent confirm before booking?', 'One room list or a map?'], grafts: [] });
   W('stages/F0/council/chair.md', '# Chair\n\nok');
   const g1 = tool('gate.mjs', 'build', 'gate-1', 'stages/F0/council', '--keep', '2').stdout;
-  const gate1 = R('board/build/gate.json');
+  const gate1 = R('board/gates/gate-1/gate.json');
   ok(gate1.lab_name === 'Smoke Lab' && gate1.questions.length === 2 && gate1.noise_floor > 0, 'gate build writes lab name, questions and noise floor');
   ok(gate1.items.every((i) => 'cross' in i.scores && Object.keys(i.scores.by_family).length === 3 && 'tie_with_above' in i && 'artifact_url' in i), 'gate items carry per-family and cross scores, tie flag and page link');
   ok(gate1.families.join() === FAMS.join(), 'gate.json lists the families for the board');
-  ok(/publish 1 of 1/.test(g1) && /"gate.json":"gate.json"/.test(g1), 'gate build prints the publish map with gate.json last');
-  ok(/"img\/calibration\/[^"]+":null/.test(g1), 'gate build removes the last gate\'s files');
-  W('stages/gates/gate-1.dump.json', { results: [
-    { gate: 'gate-1', item: 'f0-01-document', verdict: 'keep', note: 'yes' },
-    { gate: 'gate-1', item: 'f0-03-table', verdict: 'nudge', note: 'fewer columns' },
-    { gate: 'gate-1', item: 'f0-02-canvas', verdict: 'scrap', note: 'graft the map' },
-    { gate: 'gate-1', item: 'q2', kind: 'question', question: 'One room list or a map?', choice: 'both', answer: '' },
-    { gate: 'gate-1', item: 'q1', kind: 'question', question: 'Should the agent confirm before booking?', choice: null, answer: 'Only for rooms over 10 people' },
+  ok(gate1.status === 'live' && R('board/gates/calibration/gate.json').status === 'closed', 'gate build makes the new gate live and closes the last one');
+  ok(gate1.questions.every((q) => /^q\d+$/.test(q.id)) && gate1.items.every((i) => i.images.every((im) => has(im.src))), 'gate questions have ids and images point at lab files');
+  W('stages/gates/gate-1.feedback.json', { format: 1, gate: 'gate-1', submitted: true, notes: [
+    { id: 'gate', about: { gate: true }, text: 'good start' },
+    { id: 'n1', about: { direction: 'f0-01-document' }, text: 'yes' },
+    { id: 'n2', about: { direction: 'f0-03-table' }, text: 'fewer columns' },
+    { id: 'n3', about: { direction: 'f0-02-canvas' }, text: 'graft the map' },
+    { id: 'a2', about: { question: 'q2' }, choice: 'both', text: '' },
+    { id: 'a1', about: { question: 'q1' }, choice: null, text: 'Only for rooms over 10 people' },
   ] });
-  W('stages/gates/gate-1.doc.json', { data: { submitted: true, note: 'good start' } });
-  tool('gate.mjs', 'record', 'gate-1', 'stages/gates/gate-1.dump.json', 'stages/gates/gate-1.doc.json');
+  tool('gate.mjs', 'record', 'gate-1');
+  const draft = R('stages/gates/gate-1.json');
+  ok(draft.unsorted.length === 3 && !draft.verdicts_inferred && draft.note === 'good start', 'gate record keeps words without a verdict as unsorted');
+  W('stages/gates/gate-1.verdicts.json', { 'f0-01-document': 'keep', 'f0-03-table': 'nudge', 'f0-02-canvas': 'scrap' });
+  tool('gate.mjs', 'record', 'gate-1');
   const rec = R('stages/gates/gate-1.json');
-  ok(rec.submitted && rec.kept.length === 1 && rec.nudged.length === 1 && rec.scrapped.length === 1, 'gate record sorts keep, nudge and scrap');
+  ok(rec.submitted && rec.kept.length === 1 && rec.nudged.length === 1 && rec.scrapped.length === 1 && rec.nudged[0].note === 'fewer columns', 'gate record sorts keep, nudge and scrap from the verdicts file');
   ok(rec.answers.length === 2 && rec.answers[0].id === 'q1' && rec.answers[1].choice === 'both', 'gate record keeps question answers in order');
 
   // ---------------------------------------------------------------- F1
@@ -327,13 +333,13 @@ try {
   fakeRound('stages/F2/council', 'round2');
   tool('score.mjs', 'stages/F2/council', '--round', 'round2');
   W('stages/F2/f0-01-document/artifact.json', { url: 'https://claude.ai/artifact/example' });
-  const g3 = tool('gate.mjs', 'build', 'gate-3', 'stages/F2/council', '--keep', '1').stdout;
-  const gate3 = R('board/build/gate.json');
+  tool('gate.mjs', 'build', 'gate-3', 'stages/F2/council', '--keep', '1');
+  const gate3 = R('board/gates/gate-3/gate.json');
   const item = gate3.items.find((i) => i.id === 'f0-01-document');
-  ok(item.prototype === 'proto/gate-3/f0-01-document/index.html' && has('board/build/proto/gate-3/f0-01-document/app.js'), 'gate build ships prototypes');
+  ok(item.prototype === 'stages/F2/f0-01-document/app/index.html' && has(item.prototype), 'gate items point at the prototype where it was built');
   ok(item.prototype_starts.length === 3 && item.artifact_url === 'https://claude.ai/artifact/example', 'gate items list start states and the page link');
   ok(item.frames.length === 3 && item.frames.some((f) => f.group.startsWith('Scenario 1: Book a room')), 'gate frames are grouped with scenario titles');
-  ok(/"img\/gate-1\/[^"]+":null/.test(g3), 'gate build removes the previous gate\'s images');
+  ok(R('board/gates/gate-1/gate.json').status === 'closed', 'earlier gates stay on the board, closed');
 
   // ---------------------------------------------------------------- parts, hero scenarios, taste
   section('Gate parts, hero scenarios, taste check and taste library');
@@ -351,31 +357,28 @@ try {
   W('stages/F1/f0-01-document/meta.json', { id: 'f0-01-document', name: 'Document', one_liner: 'x', key_frames: ['f0-01-document-s01-1'], assumes: [{ part: 'question to chart', needs: 'AI that reads intent' }] });
   W('stages/F1/f0-01-document/taste-check.json', { violations: [{ rule: 'no inline change list', where: ['f0-01-document-s02-1'], what: 'x', fix: 'y', needs_owner: false }, { rule: 'a', what: 'conflict', needs_owner: true }], respected: [] });
   tool('gate.mjs', 'build', 'gate-2', 'stages/F1/council', '--keep', '1');
-  const gate2 = R('board/build/gate.json');
+  const gate2 = R('board/gates/gate-2/gate.json');
   const doc2 = gate2.items.find((i) => i.id === 'f0-01-document');
   ok(gate2.hero_scenarios?.join() === 's01' && doc2.images.some((im) => im.hero === false && /Scenario 2/.test(im.caption)) && doc2.images.some((im) => im.hero === true && /Scenario 1/.test(im.caption)), 'gate build marks hero scenarios and folds the rest');
-  ok(doc2.parts.length === 2 && doc2.parts[0].start != null && doc2.parts[0].src && doc2.parts[1].start != null, 'gate parts point at their frames');
+  ok(doc2.parts.length === 2 && doc2.parts[0].frame === 'f0-01-document-s01-1' && has(doc2.parts[0].src) && doc2.parts[1].frame === 'f0-01-document-s02-1', 'gate parts point at their frames');
   ok(doc2.defects.length === 1 && doc2.top_problems.join() === 'tight header' && doc2.assumes.length === 1, 'gate items carry defects apart from design problems, and assumptions');
   ok(doc2.taste_check?.found === 2 && doc2.taste_check.open.length === 1 && !doc2.taste_check.fixed, 'gate items carry the taste check result');
   ok(typeof gate2.questions[0] === 'object' && gate2.questions[0].directions[0] === 'f0-01-document', 'questions can name their directions');
-  W('stages/gates/gate-2.dump.json', { results: [
-    { gate: 'gate-2', item: 'f0-01-document', verdict: 'keep', note: 'Key features: headline' },
-    { gate: 'gate-2', item: 'f0-03-table', verdict: 'scrap', note: '' },
-    { gate: 'gate-2', item: 'f0-01-document::p1', kind: 'part', direction: 'f0-01-document', part: 'p1', verdict: 'keep', note: 'love it' },
-    { gate: 'gate-2', item: 'f0-01-document::p2', kind: 'part', direction: 'f0-01-document', part: 'p2', verdict: 'drop', note: '' },
-    { gate: 'gate-2', item: 'f0-03-table::p1', kind: 'part', direction: 'f0-03-table', part: 'p1', verdict: null, note: '' },
+  W('stages/gates/gate-2.feedback.json', { format: 1, gate: 'gate-2', submitted: true, notes: [
+    { id: 'n1', about: { direction: 'f0-01-document', frame: 'f0-01-document-s01-1', part: 'p1' }, text: 'love it' },
+    { id: 'n2', about: { direction: 'f0-01-document', frame: 'f0-01-document-s02-1', part: 'p2', region: { x: 0.1, y: 0.1, w: 0.3, h: 0.2 } }, kind: 'remove', text: '' },
   ] });
-  W('stages/gates/gate-2.doc.json', { data: { submitted: true, note: '' } });
-  tool('gate.mjs', 'record', 'gate-2', 'stages/gates/gate-2.dump.json', 'stages/gates/gate-2.doc.json');
+  W('stages/gates/gate-2.verdicts.json', { 'f0-01-document': 'keep', 'f0-01-document::p1': 'keep', 'f0-01-document::p2': 'drop' });
+  tool('gate.mjs', 'record', 'gate-2');
   const rec2 = R('stages/gates/gate-2.json');
-  ok(rec2.kept.length === 1 && rec2.scrapped.length === 1 && rec2.parts.length === 2 && rec2.parts[1].verdict === 'drop', 'gate record keeps part verdicts apart from direction verdicts');
+  ok(rec2.kept.length === 1 && rec2.scrapped.length === 1 && rec2.scrapped[0].by_default && rec2.parts.length === 2 && rec2.parts[1].verdict === 'drop' && rec2.parts[1].note === '[remove]', 'gate record keeps part verdicts apart from direction verdicts, and scraps an unrecommended direction with no words');
   env.DESIGN_LAB_TASTE = join(ROOT, 'taste-library');
   tool('taste.mjs', 'record', 'gate-2');
   const ex = R('taste/exemplars.json');
   ok(ex.some((e) => e.part === 'Headline sentence' && e.verdict === 'kept' && has(e.image)) && ex.some((e) => e.part === 'Change list' && e.verdict === 'dropped'), 'taste record keeps part verdicts as exemplars with images');
   ok(ex.some((e) => !e.part && e.direction === 'f0-01-document' && e.verdict === 'kept' && has(e.image)) && /Headline sentence/.test(readFileSync(join(LAB, 'taste/README.md'), 'utf8')), 'taste record keeps direction verdicts and writes taste/README.md');
-  const notBoard = run(process.execPath, ['tools/taste.mjs', 'record', 'gate-1'], { allowFail: true });
-  ok(notBoard.status !== 0 && /holds gate-2/.test(notBoard.stderr), 'taste record refuses a gate the board no longer holds');
+  const noGate = run(process.execPath, ['tools/taste.mjs', 'record', 'gate-9'], { allowFail: true });
+  ok(noGate.status !== 0, 'taste record refuses a gate with no board data');
   tool('taste.mjs', 'export');
   const libDir = join(ROOT, 'taste-library', 'smoke-lab');
   ok(existsSync(join(libDir, 'exemplars.json')) && JSON.parse(readFileSync(join(libDir, 'picks.json'), 'utf8')).length === 4 && readdirSync(join(libDir, 'img')).length >= 4, 'taste export writes exemplars, calibration picks and images to the library');

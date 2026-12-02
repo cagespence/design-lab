@@ -217,6 +217,29 @@ A second look at the first run's gates, after the fact, changed how gates work:
     none of these, and once recommended a graft the owner had already disliked. Hence the content
     designer seat, the taste check, and grafts filtered against taste.
 
+### Feedback has levels
+
+After gate 3 the owner shared a model of design feedback in levels, from abstract to concrete:
+problem and strategy, concept and scope, flow and structure, layout and hierarchy, interaction and
+patterns, wording, visual surface. A problem higher up makes everything below it moot, and each
+fidelity invites some levels and makes others premature. Polished screens pull feedback down to
+the surface (the fidelity trap): the owner's gate 3 notes on prototypes were mostly about icons,
+borders and labels, alongside two flow changes.
+
+The loop uses it three ways (D31):
+
+- **Each gate names its level** in one plain line on the board (`lab.json` `feedback_levels`).
+  The presenter naming the level is what fixes most bad critiques.
+- **The orchestrator sorts by level, not the owner.** Each note gets a level and a severity when
+  it's sorted. Notes for a later stage are parked in `stages/gates/parked.md` instead of being
+  argued now, and come back when that stage runs.
+- **Critique passes take one level at a time.** F3 polish rounds each work on one level, and the
+  interrogate step is already a dedicated states pass. A generic "give feedback" pass misses what
+  a focused one finds.
+
+A flow or interaction change found at the prototype gate gets one more prototype round (gate 3b)
+before hi-fi, because hi-fi keeps flows as they are.
+
 ## What the lab leaves to implementation
 
 The prototype the owner picks is the spec. These come later, in the real codebase:

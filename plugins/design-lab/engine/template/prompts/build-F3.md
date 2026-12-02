@@ -107,6 +107,10 @@ under "Found, not fixed".
 - **`OUT_DIR/states.json`**: `IN_DIR/states.json` with the same hashes, viewports, captions and
   actions, and with every id's prefix changed to `ROUND_ID` (`ROUND_ID-s01-start-<viewport>`). If
   the markup changed under a selector in `actions`, update the selector.
+- **The screen hooks**: keep `window.gateScreen()` and `window.gateApplyScreen(s)` from `IN_DIR`
+  working (add them if `IN_DIR` lacks them): the first returns a short string naming exactly which
+  screen the prototype is on, the second puts it back there. The board uses them to reopen the
+  owner's notes on the screen they were made on.
 - **`OUT_DIR/meta.json`**:
   `{ "id": "ROUND_ID", "direction": "DIRECTION_ID", "name", "one_liner", "key_states": ["the same 3 states as IN_DIR, renamed"], "concept_count": N, "nouns": ["…"] }`.
   Concept count and nouns stay as they were in `IN_DIR`, since the flows didn't change.

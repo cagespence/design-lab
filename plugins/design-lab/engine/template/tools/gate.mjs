@@ -1,23 +1,19 @@
-// Build the checkpoint board's data for a gate, and record the owner's decisions afterwards.
+// Build a gate's data for the board, and record the owner's feedback afterwards.
 //
-//   node tools/gate.mjs build  <gateId> <councilDir> [--keep N] [--title "…"] [--intro "…"]
+//   node tools/gate.mjs build  <gateId> <councilDir> [--keep N] [--title "…"] [--intro "…"] [--ask "…"] [--only id,id]
 //   node tools/gate.mjs pairs  <gateId> <pairsFile> [--title "…"] [--intro "…"]
-//   node tools/gate.mjs record <gateId> <decisionsDump.json> [<gateDoc.json>]
+//   node tools/gate.mjs record <gateId> [<feedback.json>]
 //
-// build/pairs write board/build/gate.json and board/build/img/<gateId>/*, then print the `files`
-// maps to publish with board/index.html (root: board/build). Images are re-encoded as JPEG so a
-// gate stays well under the publish size limit.
+// build/pairs write board/gates/<gateId>/gate.json (the data contract the board reads) and make it
+// the live gate; earlier gates stay in place, read-only. Images and prototypes are referenced by
+// lab-relative path at full resolution: nothing is copied or shrunk. The board's own server
+// (tools/board.mjs) serves them. Open it with preview_start "board", or `node tools/board.mjs`.
 //
-// One publish takes at most 255 files and an artifact version holds at most 511, so the maps come
-// in chunks of 250 or fewer. The first chunk removes the files the last gate published (recorded in
-// board/build/published.json); gate.json is always in the last chunk, so the board never points at
-// images that aren't there yet. Publish every chunk, in order, to the same board url.
-//
-// record turns an ArtifactData dump of the `decisions` collection into stages/gates/<gateId>.json,
-// including the owner's answers to the chair's questions.
-import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+// record reads the owner's feedback, stages/gates/<gateId>.feedback.json (written by the board),
+// plus stages/gates/<gateId>.verdicts.json (the verdicts the orchestrator read from the words, D13),
+// and writes the gate record stages/gates/<gateId>.json that taste.mjs and every later step read.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { basename, join, relative, resolve } from 'node:path';
 import { CONFIG, LAB, ensureDir, heroScenarios, readJson, scenarios, writeJson } from './lib.mjs';
 
 const args = process.argv.slice(2);
@@ -25,32 +21,29 @@ const flag = (name, dflt = null) => { const i = args.indexOf(name); if (i < 0) r
 const keep = Number(flag('--keep', '0')) || null;
 const title = flag('--title');
 const intro = flag('--intro');
-const [cmd, gateId, input, extra] = args;
-const BUILD = join(LAB, 'board/build');
+// D31: the one plain line saying what kind of feedback this gate is for (lab.json feedback_levels).
+const askFlag = flag('--ask');
+// --only <ids>: show only these directions (a combine round packs the base beside the mix for the
+// council, but the owner reviews one direction at a time, D14).
+const onlyFlag = flag('--only');
+const [cmd, gateId, input] = args;
+const GATES = join(LAB, 'board/gates');
 const LAB_NAME = CONFIG.name ?? 'Design lab';
-const CHUNK = 250;
+const CONFIG_LEVELS = CONFIG.feedback_levels ?? {};
 
-function encode(src, gate, name) {
-  const dir = ensureDir(join(BUILD, 'img', gate));
-  const out = join(dir, name.replace(/\.(png|webp|jpe?g)$/i, '.jpg'));
-  if (process.platform === 'darwin') {
-    execFileSync('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '72', '-Z', '1800', src, '--out', out], { stdio: 'ignore' });
-  } else {
-    // ImageMagick, where sips doesn't exist.
-    execFileSync('convert', [src, '-resize', '1800x1800>', '-quality', '72', out], { stdio: 'ignore' });
-  }
-  return `img/${gate}/${basename(out)}`;
+// A file's path from the lab root: what the board and its server use.
+const rel = (abs) => relative(LAB, abs).split('\\').join('/');
+
+// A part's region on its frame, as fractions (x, y, w, h); anything else is dropped.
+function validRegion(r) {
+  if (!r || typeof r !== 'object') return null;
+  const n = ['x', 'y', 'w', 'h'].map((k) => Number(r[k]));
+  return n.every((v) => Number.isFinite(v) && v >= 0 && v <= 1) && n[2] > 0 && n[3] > 0 ? { x: n[0], y: n[1], w: n[2], h: n[3] } : null;
 }
 
-// Prototypes ship with the board so the owner can click through them: board/build/proto/<gate>/<id>/.
-// The board opens them inside its own page, since a new tab can't reach the board's files.
-function copyPrototype(dir, gate, id) {
-  if (!existsSync(join(dir, 'app/index.html'))) return null;
-  const out = join(BUILD, 'proto', gate, id);
-  rmSync(out, { recursive: true, force: true });
-  cpSync(join(dir, 'app'), out, { recursive: true });
-  return `proto/${gate}/${id}/index.html`;
-}
+// A prototype runs from where it was built, at its own address on the board's origin, so the board
+// can read its DOM for comment mode (D37).
+const prototypePath = (dir) => (existsSync(join(dir, 'app/index.html')) ? rel(join(dir, 'app/index.html')) : null);
 
 // One entry per state the prototype can open on, in states.json order.
 function prototypeStarts(dir) {
@@ -71,23 +64,18 @@ function noiseFloor(stage) {
   return { value: own?.mean_abs_diff ?? CONFIG.noise_floor ?? 0.3, measured: !!own };
 }
 
-function printFiles(gate) {
-  const files = ['gate.json'];
-  for (const f of readdirSync(join(BUILD, 'img', gate))) files.push(`img/${gate}/${f}`);
-  const proto = join(BUILD, 'proto', gate);
-  if (existsSync(proto)) for (const f of readdirSync(proto, { recursive: true })) if (!statSync(join(proto, f)).isDirectory()) files.push(`proto/${gate}/${f}`);
-  const publishedPath = join(BUILD, 'published.json');
-  const before = existsSync(publishedPath) ? readJson(publishedPath) : [];
-  const now = new Set(files);
-  const removals = before.filter((f) => !now.has(f));
-  writeJson(publishedPath, files);
-  // Removals first, then this gate's files, gate.json last.
-  const entries = [...removals.map((f) => [f, null]), ...files.filter((f) => f !== 'gate.json').map((f) => [f, f]), ['gate.json', 'gate.json']];
-  const chunks = [];
-  for (let i = 0; i < entries.length; i += CHUNK) chunks.push(Object.fromEntries(entries.slice(i, i + CHUNK)));
-  if (files.length > 500) console.warn(`\nWARNING: ${files.length} files. An artifact version holds at most 511. Judge fewer scenarios, or drop prototypes the owner won't open.`);
-  console.log(`\nPublish board/index.html with root "board/build", in ${chunks.length} publish(es) to the same url, in this order (${files.length} files, ${removals.length} removals):`);
-  chunks.forEach((c, i) => console.log(`\n--- publish ${i + 1} of ${chunks.length} (${Object.keys(c).length} entries) ---\n${JSON.stringify(c)}`));
+// Write the gate where the board reads it and make it the live gate. Any other live gate closes:
+// it stays on the board, read-only, with the owner's feedback beside it.
+function publish(gate) {
+  const now = new Date().toISOString();
+  for (const id of existsSync(GATES) ? readdirSync(GATES) : []) {
+    const p = join(GATES, id, 'gate.json');
+    if (id === gate.gate_id || !existsSync(p)) continue;
+    const g = readJson(p);
+    if (g.status === 'live') writeJson(p, { ...g, status: 'closed' });
+  }
+  writeJson(join(ensureDir(join(GATES, gate.gate_id)), 'gate.json'), { ...gate, status: 'live', published_at: now });
+  console.log(`\nboard/gates/${gate.gate_id}/gate.json is the live gate. Open the board: preview_start "board", or node tools/board.mjs`);
 }
 
 if (cmd === 'build') {
@@ -97,8 +85,6 @@ if (cmd === 'build') {
   const mapping = readJson(join(councilDir, 'mapping.json'));
   const chair = existsSync(join(councilDir, 'chair.json')) ? readJson(join(councilDir, 'chair.json')) : {};
   const chairMd = existsSync(join(councilDir, 'chair.md')) ? readFileSync(join(councilDir, 'chair.md'), 'utf8') : '';
-  rmSync(join(BUILD, 'img', gateId), { recursive: true, force: true });
-  rmSync(join(BUILD, 'proto', gateId), { recursive: true, force: true });
   const viewer = {};
   const scenarioTitles = Object.fromEntries(scenarios().map((s) => [s.id, s.goal]));
   // Hero scenarios lead each card; the rest fold away (the council, walks and taste check cover them).
@@ -107,19 +93,24 @@ if (cmd === 'build') {
   const firstSeat = council.seats[0].seat;
   const labelOf = Object.fromEntries(Object.entries(mapping[firstSeat]).map(([l, id]) => [id, l]));
   const noise = noiseFloor(council.stage);
-  const items = summary.ranking.map((id, rank) => {
+  // A combine round's mixes (stages/gates/<gate>.mixes.json): what each builds on and the side it takes.
+  const mixes = Object.fromEntries((existsSync(join(LAB, 'stages/gates')) ? readdirSync(join(LAB, 'stages/gates')) : [])
+    .filter((f) => f.endsWith('.mixes.json')).flatMap((f) => readJson(join(LAB, 'stages/gates', f))).map((m) => [m.id, m]));
+  const nameOf = (id) => { for (const st of ['F2', 'F1', 'F3']) { const p = join(LAB, 'stages', st, id, 'meta.json'); if (existsSync(p)) return readJson(p).name ?? id; } return id; };
+  const only = onlyFlag ? new Set(onlyFlag.split(',')) : null;
+  const items = summary.ranking.filter((id) => !only || only.has(id)).map((id, rank) => {
     const d = summary.directions[id];
     const dir = join(LAB, d.dir);
     const meta = readJson(join(dir, 'meta.json'));
     const images = [];
     if (council.stage === 'F0') {
       for (const c of existsSync(join(dir, 'captures/manifest.json')) ? readJson(join(dir, 'captures/manifest.json')) : []) {
-        images.push({ src: encode(join(LAB, c.file), gateId, `${id}-${c.viewport}.png`), caption: `${c.viewport}: ${c.caption}` });
+        images.push({ src: rel(join(LAB, c.file)), caption: `${c.viewport}: ${c.caption}`, viewport: c.viewport });
       }
     } else if (existsSync(join(dir, 'captures/manifest.json'))) {
       // Every judged frame at full size, so the owner can step through a scenario and read it.
       // Gallery tiles (key frames, then each group's first frame) point into this sequence.
-      const judged = new Set(String(council.scenarios ?? 'all') === 'all' ? scenarios().map((s) => s.id) : String(council.scenarios).split(',').filter(Boolean).map((n) => `s${n.padStart(2, '0')}`));
+      const judged = new Set(String(council.scenarios ?? 'all') === 'all' ? scenarios().map((s) => s.id) : String(council.scenarios).split(',').filter(Boolean).map((n) => `s${n.trim().replace(/^s/i, '').padStart(2, '0')}`));
       const manifest = readJson(join(dir, 'captures/manifest.json'));
       const scenarioOf = (c) => (c.id ?? basename(c.file)).match(/-(s\d\d)(?:-|$)/)?.[1];
       const keys = meta.key_frames ?? meta.key_states ?? [];
@@ -128,7 +119,9 @@ if (cmd === 'build') {
       const order = (c) => (scenarioOf(c) ? Number(scenarioOf(c).slice(1)) : 99);
       const frames = [];
       for (const c of shown.map((c, k) => [c, k]).sort(([a, i], [b, j]) => order(a) - order(b) || i - j).map(([c]) => c)) {
-        frames.push({ id: c.id, src: encode(join(LAB, c.file), gateId, basename(c.file)), viewport: c.viewport, caption: c.caption ?? '', group: groupOf(c) });
+        const sc = scenarioOf(c);
+        const step = sc ? frames.filter((f) => f.scenario === sc).length + 1 : frames.length + 1;
+        frames.push({ id: c.id, src: rel(join(LAB, c.file)), viewport: c.viewport, caption: c.caption ?? '', shows: c.shows ?? '', group: groupOf(c), scenario: sc ?? null, step, key: keys.includes(c.id) });
       }
       for (const kf of keys) {
         const i = frames.findIndex((f) => f.id === kf);
@@ -143,17 +136,19 @@ if (cmd === 'build') {
     } else {
       const packLabelDir = join(councilDir, 'packs', firstSeat, labelOf[id]);
       for (const f of readdirSync(packLabelDir).filter((f) => f.endsWith('.png')).sort((a, b) => (b.startsWith('key-') - a.startsWith('key-')) || a.localeCompare(b))) {
-        images.push({ src: encode(join(packLabelDir, f), gateId, `${id}-${f}`), caption: f.startsWith('key-') ? 'Key frame' : f.replace('.png', '').replace(/^s(\d+)/, 'Scenario $1').replace('edges', 'Edge cases').replace('screens', 'Other screens') });
+        images.push({ src: rel(join(packLabelDir, f)), caption: f.startsWith('key-') ? 'Key frame' : f.replace('.png', '').replace(/^s(\d+)/, 'Scenario $1').replace('edges', 'Edge cases').replace('screens', 'Other screens') });
       }
     }
     const prev = rank > 0 ? summary.directions[summary.ranking[rank - 1]] : null;
     const c = chair.per_direction?.[id] ?? {};
-    // Parts: the direction's key features, each pointing at one frame or state. The owner keeps or
-    // drops parts, which is how they actually think about directions once there are a few good ones.
+    // Parts: the direction's key features, each on the frame that shows it best, with the region
+    // it sits in when the chair gave one (D5, D36: the board draws them on the frame). At F0 the
+    // frame is the sketch, which the board names <direction>@sketch.
     const frameList = viewer[id] ?? [];
     const parts = (c.parts ?? []).map((pt, k) => {
       const at = frameList.findIndex((f) => f.id === pt.where || (pt.where && f.id?.startsWith(pt.where)));
-      return { id: pt.id ?? `p${k + 1}`, name: pt.name ?? '', what: pt.what ?? '', where: pt.where ?? null, start: at >= 0 ? at : null, src: at >= 0 ? frameList[at].src : images[0]?.src ?? null };
+      const frame = council.stage === 'F0' ? `${id}@sketch` : at >= 0 ? frameList[at].id : null;
+      return { id: pt.id ?? `p${k + 1}`, name: pt.name ?? '', what: pt.what ?? '', where: pt.where ?? null, frame, region: validRegion(pt.region), src: at >= 0 ? frameList[at].src : images[0]?.src ?? null };
     });
     const tc = existsSync(join(dir, 'taste-check.json')) ? readJson(join(dir, 'taste-check.json')) : null;
     return {
@@ -179,18 +174,22 @@ if (cmd === 'build') {
       taste_check: tc ? { found: (tc.violations ?? []).length, fixed: existsSync(join(dir, 'taste-fixed.md')), open: (tc.violations ?? []).filter((v) => v.needs_owner).map((v) => v.what) } : null,
       images,
       frames: viewer[id] ?? null,
-      prototype: copyPrototype(dir, gateId, id),
+      prototype: prototypePath(dir),
       prototype_starts: prototypeStarts(dir),
       artifact_url: artifactUrl(dir),
       thesis: council.stage === 'F0' && existsSync(join(dir, 'thesis.md')) ? readFileSync(join(dir, 'thesis.md'), 'utf8') : null,
+      ...(mixes[id] ? { base: mixes[id].base, base_name: nameOf(mixes[id].base), stance: mixes[id].stance ?? 'none' } : {}),
     };
   });
-  writeJson(join(BUILD, 'gate.json'), {
+  publish({
     gate_id: gateId,
     lab_name: LAB_NAME,
     stage: council.stage,
+    // A combine round is built from F2's council, so its stage reads F2; the board names it by this.
+    round: council.stage === 'F2' && /^gate-\d+b$/.test(gateId) ? 'combine' : null,
     title: title ?? `Gate: pick the ${council.stage} directions to carry forward`,
-    intro: intro ?? `The council scored ${items.length} directions. Keep, nudge or scrap each one, then send your decisions. A nudge keeps the direction and tells its next builder what to change. A scrap note can name a part worth grafting into a kept direction.`,
+    ask: askFlag ?? CONFIG_LEVELS?.[council.stage]?.ask ?? null,
+    intro: intro ?? `The council looked at ${items.length} directions. Say what you think in your own words, on a direction, a part or anything on a screen; the loop reads keep, change and drop from them. A direction you leave without words follows the judges' pick.`,
     keep_target: keep,
     noise_floor: noise.value,
     noise_measured: noise.measured,
@@ -200,22 +199,21 @@ if (cmd === 'build') {
     hero_scenarios: heroLimited ? [...heroIds] : null,
     // A question may name the directions it's about ({ question, directions }); the board shows it
     // on those cards as well as in the list.
-    questions: chair.questions ?? [],
+    questions: (chair.questions ?? []).map((q, i) => ({ id: q.id ?? `q${i + 1}`, ...q })),
+    scenarios: scenarios().map((sc) => ({ id: sc.id, person: sc.person, goal: sc.goal })),
     items,
   });
   console.log(`gate ${gateId}: ${items.length} directions, ${items.reduce((n, i) => n + i.images.length, 0)} images, ${items.filter((i) => i.tie_with_above).length} tie(s) at noise floor ${noise.value.toFixed(2)}${noise.measured ? '' : ' (default: no noise check run)'}`);
-  printFiles(gateId);
 } else if (cmd === 'pairs') {
   const pairs = readJson(resolve(input));
-  rmSync(join(BUILD, 'img', gateId), { recursive: true, force: true });
   const items = pairs.map((p) => ({
     kind: 'pair',
     id: p.id,
     question: p.question,
-    a: { src: encode(join(LAB, p.a.file), gateId, `${p.id}-a.png`), caption: p.a.caption },
-    b: { src: encode(join(LAB, p.b.file), gateId, `${p.id}-b.png`), caption: p.b.caption },
+    a: { src: rel(join(LAB, p.a.file)), caption: p.a.caption },
+    b: { src: rel(join(LAB, p.b.file)), caption: p.b.caption },
   }));
-  writeJson(join(BUILD, 'gate.json'), {
+  publish({
     gate_id: gateId,
     lab_name: LAB_NAME,
     stage: 'Calibration',
@@ -224,35 +222,83 @@ if (cmd === 'build') {
     items,
   });
   console.log(`gate ${gateId}: ${items.length} pairs`);
-  printFiles(gateId);
 } else if (cmd === 'record') {
-  const found = [];
-  const walk = (v) => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (typeof v.item === 'string' && v.gate === gateId) found.push(v); else Object.values(v).forEach(walk); } };
-  walk(JSON.parse(readFileSync(resolve(input), 'utf8')));
-  const gateDoc = extra && existsSync(resolve(extra)) ? JSON.parse(readFileSync(resolve(extra), 'utf8')) : {};
-  const docOf = (v) => { let r = null; const w = (x) => { if (r) return; if (x && typeof x === 'object') { if ('submitted' in x) r = x; else Object.values(x).forEach(w); } }; w(v); return r ?? {}; };
-  const g = docOf(gateDoc);
-  const parts = found.filter((d) => d.kind === 'part');
-  found.splice(0, found.length, ...found.filter((d) => d.kind !== 'part'));
+  // The owner's feedback from the board (data-contract.md, section 2).
+  const fbPath = resolve(input ?? join(LAB, 'stages/gates', `${gateId}.feedback.json`));
+  if (!existsSync(fbPath)) { console.error(`No feedback at ${rel(fbPath)}. Has the owner opened the board and written anything?`); process.exit(1); }
+  const fb = readJson(fbPath);
+  // The gate's data: board/gates/<gate>/gate.json, or the old single board/build/gate.json.
+  const gatePath = [join(GATES, gateId, 'gate.json'), join(LAB, 'board/build/gate.json')].find((p) => existsSync(p) && readJson(p).gate_id === gateId);
+  const gate = gatePath ? readJson(gatePath) : null;
+  // D13: the board has no verdict buttons; the orchestrator reads the verdicts from the owner's
+  // words and writes them to stages/gates/<gateId>.verdicts.json as { "<item>": "keep|nudge|scrap|drop" }.
+  const inferredPath = join(LAB, 'stages/gates', `${gateId}.verdicts.json`);
+  const inferred = existsSync(inferredPath) ? readJson(inferredPath) : {};
+
+  const notes = fb.notes ?? [];
+  const words = (n) => (n?.text ?? '').trim();
+  const isBox = (r) => !!r && r.w > 0 && r.h > 0;
+  // A box whose kind says it (remove, rework, variations) says something without words (D26).
+  const says = (n) => !!words(n) || (isBox(n.about?.region) && !!n.kind && n.kind !== 'note');
+  const line = (n) => [isBox(n.about?.region) && n.kind && n.kind !== 'note' ? `[${n.kind}]` : '', words(n)].filter(Boolean).join(' ');
+  const itemOf = (n) => (n.about?.direction ? (n.about.part ? `${n.about.direction}::${n.about.part}` : n.about.direction) : null);
+  const isAnswer = (n) => !!n.about?.question;
+  const isReason = (n) => !!n.about?.reason;
+  const gateNote = notes.find((n) => n.id === 'gate');
+  const marks = notes.filter((n) => !isAnswer(n) && !isReason(n) && n.id !== 'gate');
+
+  const dirIds = gate ? gate.items.filter((i) => i.kind === 'direction').map((i) => i.id) : [...new Set(marks.map((n) => n.about?.direction).filter(Boolean))];
+  const recommended = new Set(gate ? gate.items.filter((i) => i.recommended).map((i) => i.id) : []);
+  // What was said on an item: a direction gathers everything on it (its frames, screens and parts);
+  // a part (<direction>::<part>) only what is on that part.
+  const saidOn = (item) => marks.filter((n) => says(n) && (item.includes('::') ? itemOf(n) === item : n.about?.direction === item));
+  const noteFor = (item) => saidOn(item).map(line).join('\n');
+  // Directions nothing says anything about: every recommended one goes forward, the rest stop (D2, D13).
+  const noWords = dirIds.filter((d) => !marks.some((n) => n.about?.direction === d && says(n)));
+  const verdictOf = (d) => inferred[d] ?? (noWords.includes(d) ? (recommended.has(d) ? 'keep' : 'scrap') : null);
+  const withVerdict = (v) => dirIds.filter((d) => { const x = verdictOf(d); return v.includes(x); })
+    .map((d) => ({ id: d, note: noteFor(d), ...(inferred[d] ? {} : { by_default: true }) }));
+  const partKeys = [...new Set([...Object.keys(inferred).filter((k) => k.includes('::')), ...marks.map(itemOf).filter((k) => k?.includes('::'))])];
+
   const record = {
     gate: gateId,
-    submitted: !!g.submitted,
-    note: g.note ?? '',
-    kept: found.filter((d) => d.verdict === 'keep').map((d) => ({ id: d.item, note: d.note ?? '' })),
-    nudged: found.filter((d) => d.verdict === 'nudge').map((d) => ({ id: d.item, note: d.note ?? '' })),
-    scrapped: found.filter((d) => d.verdict === 'scrap').map((d) => ({ id: d.item, note: d.note ?? '' })),
-    picks: found.filter((d) => d.pick).map((d) => ({ id: d.item, pick: d.pick, note: d.note ?? '' })),
+    submitted: !!fb.submitted,
+    submitted_at: fb.submitted_at ?? null,
+    note: words(gateNote),
+    // The whole-gate note as sent, when it changed after Submit (spec 5.3).
+    ...(gateNote?.after_submit || gateNote?.text_at_submit != null ? { note_after_submit: true, note_at_submit: gateNote.text_at_submit ?? null } : {}),
+    kept: withVerdict(['keep']),
+    nudged: withVerdict(['nudge']),
+    scrapped: withVerdict(['scrap', 'drop']),
+    picks: (fb.picks ?? []).map((p) => ({ id: p.pair, pick: p.pick, note: words(notes.find((n) => n.about?.pair === p.pair && isReason(n))), ...(p.after_submit ? { after_submit: true } : {}) })),
     // Per-part verdicts: { direction, part, verdict: keep|drop, note }. Kept parts of scrapped
     // directions are grafts; dropped parts of kept directions are cuts.
-    parts: parts.filter((d) => d.verdict).map((d) => ({ direction: d.direction, part: d.part, verdict: d.verdict, note: d.note ?? '' })),
+    parts: partKeys.filter((k) => inferred[k]).map((k) => { const [direction, part] = k.split('::'); return { direction, part, verdict: inferred[k], note: noteFor(k) }; }),
     // "decide": the owner leaves it to the loop. "both": build or test both options.
-    answers: found.filter((d) => d.kind === 'question').sort((a, b) => Number(a.item.slice(1)) - Number(b.item.slice(1)))
-      .map((d) => ({ id: d.item, question: d.question ?? '', choice: d.choice ?? null, answer: d.answer ?? '' })),
+    answers: notes.filter(isAnswer).filter((n) => words(n) || n.choice)
+      .sort((a, b) => String(a.about.question).localeCompare(String(b.about.question), undefined, { numeric: true }))
+      .map((n) => ({ id: n.about.question, question: n.question ?? gate?.questions?.find((q) => q.id === n.about.question)?.question ?? '', choice: n.choice ?? null, answer: words(n), ...(n.after_submit ? { after_submit: true } : {}) })),
+    // Directions with no words, and what the lab does with them.
+    no_words_on: noWords.map((d) => ({ id: d, recommended: recommended.has(d) })),
+    // Words with no verdict yet, kept so nothing the owner wrote is lost. Write the verdicts file
+    // from them and run record again.
+    unsorted: [...dirIds.filter((d) => !verdictOf(d)), ...partKeys.filter((k) => !inferred[k] && saidOn(k).length)]
+      .map((id) => ({ id, note: noteFor(id) })).filter((u) => u.note),
+    verdicts_inferred: Object.keys(inferred).length > 0,
+    // Every note as the board saved it: where it is (level, frame, part, element), its box kind,
+    // its crop, and whether it came after Submit.
+    notes: marks.filter(says).map((n) => ({
+      id: n.id, ...(n.number ? { number: n.number } : {}), item: itemOf(n), about: n.about ?? {}, ...(n.kind ? { kind: n.kind } : {}),
+      text: words(n), ...(n.crop ? { crop: n.crop } : {}),
+      ...(n.after_submit ? { after_submit: true } : {}), ...(n.text_at_submit != null ? { text_at_submit: n.text_at_submit } : {}),
+    })),
   };
   writeJson(join(LAB, 'stages/gates', `${gateId}.json`), record);
   console.log(JSON.stringify(record, null, 2));
-  if (!record.submitted) console.warn('\nThe owner has not pressed "Send decisions" yet. Treat this record as a draft.');
+  if (!gate) console.warn(`\nNo gate data for ${gateId} in board/gates/: directions come from the notes only, and no_words_on is empty.`);
+  if (!record.submitted) console.warn('\nThe owner has not pressed Submit yet. Treat this record as a draft.');
+  if (record.unsorted.length) console.warn(`\n${record.unsorted.length} item(s) have words but no verdict. Read them, write stages/gates/${gateId}.verdicts.json, and run record again.`);
 } else {
-  console.error('usage: gate.mjs build|pairs|record …');
+  console.error('usage: gate.mjs build <gateId> <councilDir> | pairs <gateId> <pairsFile> | record <gateId> [<feedback.json>]');
   process.exit(2);
 }

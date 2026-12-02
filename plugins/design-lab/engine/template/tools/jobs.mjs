@@ -16,6 +16,7 @@
 //   node tools/jobs.mjs taste-fix <stage>                          (fixes what taste-check found)
 //   node tools/jobs.mjs interrogate <stage>
 //   node tools/jobs.mjs reproduce <stage>
+//   node tools/jobs.mjs fix-defects <stage> [--severities high,med]   (before a gate the owner reviews inside)
 //   node tools/jobs.mjs graft <stage> <gateId>
 //   node tools/jobs.mjs matrix <stage> <councilDir>
 //   node tools/jobs.mjs best-of <stage> <councilDir> --base <id>
@@ -46,6 +47,7 @@ const baseFlag = flag('--base');
 const roundFlag = flag('--round');
 const councilFlag = flag('--council');
 const only = flag('--only');
+const severitiesFlag = flag('--severities');
 const [task, a1, a2, a3] = argv;
 const L = (p) => join(LAB, p);
 const RUNS = ensureDir(L('stages/runs'));
@@ -188,6 +190,8 @@ if (task === 'scout') {
   const all = scenarios().map((s) => s.n);
   const listFor = (vp) => {
     const want = scenarioFlag ?? plan[vp] ?? 'all';
+    // "hero" (lab.json stages.F2.walks) means the owner's hero scenarios.
+    if (want === 'hero') return heroScenarios().map((s) => s.n);
     return want === 'all' ? all : (Array.isArray(want) ? want : String(want).split(',').map(Number));
   };
   for (const id of prototypes(stage)) {
@@ -237,6 +241,17 @@ if (task === 'scout') {
     const dir = L(`stages/${stage}/${id}`);
     push({ family: 'claude', label: `reproduce ${id}`, promptFile: 'reproduce.md', schema: 'json', effort: 'medium', values: { DIRECTION_ID: id, DIR: dir, URL: fileUrl(dir), SESSION: `${id}-reproduce`, OUT_FILE: join(dir, 'interrogate/merged.json') } });
   }
+} else if (task === 'fix-defects') {
+  // The owner reviews inside these prototypes at the next gate, so the defects that would break
+  // their review are fixed first (D18). Reads each prototype's reproduced findings.
+  const stage = a1;
+  name = `fix-defects-${stage}`;
+  const sev = severitiesFlag ?? 'high,med';
+  for (const id of prototypes(stage)) {
+    const dir = L(`stages/${stage}/${id}`);
+    if (!existsSync(join(dir, 'interrogate/merged.json'))) { console.warn(`${id}: no interrogate/merged.json, skipped (run reproduce first)`); continue; }
+    push({ family: 'claude', label: `fix-defects ${id}`, promptFile: 'fix-defects.md', effort: 'high', values: { DIRECTION_ID: id, DIR: dir, FINDINGS: join(dir, 'interrogate/merged.json'), SEVERITIES: sev }, mode: 'work', dir, out: join(dir, '.cli-final.md') });
+  }
 } else if (task === 'graft') {
   const [stage, gateId] = [a1, a2];
   name = `graft-${stage}`;
@@ -268,12 +283,15 @@ if (task === 'scout') {
   const out = ensureDir(L(`stages/F3/${id}/r0`));
   push({ family: 'claude', label: `port ${id}`, promptFile: 'build-F3.md', effort: 'high', values: { DIRECTION_ID: id, IN_DIR: L(`stages/${fromFlag}/${id}`), DS_DIR: L('stages/F3/ds'), ROUND_ID: `${id}-r0`, OUT_DIR: out } });
 } else if (task === 'polish') {
+  // D31: one level of feedback per round (lab.json stages.F3.polish_levels), cycling.
+  const levels = CONFIG.stages?.F3?.polish_levels ?? ['layout and hierarchy (level 4)', 'interaction and states (level 5)', 'wording (level 6)', 'visual surface (level 7)'];
+  const levelFor = (k) => levels[(k - 1) % levels.length];
   const id = a1;
   const n = Number(roundFlag);
   if (!n || !councilFlag) throw new Error('--round N (1 or more) and --council <dir of the last round> are required');
   name = `polish-${id}-r${n}`;
   const out = ensureDir(L(`stages/F3/${id}/r${n}`));
-  push({ family: pick('claude'), label: `polish ${id} r${n}`, promptFile: 'polish-F3.md', effort: 'high', values: { DIRECTION_ID: id, IN_DIR: L(`stages/F3/${id}/r${n - 1}`), COUNCIL_DIR: resolve(councilFlag), DS_DIR: L('stages/F3/ds'), ROUND_ID: `${id}-r${n}`, OUT_DIR: out }, mode: 'work', dir: out, out: join(out, '.cli-final.md') });
+  push({ family: pick('claude'), label: `polish ${id} r${n}`, promptFile: 'polish-F3.md', effort: 'high', values: { DIRECTION_ID: id, IN_DIR: L(`stages/F3/${id}/r${n - 1}`), COUNCIL_DIR: resolve(councilFlag), DS_DIR: L('stages/F3/ds'), ROUND_ID: `${id}-r${n}`, LEVEL: levelFor(n), OUT_DIR: out }, mode: 'work', dir: out, out: join(out, '.cli-final.md') });
 } else {
   console.error('usage: see the header of tools/jobs.mjs');
   process.exit(2);

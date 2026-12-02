@@ -5,7 +5,8 @@ with rival products' screens and scores them all. You make the next round: fix t
 the council found, without changing flows or scope. The rounds stop when the scores flatten. Your
 prompt gives you: `LAB` (the lab's absolute path), `DIRECTION_ID`, `IN_DIR` (the previous round),
 `COUNCIL_DIR` (the council that judged the previous round), `DS_DIR` (the design system),
-`ROUND_ID` (this round's id) and `OUT_DIR`.
+`ROUND_ID` (this round's id), `LEVEL` (the one level of feedback this round works on) and
+`OUT_DIR`.
 
 ## Read first
 
@@ -26,6 +27,21 @@ prompt gives you: `LAB` (the lab's absolute path), `DIRECTION_ID`, `IN_DIR` (the
    - Read the problems the judges found in the previous round, and the strengths they found in the
      rivals. Look at the rivals' screens they praised (their folders are listed in `summary.json`)
      to see the bar. Learn from them, but don't copy their look.
+
+## This round's level
+
+Design feedback has levels, from the problem and the idea, through flow and structure, layout and
+hierarchy, interaction and states, to wording and the visual surface. The flow is settled by now,
+so polish rounds take the lower levels one at a time instead of asking for generic fixes; a single
+generic pass misses what only a focused one finds (for example, states a screenshot hides).
+
+This round is about `LEVEL`. Look at every screen for that level first, on your own, before the
+council's list: at interaction and states, open every state and edge route; at wording, read every
+label, tooltip and message; at visual surface, check type, color, spacing and chrome in both
+themes. Then read `LAB/stages/gates/parked.md`, if it exists: the owner's notes the orchestrator
+parked for this stage, each tagged with its level. Every parked note at `LEVEL` goes on the list.
+
+Rank the list with `LEVEL` first. Fix other levels only when they're high severity.
 
 ## Make the list
 

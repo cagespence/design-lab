@@ -14,7 +14,7 @@ Run every command from the lab folder. All paths below are relative to it.
 2. Run `node tools/check.mjs`. Fix every setup problem it lists before you start a step. It also
    names the next step, and follows the lab's track (`lab.json` `track`): the standard and quick
    tracks skip steps, and `check.mjs` lists what it skips.
-3. Load the deferred tools you need in one call: `ToolSearch select:Workflow,ArtifactData,PushNotification`.
+3. Load the deferred tools you need in one call: `ToolSearch select:Workflow,PushNotification,Monitor`.
    Load the Mobbin tools only for the scout, and only if `lab.json` says `"source": "mobbin"`.
 4. Stay inside the lab. Only two steps may read outside it: the F3 design system copy
    (`lab.json` `design_system.source`), and an optional `ui-hill-climb` skill run in F3.
@@ -130,31 +130,33 @@ what needs their taste:
    - what the scores do and don't tell: ties inside the noise floor, own-family preference;
    - everything that waits on them.
 
+   The board also shows one plain line on what kind of feedback this gate is for, from `lab.json`
+   `feedback_levels` (D31); `--ask "…"` overrides it. Don't repeat it in the intro.
    Say what they can skip: the scenarios outside `owner_scenarios` are folded away, correctness
    defects are listed but fixed either way, and parts need a verdict only where they have a view.
    Cluster near-duplicate directions, so the owner can scrap one of each pair.
-2. **Publish the board.** `gate.mjs` prints one or more `files` maps. Publish each one, in order,
-   with the Artifact tool:
-   - `file_path: "board/index.html"`, `root: "board/build"`, `files:` that map. The first map
-     removes the last gate's files (`null` entries); the last one holds `gate.json`.
-   - First publish only: `icon: "checklist"` and
-     `capabilities: { "db": { "rules": [{ "path": "", "read": "view", "write": "owner" }] }, "user": {} }`.
-   - Later gates in the same session: publish the same `file_path` again, without `icon` or
-     `capabilities`. In a new session, read the board first (`action: "read"`, with the URL from
-     `log.md`), then publish with `url`.
-   - Write the board URL in `log.md` the first time.
-3. **Ping the owner.** `PushNotification`: "Gate N is ready: <one line on what to decide>. <URL>".
-4. **Stop and end your turn.** A gate blocks. Don't start the next stage until the owner says
-   they submitted.
-5. **Read the decisions** once the owner says they're done:
-   - `ArtifactData` `list` on collection `decisions`, every page. Write the combined result to
-     `stages/gates/<gateId>.dump.json`.
-   - `ArtifactData` `get` on `gates/<gateId>`. Write it to `stages/gates/<gateId>.doc.json`.
-   - `node tools/gate.mjs record <gateId> stages/gates/<gateId>.dump.json stages/gates/<gateId>.doc.json`.
-   - If `submitted` is false, or a direction has no verdict, ask the owner before going on.
-   - `node tools/taste.mjs record <gateId>`, before the next board is built: the owner's verdicts
-     and part verdicts become exemplars (images plus their words) in `taste/`. Then
-     `node tools/taste.mjs export`, so the owner's next lab starts with this taste.
+2. **Open the board.** The board is a local page, served from this lab by `tools/board.mjs`.
+   `gate.mjs build` wrote the gate to `board/gates/<gateId>/gate.json` and made it the live gate;
+   earlier gates stay on the board, read-only.
+   - Make sure the server is running: `preview_start` with `board` (from `.claude/launch.json`),
+     or `node tools/board.mjs` in the background. It prints its address, normally
+     `http://127.0.0.1:4317/`.
+   - Write the address in `log.md` the first time.
+3. **Ping the owner.** `PushNotification`: "Gate N is ready: <one line on what to decide>. <address>".
+4. **Wait for Submit.** A gate blocks. Either end your turn until the owner says they submitted,
+   or watch `stages/gates/<gateId>.feedback.json` with the Monitor tool and go on when its
+   `submitted` turns true. The board saves as the owner types, so the file is there before Submit.
+5. **Read the feedback** once it's submitted:
+   - `node tools/gate.mjs record <gateId>`. It reads `stages/gates/<gateId>.feedback.json` and
+     writes the record `stages/gates/<gateId>.json`: the whole-gate note, answers, calibration
+     picks with their reasons, every note with where it sits (direction, scenario, frame, part,
+     picked element), its box kind and its crop, and `no_words_on`.
+   - Directions with no words follow the judges: every recommended one goes forward and the rest
+     stop (D2, D13). The record already applies this (`by_default`).
+   - Directions and parts with words have no verdict until you write one in step 6. The record
+     lists them under `unsorted`.
+   - If `submitted` is false, ask the owner before going on.
+   - Notes marked `after_submit` came after Submit. Read them too; `text_at_submit` is what was sent.
 6. **Read every note for what it really is.** An owner's note mixes four kinds of thing. Sort each
    sentence:
    - **Taste:** how something should look, read or feel. It goes in `taste.md` (step 7).
@@ -164,6 +166,21 @@ what needs their taste:
    - **A decision:** a product call. It goes in `brief/decisions.md`.
    - **An answer** to a chair's question, written in a direction's note instead of the answer box.
      Treat it as that question's answer.
+
+   Also tag each sentence with its **level** (1 problem, 2 concept and scope, 3 flow and
+   structure, 4 layout and hierarchy, 5 interaction and states, 6 wording, 7 visual surface) and a
+   severity (blocker, should fix, nit). The owner never tags anything (D13, D31). A note at a level
+   the next stage will build, apply now. A note below that (looks, at a flow stage) is still
+   applied if it's cheap, and also goes in `stages/gates/parked.md` under its level, so the stage
+   where it fits checks it again (F3 polish reads it). A note above the stage's level (the idea,
+   late on) is late context: see "Late context".
+   **Verdicts:** the board has no verdict buttons (D13). Write
+   `stages/gates/<gateId>.verdicts.json` (`{ "<item>": "keep|nudge|scrap|drop" }`, parts as
+   `<direction>::<part>`) from the words, then run `gate.mjs record` again, so `unsorted` is empty
+   apart from parts the words don't settle. Then `node tools/taste.mjs record <gateId>`: the owner's
+   verdicts and part verdicts become exemplars (images plus their words) in `taste/`, using a
+   note's saved crop where there is one. Then `node tools/taste.mjs export`, so the owner's next lab
+   starts with this taste.
 
    A chair's question left unanswered and not answered in any note is "you decide", unless it
    blocks the next build. Then ask once, in chat.
@@ -325,7 +342,11 @@ supplies, a constraint a builder trips over. That's normal. Absorb it the same w
 
 ## 7. Between F2 and F3: when the owner wants more
 
-These steps run only when the owner asks. Each one is its own small round.
+These steps run only when the owner asks, with one exception: when the owner's notes on the kept
+prototype change its flow (level 3) or add an interaction (level 5), run a combine round on it
+(one mix, base = the kept prototype, grafts from the others) before F3, and ask only about flow and
+interaction at gate 3b (D31). F3 keeps flows as they are, so a flow change must be seen at
+prototype fidelity first. Each step below is its own small round.
 
 ### Publish a prototype as its own artifact
 
@@ -345,7 +366,13 @@ When the owner nudges several prototypes and asks for them combined:
 2. `node tools/jobs.mjs combine F2 F2-mix <gateId>`, then capture, interrogate, reproduce (walks
    are optional here), the taste check and fix (`taste-check F2-mix`), and the council on `stages/F2-mix/council` with
    `node tools/pack.mjs F2 stages/F2-mix/council stages/F2-mix/*`.
-3. Gate 3b: `node tools/gate.mjs build gate-3b stages/F2-mix/council --keep 1`.
+   - **Fix defects before the council**: `node tools/jobs.mjs fix-defects F2-mix` (one Claude
+     builder per mix, severities `high,med`). The owner reviews inside this prototype at gate 3b, so lost words
+     or notes tied to the wrong screen would break their review. They never see defects (D18).
+   - With one mix, pack the base F2 prototype beside it, so the council checks that the revision
+     beats what the owner saw.
+3. Gate 3b: `node tools/gate.mjs build gate-3b stages/F2-mix/council --keep 1 --only <mix ids>`. The
+   board names it a combine round and shows what each mix builds on.
 
 ### Flow matrix and best-of
 
@@ -377,7 +404,9 @@ When the owner wants every flow side by side, or one prototype that takes the be
      `node tools/pack.mjs F3 stages/F3/<id>/council-r<N-1> stages/F3/<id>/r<N-1> stages/F3/rivals/*`,
      then judge and score (round 1 only; skip deliberation and the chair to save cost).
    - `node tools/jobs.mjs polish <id> --round N --council stages/F3/<id>/council-r<N-1>`, then
-     capture light and dark.
+     capture light and dark. Each round works on one level of feedback (`lab.json`
+     `stages.F3.polish_levels`: layout and hierarchy, interaction and states, wording, visual
+     surface, cycling), plus the owner's parked notes at that level (D31).
    - Stop when the lab's score gains less than the noise floor for two rounds in a row, or after
      `stages.F3.rounds` rounds. When scores flatten early, have another family build one bold
      alternate and put it in the next council:
@@ -407,7 +436,7 @@ When the owner wants every flow side by side, or one prototype that takes the be
 | A judge misreads the spec | The chair flags it. If two seats misread the same rule, add a reading rule to `brief/spec.md` before the next stage. |
 | The owner changes direction mid-stage | Finish the current step, write the request in `taste.md` (and `brief/` if it changes the product), and run the affected step again, or a combine round. |
 | The board says it can't save | It must be open in claude.ai, signed in as the owner. Viewers can read but not decide. |
-| A publish is refused for too many files | `gate.mjs` warns above 500 files. Judge fewer scenarios, or drop prototypes from the board. |
+| The board says it can't save | The board's server stopped. Start it again (`preview_start` with `board`, or `node tools/board.mjs`). Nothing typed is lost: the board keeps it and saves when the server is back. |
 | Run files were overwritten by a later step | Run files are named after the step, so a second council of the same stage overwrites them. Outputs are safe; only re-runs need the file again: run `jobs.mjs` again. |
 
 ## 10. lab.json reference

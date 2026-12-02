@@ -97,12 +97,61 @@
     },
     "F3": {
       "rounds": 4,
-      "rivals": 3
+      "rivals": 3,
+      "polish_levels": [
+        "layout and hierarchy (level 4)",
+        "interaction and states (level 5)",
+        "wording (level 6)",
+        "visual surface (level 7)"
+      ]
     }
   },
   "noise_floor": null,
   "playwright_from": null,
   "claude_agents": "design-lab",
-  "guard": { "enabled": true, "read_allow": [] },
-  "taste_library": null
+  "guard": {
+    "enabled": true,
+    "read_allow": []
+  },
+  "taste_library": null,
+  "feedback_levels": {
+    "_why": "D31: each gate says in one plain line what kind of feedback it's for; notes about other levels are parked for the stage they fit (stages/gates/parked.md). Levels: 1 problem, 2 concept and scope, 3 flow and structure, 4 layout and hierarchy, 5 interaction and states, 6 wording, 7 visual surface.",
+    "F0": {
+      "levels": [
+        1,
+        2,
+        3
+      ],
+      "ask": "This round is about the idea: is each one the right approach, and does its rough flow make sense? Looks come later."
+    },
+    "F1": {
+      "levels": [
+        3,
+        4
+      ],
+      "ask": "This round is about the flow: the steps, what goes where, and what you see first. Wording and looks come later."
+    },
+    "F2": {
+      "levels": [
+        3,
+        5
+      ],
+      "ask": "This round is about how it feels in use: getting around, and how the controls behave. Looks come later."
+    },
+    "F2-mix": {
+      "levels": [
+        3,
+        5
+      ],
+      "ask": "This round is about how it feels in use: getting around, and how the controls behave. Looks come later."
+    },
+    "F3": {
+      "levels": [
+        4,
+        6,
+        7
+      ],
+      "ask": "This round is about the finish: what stands out first, the wording, and the look."
+    }
+  }
 }

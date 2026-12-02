@@ -23,7 +23,7 @@ as the runbook says.
    If this session wasn't started in the lab folder, the lab's isolation guard isn't loaded
    (RUNBOOK section 0): say so, and recommend restarting Claude Code in the lab before
    any step that runs agents.
-5. Load the deferred tools in one call: `ToolSearch select:Workflow,ArtifactData,PushNotification`.
+5. Load the deferred tools in one call: `ToolSearch select:Workflow,PushNotification,Monitor`.
 6. Say in two or three lines where the loop stands and what you're about to run, then run it.
 
 ## While running

@@ -26,9 +26,18 @@ if (cmd === 'pairs') {
     if (!existsSync(dir)) { console.warn(`no scout output for ${area.id}`); continue; }
     const index = existsSync(join(dir, 'INDEX.md')) ? readFileSync(join(dir, 'INDEX.md'), 'utf8') : '';
     const files = shuffle(readdirSync(dir).filter((f) => /\.(png|webp|jpe?g)$/i.test(f)), `pairs:${area.id}`);
-    const captionFor = (f) => (index.split('\n').find((l) => l.includes(f)) ?? f)
-      .replace(/\[[^\]]*\]\([^)]*\)/g, '').replace(/`[^`]*\.(png|webp|jpe?g)`,?/gi, '').replace(/[^\s|]+\.(png|webp|jpe?g),?/gi, '')
-      .replace(/\|/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+    // Caption = product, what it shows, and why, from the INDEX row's cells. Never cut mid-sentence:
+    // the owner reads these to judge the pair.
+    const captionFor = (f) => {
+      const row = index.split('\n').find((l) => l.includes(f));
+      if (!row) return f;
+      const cells = row.split('|').slice(1, -1).map((c) => c.trim());
+      const clean = (c) => (c ?? '').replace(/\[[^\]]*\]\([^)]*\)/g, '').replace(/`/g, '').replace(/\s+/g, ' ').trim();
+      // Columns: File | Product | Viewport | What it shows | Why | Source
+      const [, product, , shows, why] = cells.map(clean);
+      const end = (t) => (t && !/[.!?]$/.test(t) ? `${t}.` : t);
+      return [product && shows ? `${product}: ${end(shows)}` : end(shows || product), end(why)].filter(Boolean).join(' ');
+    };
     // Two screens of one product teach nothing about taste, so a pair always holds two products.
     const product = (f) => f.split('-')[0];
     const unused = [...files];
