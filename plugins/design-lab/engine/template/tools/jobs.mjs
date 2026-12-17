@@ -11,7 +11,10 @@
 //   node tools/jobs.mjs subtract <stage> <gateId>
 //   node tools/jobs.mjs build <F1|F2> <gateId> [--from <stage>]
 //   node tools/jobs.mjs combine <fromStage> <toStage> <gateId>   (reads stages/gates/<gateId>.mixes.json)
-//   node tools/jobs.mjs walks <stage> [--scenarios 1,2|all] [--viewports desktop,phone]
+//   node tools/jobs.mjs walks <stage> [--scenarios 1,2|all] [--viewports desktop,phone] [--force] [--funnel]
+//        (skips a prototype whose captures/qa.json lists problems unless --force; --funnel, or
+//        lab.json decisions on in "gate" mode, walks only what <dir>/screen-gate.json flags)
+//   node tools/jobs.mjs handoff <id> --from <stage>
 //   node tools/jobs.mjs taste-check <stage> [--only id,id]          (before every gate from F1 on)
 //   node tools/jobs.mjs taste-fix <stage>                          (fixes what taste-check found)
 //   node tools/jobs.mjs interrogate <stage>
@@ -33,7 +36,7 @@
 // Output: stages/runs/<name>.claude-<n>.json and stages/runs/<name>.families.json.
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
-import { AGENT_PREFIX, CONFIG, FAMILIES, LAB, TRACK, activeLenses, ensureDir, familyOr, heroScenarios, nthFamily, nthOther, readJson, roleFor, scenarios, writeJson } from './lib.mjs';
+import { AGENT_PREFIX, CONFIG, DECISIONS, FAMILIES, LAB, TRACK, activeLenses, ensureDir, familyOr, heroScenarios, nthFamily, nthOther, readJson, roleFor, scenarios, shuffle, writeJson } from './lib.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, dflt = null) => { const i = argv.indexOf(name); if (i < 0) return dflt; const v = argv[i + 1]; argv.splice(i, 2); return v; };
@@ -48,6 +51,9 @@ const roundFlag = flag('--round');
 const councilFlag = flag('--council');
 const only = flag('--only');
 const severitiesFlag = flag('--severities');
+const bool = (name) => { const i = argv.indexOf(name); if (i < 0) return false; argv.splice(i, 1); return true; };
+const forceFlag = bool('--force');
+const forceFunnel = bool('--funnel');
 const [task, a1, a2, a3] = argv;
 const L = (p) => join(LAB, p);
 const RUNS = ensureDir(L('stages/runs'));
@@ -188,19 +194,81 @@ if (task === 'scout') {
   const viewports = viewportFlag ? viewportFlag.split(',') : Object.keys(plan);
   name = `walks-${stage}-${viewports.join('+')}`;
   const all = scenarios().map((s) => s.n);
+  const heroes = new Set(heroScenarios().map((s) => s.n));
+  // With no owner_scenarios every scenario counts as a hero, which would make the funnel a no-op;
+  // there it keeps only the flagged scenarios and the audit sample.
+  const funnelHeroes = (CONFIG.owner_scenarios ?? []).length ? heroes : new Set();
   const listFor = (vp) => {
     const want = scenarioFlag ?? plan[vp] ?? 'all';
     // "hero" (lab.json stages.F2.walks) means the owner's hero scenarios.
-    if (want === 'hero') return heroScenarios().map((s) => s.n);
+    if (want === 'hero') return [...heroes];
     return want === 'all' ? all : (Array.isArray(want) ? want : String(want).split(',').map(Number));
+  };
+  // Tier 1 funnel: with --funnel, or decisions on in gate mode, a prototype that has a
+  // screen-gate.json walks its hero scenarios, every scenario the screen routed to fail or
+  // uncertain_or_split, and a seeded audit sample of the passing rest.
+  const funnel = forceFunnel || (DECISIONS.enabled && DECISIONS.mode === 'gate');
+  const auditShare = Number(DECISIONS.thresholds?.audit_sample ?? 0.1);
+  const FLAGGED = new Set(['fail', 'uncertain_or_split', 'uncertain', 'split']);
+  // Reads the routing for scenario n at viewport vp. Accepts { scenarios|items|results: [...] }, a
+  // bare array, or a { routing: { s01 | 1 | s01-desktop: "<routing>" } } map.
+  const routingFor = (gate, n, vp) => {
+    const nn = `s${String(n).padStart(2, '0')}`;
+    const map = gate?.routing && !Array.isArray(gate.routing) && typeof gate.routing === 'object' ? gate.routing : null;
+    if (map) return map[`${nn}-${vp}`] ?? map[nn] ?? map[String(n)] ?? null;
+    const rows = Array.isArray(gate) ? gate : gate?.scenarios ?? gate?.items ?? gate?.results ?? [];
+    const sameScenario = (r) => [r.scenario, r.n, r.id, r.scenario_id].some((v) => v != null && (Number(v) === n || String(v) === nn));
+    const hits = rows.filter((r) => r && sameScenario(r) && (r.viewport == null || r.viewport === vp));
+    const routes = hits.map((r) => r.routing ?? r.route ?? r.decision).filter(Boolean);
+    return routes.find((r) => FLAGGED.has(r)) ?? routes[0] ?? null;
   };
   for (const id of prototypes(stage)) {
     const dir = L(`stages/${stage}/${id}`);
-    for (const vp of viewports) for (const n of listFor(vp)) {
-      const nn = String(n).padStart(2, '0');
-      push({ family: 'claude', label: `walk ${id} s${nn} ${vp}`, promptFile: 'walker.md', effort: 'medium', schema: 'json', values: { DIRECTION_ID: id, URL: fileUrl(dir), SCENARIO: n, VIEWPORT: vp, SESSION: `${id}-s${nn}-${vp}`, OUT_FILE: join(dir, `walks/s${nn}-${vp}.json`) } });
+    // Tier 0: a prototype with objective problems (captures/qa.json) gets fixed before anyone walks it.
+    const qaFile = join(dir, 'captures/qa.json');
+    if (!forceFlag && existsSync(qaFile)) {
+      let qa = [];
+      try { qa = readJson(qaFile); } catch { qa = []; }
+      if (Array.isArray(qa) && qa.length) {
+        console.warn(`${id}: skipped, captures/qa.json lists ${qa.length} objective problem(s) (unlabeled or unreadable controls, overflow). Fix them and re-capture, or pass --force to walk it anyway.`);
+        continue;
+      }
+    }
+    const gateFile = join(dir, 'screen-gate.json');
+    let gate = null;
+    if (funnel && existsSync(gateFile)) {
+      try { gate = readJson(gateFile); } catch (e) { console.warn(`${id}: screen-gate.json unreadable (${e.message}); walking every planned scenario.`); }
+    }
+    for (const vp of viewports) {
+      let list = listFor(vp);
+      if (gate) {
+        const unscreened = list.filter((n) => !funnelHeroes.has(n) && routingFor(gate, n, vp) == null);
+        const flagged = list.filter((n) => {
+          if (funnelHeroes.has(n)) return true;
+          const r = routingFor(gate, n, vp);
+          return r == null || FLAGGED.has(r);
+        });
+        const passing = list.filter((n) => !flagged.includes(n));
+        const audit = shuffle(passing, `${id}-${vp}-${stage}-audit`).slice(0, Math.ceil(passing.length * auditShare));
+        const keepSet = new Set([...flagged, ...audit]);
+        const picked = list.filter((n) => keepSet.has(n));
+        const extra = unscreened.length ? `, ${unscreened.length} unscreened` : '';
+        console.log(`${id} ${vp}: funnel walks ${picked.length} of ${list.length} scenario(s) (${flagged.length - unscreened.length} hero/fail/uncertain${extra}, ${audit.length} audit), skips ${list.length - picked.length}.`);
+        list = picked;
+      }
+      for (const n of list) {
+        const nn = String(n).padStart(2, '0');
+        push({ family: 'claude', label: `walk ${id} s${nn} ${vp}`, promptFile: 'walker.md', effort: 'medium', schema: 'json', values: { DIRECTION_ID: id, URL: fileUrl(dir), SCENARIO: n, VIEWPORT: vp, SESSION: `${id}-s${nn}-${vp}`, OUT_FILE: join(dir, `walks/s${nn}-${vp}.json`) } });
+      }
     }
   }
+} else if (task === 'handoff') {
+  // The chosen prototype, written up for the team that builds it for real.
+  const id = a1;
+  if (!id || !fromFlag) throw new Error('usage: jobs.mjs handoff <id> --from <stage>');
+  name = `handoff-${id}`;
+  const outFile = join(ensureDir(L('stages/handoff')), `${id}-handoff.md`);
+  push({ family: 'claude', label: `handoff ${id}`, promptFile: 'handoff.md', effort: 'high', values: { DIRECTION_ID: id, IN_DIR: L(`stages/${fromFlag}/${id}`), OUT_FILE: outFile } });
 } else if (task === 'taste-check' || task === 'taste-fix') {
   // Taste check: before a gate, one agent per direction holds the build to the owner's own words and
   // judgements (taste.md, taste/exemplars.json, brief/decisions.md) and lists every place it goes

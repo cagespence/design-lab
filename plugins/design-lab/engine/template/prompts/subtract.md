@@ -27,6 +27,18 @@ first-class surface and every edge case? Look for:
 - settings a sensible default could replace
 - anything the owner's note or `brief/decisions.md` pushes against
 
+When `DIR` holds F1, F2 or F3 artifacts, also check **micro-UI chrome** across the screens:
+
+- redundant inner borders or dividers inside modals, drawers or panels already separated by space
+  or surface;
+- dynamic count badges or counters that repeat what the visible preview or list already shows;
+- floating external status chips (such as "From View") that belong inside the control they
+  describe;
+- exposed plumbing toggles (such as "Auto-run") that should just work by default;
+- non-default compact sizes or density tweaks with no scenario or constraint justifying them.
+
+Before cutting anything—concept or chrome—ask **why it might be there**. If it carries a real
+domain need, **fold** that job into an existing control or surface instead of silently deleting it.
 A real cut moves a job into something that already exists. Hiding a common action behind a menu,
 sheet or second screen is not a cut: it adds a step, and often a mode.
 
@@ -35,8 +47,9 @@ in `brief/decisions.md` requires. If the owner's note asks to keep something, it
 
 ## Write `DIR/cuts.md`
 
-1. **Cuts.** For each cut: what goes, what absorbs its job, and which spec capability (by number,
-   for example "spec 3.2") or scenario (by number) proves nothing is lost.
+1. **Cuts.** For each cut: what goes, *why it might be there*, what absorbs or folds its job, and
+   which spec capability (by number, for example "spec 3.2") or scenario (by number) proves
+   nothing is lost.
 2. **Rejected cuts.** The cuts you considered and rejected, each with the reason.
 3. **Result.** `Concept count: before N, after M`, and the new list of nouns.
 

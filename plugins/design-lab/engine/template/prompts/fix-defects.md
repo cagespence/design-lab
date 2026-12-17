@@ -17,12 +17,22 @@ comma-separated).
 3. `LAB/brief/spec.md` and `LAB/brief/decisions.md`: each finding cites the rule it breaks.
 4. `DIR/taste-fixed.md` and `DIR/applied.md`, if they exist. Those changes are deliberate: keep
    them.
-5. The source in `DIR/app/`.
+5. `DIR/screen-gate.json`, if it exists: check `screens[]` entries with non-empty `failed_checks`
+   (each check in `checks[id]` with `avg_p >= thresholds.fail`).
+6. The source in `DIR/app/`.
 
 ## Fix
 
+- **Correctness comes first.** Fix every assigned defect in `FINDINGS` before touching anything
+  from `screen-gate.json`.
 - Fix the cause, not the one path the finding walked. If words can be lost one way, check every
   other way out of the same field (Escape, blur, navigation, submit, re-render).
+- **High-confidence craft findings (`DIR/screen-gate.json`).** For `screens[]` entries with
+  non-empty `failed_checks` (`checks[id].avg_p >= thresholds.fail`), fix the clearly objective ones:
+  preview-vs-control contradictions, broken affordances, or redundant inner borders inside modals
+  and panels. Leave genuine product or layout trade-offs — and friction-only fails where
+  `failed_checks` is empty (`friction_score >= 2.0` alone) — untouched and list them under **Left
+  for chair**.
 - Keep the design: the same layout, routes, state ids, words on screen and interactions. Don't
   redesign, restyle or add features. If a finding can only be fixed by changing the design, leave
   it and say so.
@@ -34,4 +44,5 @@ comma-separated).
 ## Write `DIR/defects-fixed.md`
 
 One line per finding: its id, what you changed (file and function), or why you left it. Then a
-short list of anything you noticed but didn't touch.
+**Left for chair** list for any `screen-gate.json` trade-offs or design-change findings you did not
+touch, plus anything else you noticed.

@@ -21,8 +21,10 @@ Run every command from the lab folder. All paths below are relative to it.
 5. Run from a Claude Code session started in the lab folder. The lab's `.claude/settings.json`
    registers the isolation guard (`tools/guard.mjs`), a hook that refuses any lab agent (every
    subagent and workflow agent; not you) a read outside the lab, a write outside it or to a file
-   only you change, and the shared browser tools. A session started elsewhere doesn't load it:
-   tell the owner and restart in the lab before the first step that runs agents.
+   only you change, the shared browser tools, macOS Keychain commands, and the orchestrator-only
+   decision scripts (`decide.mjs`, `screen-gate.mjs`, `triage.mjs`, `taste.mjs screen`). A session
+   started elsewhere doesn't load it: tell the owner and restart in the lab before the first step
+   that runs agents.
 
 ## 1. How every step runs
 
@@ -74,6 +76,32 @@ lists them.
   It runs three small jobs per family and checks that a judge can read files and see images, and
   that a worker can write in its folder.
 
+### Eval funnel (Tier 0 → Tier 3)
+
+Checks run cheapest and most objective first, so later tiers spend effort only on builds that pass:
+
+- **Tier 0 — deterministic QA (always on).** `capture.mjs` writes `captures/qa.json` for unlabeled
+  controls, unreadable contrast, and horizontal or clipped `overflow`. Fix every `qa.json` entry
+  before moving on: `jobs.mjs walks` skips prototypes that still have unfixed `qa.json` entries
+  (pass `--force` to override).
+- **Tier 1 — System 1 decisions (opt-in, orchestrator-only).** Turned on with `lab.json`
+  `decisions.enabled: true`. Never run by lab agents (`guard.mjs` blocks them and macOS Keychain
+  access); only the orchestrator calls them:
+  - `node tools/decide.mjs status` checks provider credentials (Keychain or env) before use.
+  - `node tools/screen-gate.mjs <stage|directionDir>` screens captures after `capture.mjs`
+    (F1/F2/F3) and writes `screen-gate.json` / `screen-gate.md`. Starts in `"mode": "shadow"` by
+    default—logging findings without blocking—until `node tools/screen-gate.mjs compare <directionDir>`
+    confirms agreement against the council and owner gate; only then consider promoting
+    `decisions.mode` to `"gate"` (where `jobs.mjs walks`—or `--funnel`—scopes walks to hero,
+    flagged, and sampled audit scenarios).
+  - `node tools/taste.mjs screen <stage|directionDir>` screens 100% of captures against `taste/` exemplars and
+    patterns into `taste-screen.json` so `taste-check` starts with frame pointers.
+  - `node tools/triage.mjs <gateId>` runs advisory D31 note triage (kind, level 1–7, severity)
+    after `gate.mjs record`; it never writes verdicts.
+- **Tier 2 — scoped walks, interrogation, taste check and blind council.** Spend agent runs on
+  builds that cleared Tier 0 (and Tier 1 when in `gate` mode).
+- **Tier 3 — owner gate.** Taste decides; nothing synthetic outvotes the owner.
+
 ### Council steps (the same at every stage)
 
 A council has a folder, `stages/<stage>/council/`.
@@ -116,10 +144,13 @@ what needs their taste:
 - the board leads with the hero scenarios and asks about parts, not whole directions.
 
 0. **Taste check (F1 and later), before the council.**
-   1. Run `node tools/jobs.mjs taste-check <stage>`, then `node tools/jobs.mjs taste-fix <stage>`
+   1. When `lab.json` `decisions.enabled` is true, optionally run
+      `node tools/taste.mjs screen <stage>` first so `taste-check` gets `taste-screen.json` frame
+      pointers across 100% of captures.
+   2. Run `node tools/jobs.mjs taste-check <stage>`, then `node tools/jobs.mjs taste-fix <stage>`
       for the directions it flagged.
-   2. Re-run `capture.mjs` for each fixed direction if the fixer didn't.
-   3. Judges score the fixed build.
+   3. Re-run `capture.mjs` for each fixed direction if the fixer didn't.
+   4. Judges score the fixed build.
 
    Violations marked `needs_owner` stay as they are; the board shows them on the card.
 1. **Build the board data.** `node tools/gate.mjs build <gateId> <councilDir> --keep N --intro "…"`.
@@ -169,7 +200,9 @@ what needs their taste:
 
    Also tag each sentence with its **level** (1 problem, 2 concept and scope, 3 flow and
    structure, 4 layout and hierarchy, 5 interaction and states, 6 wording, 7 visual surface) and a
-   severity (blocker, should fix, nit). The owner never tags anything (D13, D31). A note at a level
+   severity (blocker, should fix, nit). The owner never tags anything (D13, D31). When
+   `decisions.enabled` is true, `node tools/triage.mjs <gateId>` can draft an advisory D31 sort
+   for you to review—it never sets verdicts. A note at a level
    the next stage will build, apply now. A note below that (looks, at a flow stage) is still
    applied if it's cheap, and also goes in `stages/gates/parked.md` under its level, so the stage
    where it fits checks it again (F3 polish reads it). A note above the stage's level (the idea,
@@ -247,11 +280,14 @@ supplies, a constraint a builder trips over. That's normal. Absorb it the same w
 
 1. Mobbin only: create a collection named "<lab name> references" with `create_collection`, and
    write its id in `lab.json` (`references.collection_id`) and in `log.md`.
-2. `node tools/jobs.mjs scout`: one Claude task per area in `references/areas.json`. Scouts load
-   the Mobbin tools themselves, or screenshot public pages with `tools/shoot.mjs`, or index the
-   owner's own screenshots (`"source": "folder"`).
+2. `node tools/jobs.mjs scout`: one Claude task per area in `references/areas.json`. Scouts frame
+   each area's `question` as a design decision, load the Mobbin tools themselves, or screenshot
+   public pages with `tools/shoot.mjs` (passing `--measure` on live web UIs and component demos to
+   capture `getComputedStyle` / `document.getAnimations()` into `<image>.measure.json`), or index
+   the owner's own screenshots (`"source": "folder"`).
 3. Check that each `references/<area>/` has 10 or more images from at least 5 products, and an
-   `INDEX.md`. Spot-check one area. Send an FYI ping.
+   `INDEX.md` with its table and `## Synthesis` (conventions, splits, outliers, what's left out).
+   Spot-check one area. Send an FYI ping.
 
 ## 3. Calibrate the judges
 
@@ -309,8 +345,9 @@ supplies, a constraint a builder trips over. That's normal. Absorb it the same w
 2. `node tools/jobs.mjs build F1 gate-1`: builders take turns across the families. `builder.json`
    in each folder records which family built it.
 3. Capture every kept direction with `node tools/capture.mjs frames stages/F1/<id>`. Fix every
-   frame-size warning and every `captures/qa.json` entry by running that builder again.
-   Then run the taste check and fix ("Gate steps" step 0).
+   frame-size warning and every `captures/qa.json` entry (including `overflow`) by running that
+   builder again. If `decisions.enabled` is true, optionally run `node tools/screen-gate.mjs F1`
+   (shadow mode by default). Then run the taste check and fix ("Gate steps" step 0).
 4. Council: `node tools/pack.mjs F1 stages/F1/council stages/F1/<id>... --scenarios <list>`. Pick 6
    to 8 scenarios that cover every entry point and every first-class surface, plus any the owner
    asked about at gate 1. Then run the council steps with `--keep` (about 3).
@@ -322,15 +359,19 @@ supplies, a constraint a builder trips over. That's normal. Absorb it the same w
 1. `node tools/jobs.mjs subtract F1 gate-2`. On the quick track, `subtract F0 gate-1`.
 2. `node tools/jobs.mjs build F2 gate-2`: Claude builds every prototype, with the grafts applied.
    On the quick track, `build F2 gate-1`: the builders work from the F0 theses.
-3. Capture: `node tools/capture.mjs states stages/F2/<id>` for each. Fix `qa.json` entries.
+3. Capture: `node tools/capture.mjs states stages/F2/<id>` for each. Fix every `qa.json` entry
+   (unlabeled controls, unreadable contrast, `overflow`). If `decisions.enabled` is true,
+   optionally run `node tools/screen-gate.mjs F2`.
 4. Start these at the same time:
    - `node tools/jobs.mjs graft F2 gate-2`: a family other than Claude reads each prototype and the dropped
      F1 directions, and writes `graft-critique.md`.
-   - Walks: `node tools/jobs.mjs walks F2`. The scenarios per viewport come from `lab.json`
-     (`stages.F2.walks`), else every scenario on the full track and the hero scenarios
-     (`owner_scenarios`) on the others; `--viewports` and `--scenarios` override them. Run the walk files one at
-     a time, so only about 10 browsers are open at once. Then run
-     `node tools/walks-summary.mjs stages/F2/<id>` for each prototype.
+   - Walks: `node tools/jobs.mjs walks F2`. Prototypes with unfixed `captures/qa.json` entries are
+     skipped automatically so walks fail fast on broken builds (`--force` overrides). The scenarios
+     per viewport come from `lab.json` (`stages.F2.walks`, omitted by default so tracks control walk
+     scope: every scenario on `full`, hero scenarios `owner_scenarios` on `standard`/`quick`);
+     `--viewports` and `--scenarios` override them. Run the walk files one at a time, so only about
+     10 browsers are open at once. Then run `node tools/walks-summary.mjs stages/F2/<id>` for each
+     prototype.
 5. `node tools/jobs.mjs interrogate F2`: Claude drives each prototype in a browser while a second
    agent, on another family, reads its source at the same time. Then `node tools/jobs.mjs reproduce F2`: Claude checks
    the source reader's findings in the browser and writes `interrogate/merged.json`.
@@ -399,17 +440,19 @@ When the owner wants every flow side by side, or one prototype that takes the be
    keeping structure and flows. Capture it with `capture.mjs states`, in light and with `--dark`.
 3. **Rivals.** `node tools/rivals.mjs`: the products the owner preferred at calibration, laid out
    as directions in `stages/F3/rivals/`.
-4. **Polish rounds.** For round N = 1, 2, …:
+4. **Polish rounds.** Run one polish round for each entry in `lab.json` `stages.F3.polish_levels`
+   (levels 4, 5, 6, 7 in order, up to `stages.F3.rounds`):
    - Council on the last round beside the rivals:
      `node tools/pack.mjs F3 stages/F3/<id>/council-r<N-1> stages/F3/<id>/r<N-1> stages/F3/rivals/*`,
      then judge and score (round 1 only; skip deliberation and the chair to save cost).
    - `node tools/jobs.mjs polish <id> --round N --council stages/F3/<id>/council-r<N-1>`, then
-     capture light and dark. Each round works on one level of feedback (`lab.json`
-     `stages.F3.polish_levels`: layout and hierarchy, interaction and states, wording, visual
-     surface, cycling), plus the owner's parked notes at that level (D31).
-   - Stop when the lab's score gains less than the noise floor for two rounds in a row, or after
-     `stages.F3.rounds` rounds. When scores flatten early, have another family build one bold
-     alternate and put it in the next council:
+     capture light and dark (`capture.mjs states --dark`), fix every `qa.json` entry, and
+     optionally run `node tools/screen-gate.mjs stages/F3/<id>/r<N>` when `decisions.enabled` is true. Each round works
+     on its level from `polish_levels`, plus the owner's parked notes at that level (D31).
+   - Don't stop early on scalar score deltas (single-round score diffs sit near the noise floor);
+     run the planned `polish_levels` rounds and let the owner pick the best round at Gate 4. If you
+     want a fresh take on any round, another family can build one bold alternate for the next
+     council:
      `node tools/family-batch.mjs --one <family> work stages/F3/<id>/alt stages/F3/<id>/alt/.cli-final.md "<prompt>"`,
      with a prompt that points at `prompts/build-F3.md` and the values it needs.
    - The `ui-hill-climb` skill, if the owner has it, can run these rounds instead.
@@ -418,8 +461,11 @@ When the owner wants every flow side by side, or one prototype that takes the be
    council steps, then `gate.mjs build gate-4 stages/F3/final`. The owner picks the best round,
    which isn't always the last.
 6. **After the final gate,** record and export the taste (`taste.mjs record gate-4`, then
-   `taste.mjs export`). The chosen prototype is the design's spec. Detailed specs, accessibility
-   work, instrumentation and launch happen in implementation, outside the lab.
+   `taste.mjs export`). The chosen prototype is the design's spec. Optionally run
+   `node tools/jobs.mjs handoff <id> --from F3` (or `--from best-of`) to write a concise
+   (<500-word) high-trust implementation handoff (`stages/handoff/<id>-handoff.md`, via
+   `prompts/handoff.md`) for a coding agent. Detailed specs, accessibility work, instrumentation
+   and launch happen in implementation, outside the lab.
 
 ## 9. When something goes wrong
 
@@ -435,7 +481,6 @@ When the owner wants every flow side by side, or one prototype that takes the be
 | Every seat flags the same blank or unreadable control | It's a build defect: `captures/qa.json` should have caught it. Fix the prompt, rebuild that direction, and say so on the board. |
 | A judge misreads the spec | The chair flags it. If two seats misread the same rule, add a reading rule to `brief/spec.md` before the next stage. |
 | The owner changes direction mid-stage | Finish the current step, write the request in `taste.md` (and `brief/` if it changes the product), and run the affected step again, or a combine round. |
-| The board says it can't save | It must be open in claude.ai, signed in as the owner. Viewers can read but not decide. |
 | The board says it can't save | The board's server stopped. Start it again (`preview_start` with `board`, or `node tools/board.mjs`). Nothing typed is lost: the board keeps it and saves when the server is back. |
 | Run files were overwritten by a later step | Run files are named after the step, so a second council of the same stage overwrites them. Outputs are safe; only re-runs need the file again: run `jobs.mjs` again. |
 
@@ -455,7 +500,8 @@ When the owner wants every flow side by side, or one prototype that takes the be
 | `references` | `source`: `mobbin`, `web` or `folder`; `collection_id` for Mobbin; `intent`. |
 | `design_system` | `source`: a path the F3 copy step reads, or `null` to have the port build one. |
 | `councils` | Seats per stage. `tools/rubrics.mjs` assigns families. |
-| `stages` | `F0.keep`, `F0.lenses` (how many lenses run), `F1.keep`, `F2.keep`, `F2.walks` (`{ viewport: "all" or [scenario numbers] }`), `F3.rounds`, `F3.rivals`. |
+| `stages` | `F0.keep`, `F0.lenses` (how many lenses run), `F1.keep`, `F2.keep`, `F2.walks` (omitted by default so `track` controls walk scope—all scenarios on `full`, hero scenarios on `standard`/`quick`; set `{ viewport: "all" | "hero" | [scenario numbers] }` to override), `F3.rounds`, `F3.rivals`, `F3.polish_levels`. |
+| `decisions` | Opt-in Tier 1 System 1 decision checks (orchestrator-only; off by default). `enabled`: `false` by default; `mode`: `"shadow"` (log only, default) or `"gate"` (promote only after `screen-gate.mjs compare` confirms agreement); `providers`: `"auto"` or provider list; `keychain`: `true` to read keys from macOS Keychain; `gemini_resolution`: `"medium"`; `thresholds`: `{ fail, uncertain_low, split, audit_sample }`. |
 | `noise_floor` | A fallback tie threshold, used until `stages/noise.json` exists. |
 | `playwright_from` | A `package.json` path whose dependencies include Playwright, if the lab doesn't install its own. |
 | `claude_agents` | The plugin that provides the judge, walker and builder agent types (`"design-lab"`), or `null` to run every Claude task as a plain workflow agent, for a lab used without the plugin. |

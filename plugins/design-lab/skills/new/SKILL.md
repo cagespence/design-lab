@@ -184,8 +184,10 @@ Fill every key (see RUNBOOK.md section 10) and remove every TODO.
 - **`references`:**
   - Use Mobbin if its tools are available.
   - Otherwise use public web pages (`web`), or a folder of the owner's screenshots (`folder`).
-  - Agree 4 to 8 areas in `references/areas.json`. Each has a question ("How do strong products
-    handle …?") and a calibration question ("Which screen does … better?").
+  - Agree 4 to 8 areas in `references/areas.json`. Frame each `question` as a concrete design
+    decision to settle (not a topic or moodboard, e.g. "Should filters sit inline above the list
+    or in a drawer, and how do shipped products handle zero matches?"), paired with a
+    `calibration_question` ("Which screen settles … better?").
 - **`design_system`:** a path to the product's tokens and primitive components, or `null`.
 - **`families`:**
   - Claude always runs.
@@ -199,6 +201,11 @@ Fill every key (see RUNBOOK.md section 10) and remove every TODO.
   - Recommend turning on every one they have and are signed in to, and ask which model each uses.
   - A CLI without a built-in adapter needs `command`, `judge` and `work` (see `tools/lib.mjs`).
   - With Claude alone, councils can't measure own-family preference. Say so.
+- **`decisions` (optional):** off by default (`"enabled": false`). Turns on Tier 1 System 1
+  decision checks (`tools/decide.mjs`, `screen-gate.mjs`, `triage.mjs`, `taste.mjs screen`), run
+  only by the orchestrator. Always start in `"mode": "shadow"` until `screen-gate.mjs compare`
+  confirms agreement with council and owner gates; leave off unless provider credentials are
+  configured (`node tools/decide.mjs status`).
 - **Budget:** a full-track run is a few hundred agent runs over several days of wall time, mostly
   waiting on gates. The quick track is a fraction of that.
 

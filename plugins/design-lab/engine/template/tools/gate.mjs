@@ -199,7 +199,7 @@ if (cmd === 'build') {
     hero_scenarios: heroLimited ? [...heroIds] : null,
     // A question may name the directions it's about ({ question, directions }); the board shows it
     // on those cards as well as in the list.
-    questions: (chair.questions ?? []).map((q, i) => ({ id: q.id ?? `q${i + 1}`, ...q })),
+    questions: (chair.questions ?? []).map((q, i) => (typeof q === 'string' ? { id: `q${i + 1}`, question: q } : { id: q.id ?? `q${i + 1}`, ...q })),
     scenarios: scenarios().map((sc) => ({ id: sc.id, person: sc.person, goal: sc.goal })),
     items,
   });

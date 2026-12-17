@@ -91,7 +91,8 @@ try {
   ok(existsSync(boardHtml) && /<script[^>]+src="[^"]+\.js"/.test(readFileSync(boardHtml, 'utf8')), 'the built board ships in template/board/app');
   for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab/.claude-plugin/plugin.json']) {
     let j = null; try { j = JSON.parse(readFileSync(join(REPO, f), 'utf8')); } catch { /* fails below */ }
-    ok(j?.name === 'design-lab', `${f} is valid JSON`);
+    const ver = j?.version ?? j?.plugins?.[0]?.version;
+    ok(j?.name === 'design-lab' && ver === '0.6.0', `${f} is valid JSON at 0.6.0`);
   }
   for (const s of ['new', 'run', 'report']) {
     const md = readFileSync(join(REPO, `plugins/design-lab/skills/${s}/SKILL.md`), 'utf8');
@@ -111,6 +112,7 @@ try {
   run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB, '--name', 'Smoke Lab', '--no-git'], { cwd: ROOT });
   ok(has('RUNBOOK.md') && has('tools/jobs.mjs') && has('seats/interface-designer.md') && has('lenses.json') && has('.engine.json'), 'init copies the template, library and engine record');
   ok(R('lab.json').name === 'Smoke Lab', 'init sets the lab name');
+  ok(!R('lab.json').stages?.F2?.walks && R('lab.json').decisions?.enabled === false && R('lab.json').decisions?.mode === 'shadow', 'init template leaves F2.walks to track defaults and keeps decisions opt-in shadow');
   const hookCfg = R('.claude/settings.json').hooks?.PreToolUse?.[0];
   ok(hookCfg && /tools\/guard\.mjs/.test(hookCfg.hooks[0].command) && ['Read', 'Write', 'Bash', 'mcp__Claude_Browser__navigate'].every((t) => new RegExp(hookCfg.matcher).test(t)) && !new RegExp(hookCfg.matcher).test('Agent'),
     'init registers the isolation guard as a PreToolUse hook in the lab');
@@ -204,12 +206,14 @@ try {
   ok(rivals.length === 2 && rivals[0] === 'rival-acme', `rivals prefer the owner's calibration picks (${rivals.join(', ')})`);
   ok(R('stages/F3/rivals/rival-umbrella/captures/manifest.json')?.[0]?.viewport === 'phone' || R(`stages/F3/rivals/${rivals[1]}/captures/manifest.json`).length > 0, 'rivals lay out screens as a direction');
 
-  // shoot.mjs against a local page
+  // shoot.mjs against a local page (including --measure)
   const srv = await lib.serve(join(LAB, 'references'));
-  W('references/page.html', '<h1>hello</h1>');
-  const shotRun = await runAsync(['tools/shoot.mjs', `${srv.url}/page.html`, 'stages/tmp/shoot.png', '--viewport', 'phone']);
+  W('references/page.html', '<style>button{height:36px;padding:8px 14px;border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,.1)}</style><h1>hello</h1><button>Save</button>');
+  const shotRun = await runAsync(['tools/shoot.mjs', `${srv.url}/page.html`, 'stages/tmp/shoot.png', '--viewport', 'phone', '--measure']);
   srv.close();
+  const meas = has('stages/tmp/shoot.measure.json') ? R('stages/tmp/shoot.measure.json') : null;
   ok(shotRun.status === 0 && has('stages/tmp/shoot.png'), 'shoot.mjs screenshots a page', shotRun.out.trim());
+  ok(meas && meas.typography?.length > 0 && meas.controls?.some((c) => c.text === 'Save' && c.height === 36) && Array.isArray(meas.surfaces) && Array.isArray(meas.animations), 'shoot.mjs --measure records computed typography, controls, surfaces and animations');
 
   // ---------------------------------------------------------------- F0
   section('F0: capture, council, noise, gate');
@@ -225,6 +229,13 @@ try {
   const qa = R('stages/F0/f0-02-canvas/captures/qa.json');
   ok(qa.some((q) => q.kind === 'unreadable') && qa.some((q) => q.kind === 'no-label'), 'capture flags unreadable and unlabeled controls');
   ok(R('stages/F0/f0-01-document/captures/qa.json').length === 0, 'capture passes readable controls');
+  // Overflow fixture: flags page overflow + un-ellipsized clipped text, ignores intentional ellipsis.
+  W('stages/F0/f0-overflow/sketch.html', `<body style="margin:0"><section data-frame="f0-overflow-phone" data-viewport="phone" data-caption="Overflow" style="width:390px;height:844px"><div style="width:500px">Wide bar</div><div style="width:60px;overflow:hidden;white-space:nowrap">Clipped text without ellipsis here</div><div style="width:60px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">Intentional ellipsis truncation</div></section></body>`);
+  const ovRun = run(process.execPath, ['tools/capture.mjs', 'frames', 'stages/F0/f0-overflow']);
+  const ovQa = R('stages/F0/f0-overflow/captures/qa.json');
+  ok(ovQa.some((q) => q.kind === 'overflow' && q.axis === 'page') && ovQa.some((q) => q.kind === 'overflow' && q.axis === 'element' && /Clipped/.test(q.text)) && !ovQa.some((q) => /Intentional/.test(q.text ?? '')), 'capture flags page and clipped-text overflow while skipping intentional ellipsis', JSON.stringify(ovQa));
+  ok(/overflow/i.test(ovRun.stdout) && !/contrast undefined/.test(ovRun.stdout), 'capture prints overflow entries with their own message');
+  rmSync(join(LAB, 'stages/F0/f0-overflow'), { recursive: true, force: true });
 
   const council = (dir, stage, ids) => { tool('pack.mjs', stage, dir, ...ids.map((id) => `stages/${stage}/${id}`)); return R(`${dir}/council.json`); };
   const fakeRound = (dir, round, bump = 0) => {
@@ -268,7 +279,7 @@ try {
   ok(gate1.items.every((i) => 'cross' in i.scores && Object.keys(i.scores.by_family).length === 3 && 'tie_with_above' in i && 'artifact_url' in i), 'gate items carry per-family and cross scores, tie flag and page link');
   ok(gate1.families.join() === FAMS.join(), 'gate.json lists the families for the board');
   ok(gate1.status === 'live' && R('board/gates/calibration/gate.json').status === 'closed', 'gate build makes the new gate live and closes the last one');
-  ok(gate1.questions.every((q) => /^q\d+$/.test(q.id)) && gate1.items.every((i) => i.images.every((im) => has(im.src))), 'gate questions have ids and images point at lab files');
+  ok(gate1.questions.every((q) => /^q\d+$/.test(q.id)) && gate1.questions[0].question === 'Should the agent confirm before booking?' && gate1.items.every((i) => i.images.every((im) => has(im.src))), 'gate questions normalize strings with ids and text, and images point at lab files');
   W('stages/gates/gate-1.feedback.json', { format: 1, gate: 'gate-1', submitted: true, notes: [
     { id: 'gate', about: { gate: true }, text: 'good start' },
     { id: 'n1', about: { direction: 'f0-01-document' }, text: 'yes' },
@@ -327,7 +338,26 @@ try {
     tool('walks-summary.mjs', `stages/F2/${id}`);
   }
   ok(R('stages/F2/f0-01-document/captures/manifest.json').length === 3, 'capture states writes one image per state');
-  ok(R('stages/F2/f0-01-document/walks/summary.json').met === 1, 'walks-summary counts met scenarios');
+  ok(R('stages/F2/f0-01-document/walks/summary.json').met === 1 && R('stages/F2/f0-01-document/walks/summary.json').dead_clicks === 0, 'walks-summary counts met scenarios and dead clicks');
+  // Live walker.mjs test: dead clicks report "Nothing on screen changed.", warn at 3, and feed walks-summary dead_clicks.
+  {
+    const wSess = 'f0-01-document-s01-desktop';
+    const wUrl = `file://${join(LAB, 'stages/F2/f0-01-document/app/index.html')}#home`;
+    try {
+      tool('walker.mjs', 'start', wSess, wUrl, 'desktop', 'stages/F2/f0-01-document/walks/shots/smoke');
+      const c1 = tool('walker.mjs', wSess, 'click', '1').stdout;
+      tool('walker.mjs', wSess, 'click', '1');
+      const c3 = tool('walker.mjs', wSess, 'click', '1').stdout;
+      tool('walker.mjs', wSess, 'stop');
+      const wLog = readFileSync(join(LAB, `stages/tmp/walker/${wSess}.log.jsonl`), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      ok(/Nothing on screen changed/.test(c1) && /3 actions in a row changed nothing/.test(c3) && wLog.filter((e) => e.changed === false).length === 3, 'walker detects dead clicks on try 1, warns after 3 unchanged actions, and logs changed:false');
+      tool('walks-summary.mjs', 'stages/F2/f0-01-document');
+      const ws = R('stages/F2/f0-01-document/walks/summary.json');
+      ok(ws.dead_clicks === 3 && ws.walks.find((w) => w.scenario === 1 && w.viewport === 'desktop').dead_clicks === 3 && /Dead clicks/.test(ws.markdown), 'walks-summary aggregates dead_clicks from walker session logs');
+    } finally {
+      run(process.execPath, ['tools/walker.mjs', wSess, 'stop'], { allowFail: true });
+    }
+  }
   council('stages/F2/council', 'F2', F2);
   ok(readdirSync(join(LAB, 'stages/F2/council/packs', R('stages/F2/council/council.json').seats[0].seat, 'A')).includes('walks.md'), 'F2 packs include walks.md');
   fakeRound('stages/F2/council', 'round2');
@@ -363,7 +393,7 @@ try {
   ok(doc2.parts.length === 2 && doc2.parts[0].frame === 'f0-01-document-s01-1' && has(doc2.parts[0].src) && doc2.parts[1].frame === 'f0-01-document-s02-1', 'gate parts point at their frames');
   ok(doc2.defects.length === 1 && doc2.top_problems.join() === 'tight header' && doc2.assumes.length === 1, 'gate items carry defects apart from design problems, and assumptions');
   ok(doc2.taste_check?.found === 2 && doc2.taste_check.open.length === 1 && !doc2.taste_check.fixed, 'gate items carry the taste check result');
-  ok(typeof gate2.questions[0] === 'object' && gate2.questions[0].directions[0] === 'f0-01-document', 'questions can name their directions');
+  ok(typeof gate2.questions[0] === 'object' && gate2.questions[0].directions[0] === 'f0-01-document' && gate2.questions[1].question === 'Phone authoring?', 'questions can name their directions and normalize plain strings');
   W('stages/gates/gate-2.feedback.json', { format: 1, gate: 'gate-2', submitted: true, notes: [
     { id: 'n1', about: { direction: 'f0-01-document', frame: 'f0-01-document-s01-1', part: 'p1' }, text: 'love it' },
     { id: 'n2', about: { direction: 'f0-01-document', frame: 'f0-01-document-s02-1', part: 'p2', region: { x: 0.1, y: 0.1, w: 0.3, h: 0.2 } }, kind: 'remove', text: '' },
@@ -407,19 +437,58 @@ try {
   W('lab.json', labJson);
   tool('rubrics.mjs');
 
+  // ---------------------------------------------------------------- Tier 1 decisions (offline --mock)
+  section('Tier 1 decisions (offline mock): decide, screen-gate, triage, taste screen');
+  {
+    const stOff = JSON.parse(tool('decide.mjs', 'status', '--json').stdout);
+    ok(stOff.enabled === false && stOff.mode === 'shadow', 'decide.mjs status reports disabled shadow defaults');
+    const dt = JSON.parse(tool('decide.mjs', 'test', '--mock', '--json').stdout);
+    ok(dt.mock === true && dt.answers?.has_clutter?.type === 'noul' && dt.answers?.verdict?.choice && typeof dt.answers.verdict.margin === 'number', 'decide.mjs test --mock returns normalized answers');
+    const sgOff = tool('screen-gate.mjs', 'stages/F2/f0-01-document').stdout;
+    ok(/disabled|skipped/i.test(sgOff) && !has('stages/F2/f0-01-document/screen-gate.json'), 'screen-gate.mjs skips cleanly when decisions are disabled');
+    tool('screen-gate.mjs', 'stages/F2/f0-01-document', '--mock', '--box');
+    const sg = R('stages/F2/f0-01-document/screen-gate.json');
+    ok(sg.mode === 'shadow' && sg.screens?.length === 3 && has('stages/F2/f0-01-document/screen-gate.md') && sg.routing, 'screen-gate --mock --box writes screen-gate.json and screen-gate.md');
+    W('stages/F2/f0-01-document/interrogate/merged.json', { direction: 'f0-01-document', findings: [{ id: 'm1', status: 'reproduced', severity: 'high', rule: 'spec 1.1', viewport: 'desktop', steps: ['open #home'], saw: 'broken', should: 'work' }], dismissed: [] });
+    tool('screen-gate.mjs', 'compare', 'stages/F2/f0-01-document');
+    ok(has('stages/F2/f0-01-document/screen-gate-compare.json'), 'screen-gate compare calibrates against interrogate/merged.json and walks');
+    // Advisory triage: writes triage.json/.md and never touches verdicts.json.
+    const prevVerdicts = readFileSync(join(LAB, 'stages/gates/gate-2.verdicts.json'), 'utf8');
+    tool('triage.mjs', 'gate-2', '--mock');
+    const tri = R('stages/gates/gate-2.triage.json');
+    ok(tri.advisory === true && tri.notes?.length >= 1 && has('stages/gates/gate-2.triage.md') && readFileSync(join(LAB, 'stages/gates/gate-2.verdicts.json'), 'utf8') === prevVerdicts, 'triage.mjs writes advisory D31 levels/verdicts without overwriting verdicts.json');
+    // Full-frame visual taste pre-screen (both stage-level and direct direction dir).
+    tool('taste.mjs', 'screen', 'F1', '--mock');
+    const ts = R('stages/F1/f0-01-document/taste-screen.json');
+    ok(ts.frames?.length === 6 && ts.advisory === true, 'taste.mjs screen --mock scans 100% of captured frames');
+    tool('taste.mjs', 'screen', 'stages/F1/f0-01-document', '--mock');
+    const tsDir = R('stages/F1/f0-01-document/taste-screen.json');
+    ok(tsDir.direction === 'f0-01-document' && tsDir.frames?.length === 6, 'taste.mjs screen <dir> --mock works on a single direction directory (e.g. F3 r<N>)');
+    // check.mjs warns (non-blocking) when decisions.enabled is true, and clears once decide.mjs status writes status.json (no secrets).
+    const decCfg = R('lab.json');
+    W('lab.json', { ...decCfg, decisions: { ...(decCfg.decisions ?? {}), enabled: true, mode: 'shadow' } });
+    const decCheck = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { allowFail: true }).stdout);
+    ok(decCheck.setup.some((x) => x.warning && /decisions/i.test(x.what)), 'check.mjs surfaces non-blocking advisory status when decisions are enabled');
+    const stJson = R('stages/decisions/status.json');
+    ok(has('stages/decisions/status.json') && !JSON.stringify(stJson).includes('token_value') && 'auth' in stJson, 'decide.mjs status writes stages/decisions/status.json with sources only');
+    W('lab.json', decCfg);
+  }
+
   // ---------------------------------------------------------------- jobs
   section('jobs.mjs: every task');
   W('stages/gates/gate-3.json', { gate: 'gate-3', submitted: true, note: '', kept: [], nudged: F2.map((id) => ({ id, note: '' })), scrapped: [], picks: [], answers: [] });
   W('stages/gates/gate-3.mixes.json', [{ id: 'mix-01-document', base: 'f0-01-document', thesis: 't', stance: 'confirm big rooms' }]);
   W('stages/gates/gate-1.grafts.json', { 'f0-01-document': [{ from: 'f0-02-canvas', part: 'map', where: 'S1' }] });
+  W('stages/F2/f0-03-table/interrogate/merged.json', { direction: 'f0-03-table', findings: [{ id: 'm1', status: 'reproduced', severity: 'med', rule: 'spec 1.2', viewport: 'desktop', steps: ['open #home'], saw: 'x', should: 'y' }], dismissed: [] });
   const cases = [
     ['scout', []], ['calibrate', []], ['generate-F0', []],
     ['judge', ['stages/F0/council']], ['deliberate', ['stages/F0/council']], ['chair', ['stages/F0/council', '--keep', '2']],
     ['subtract', ['F0', 'gate-1']], ['build', ['F1', 'gate-1']],
     ['walks', ['F2']], ['walks', ['F2', '--viewports', 'phone', '--scenarios', '1,3']],
-    ['interrogate', ['F2']], ['reproduce', ['F2']], ['graft', ['F2', 'gate-1', '--from', 'F0']],
+    ['interrogate', ['F2']], ['reproduce', ['F2']], ['fix-defects', ['F2']], ['graft', ['F2', 'gate-1', '--from', 'F0']],
     ['combine', ['F2', 'F2-mix', 'gate-3']], ['matrix', ['F2', 'stages/F2/council']], ['best-of', ['F2', 'stages/F2/council', '--base', 'f0-01-document']],
     ['port', ['f0-01-document', '--from', 'F2']], ['polish', ['f0-01-document', '--round', '1', '--council', 'stages/F2/council']],
+    ['handoff', ['f0-01-document', '--from', 'F2']],
     ['judge', ['stages/F0/council', '--family', 'codex']], ['judge', ['stages/F0/council', '--family', 'gemini']],
   ];
   const prompts = new Set(readdirSync(join(LAB, 'prompts')));
@@ -444,7 +513,7 @@ try {
       tool('jobs.mjs', task, ...args);
       for (const f of readdirSync(join(LAB, 'stages/runs')).filter((f) => f.includes('.claude-'))) all.push(R(`stages/runs/${f}`));
     }
-    const roles = { 'judge.md': 'judge', 'chair.md': 'judge', 'deliberate.md': 'judge', 'calibrate.md': 'judge', 'walker.md': 'walker', 'interrogate.md': 'walker', 'reproduce.md': 'walker', 'generate-F0.md': 'builder', 'build-F1.md': 'builder', 'build-F3.md': 'builder', 'polish-F3.md': 'builder', 'build-best-of.md': 'builder' };
+    const roles = { 'judge.md': 'judge', 'chair.md': 'judge', 'deliberate.md': 'judge', 'calibrate.md': 'judge', 'walker.md': 'walker', 'interrogate.md': 'walker', 'reproduce.md': 'walker', 'generate-F0.md': 'builder', 'build-F1.md': 'builder', 'build-F3.md': 'builder', 'polish-F3.md': 'builder', 'build-best-of.md': 'builder', 'fix-defects.md': 'builder', 'handoff.md': 'builder' };
     const tasks = all.flatMap((r) => r.tasks);
     const wrong = tasks.filter((t) => roles[t.prompt_file] && t.agent !== roles[t.prompt_file]).map((t) => `${t.prompt_file}→${t.agent}`);
     ok(all.every((r) => r.agent_prefix === 'design-lab') && !wrong.length && tasks.filter((t) => t.prompt_file === 'scout.md').every((t) => !t.agent),
@@ -468,6 +537,17 @@ try {
   tool('jobs.mjs', 'walks', 'F2');
   const walkTasks = readdirSync(join(LAB, 'stages/runs')).flatMap((f) => R(`stages/runs/${f}`).tasks ?? []);
   ok(walkTasks.length === 2 * 2 * 4, `walks cover every scenario at every viewport (${walkTasks.length} tasks)`);
+  // Tier 0 QA fail-fast: non-empty qa.json skips walks unless --force is passed.
+  W('stages/F2/f0-03-table/captures/qa.json', [{ id: 'f0-03-table-s01-1', kind: 'overflow', axis: 'page', by_px: 20 }]);
+  const qaSkipped = jobsOf('walks', 'F2');
+  const qaForced = jobsOf('walks', 'F2', '--force');
+  ok(qaSkipped.claude.length === 8 && qaSkipped.claude.every((t) => t.values.DIRECTION_ID === 'f0-01-document') && qaForced.claude.length === 16, 'walks skips prototypes with qa.json entries unless --force is passed');
+  W('stages/F2/f0-03-table/captures/qa.json', []);
+  // Tier 1 --funnel: reads screen-gate.json, walks hero + flagged + unscreened scenarios + audit sample.
+  W('stages/F2/f0-01-document/screen-gate.json', { mode: 'gate', routing: { s01: 'pass', s02: 'uncertain_or_split', s03: 'pass' } });
+  const fun = jobsOf('walks', 'F2', '--funnel');
+  const docFun = fun.claude.filter((t) => t.values.DIRECTION_ID === 'f0-01-document');
+  ok(docFun.length < 8 && docFun.some((t) => t.values.SCENARIO === 2) && docFun.some((t) => t.values.SCENARIO === 4), `walks --funnel trims clear-pass scenarios while keeping flagged and unscreened ones (${docFun.length} of 8)`);
   ok(R('stages/F1/f0-01-document/builder.json').family === 'claude' && R('stages/F1/f0-03-table/builder.json').family === 'codex', 'F1 builders take turns across families');
 
   // ---------------------------------------------------------------- family-batch on fake CLIs
@@ -543,9 +623,18 @@ try {
   ok(!denied({ tool_name: 'Read', tool_input: { file_path: REPO + '/README.md' } }) && !denied({ tool_name: 'mcp__Claude_Browser__navigate', tool_input: {} }), 'the guard leaves the orchestrator alone');
   ok(denied(agentCall('Read', { file_path: REPO + '/README.md' })) && denied(agentCall('Glob', { pattern: REPO + '/**/*.md' })) && denied(agentCall('Grep', { pattern: 'x', path: '..' })), 'the guard refuses a lab agent\'s reads outside the lab');
   ok(!denied(agentCall('Read', { file_path: 'brief/spec.md' })) && !denied(agentCall('Grep', { pattern: 'x' })) && !denied(agentCall('Write', { file_path: REAL + '/stages/F0/x/thesis.md' })), 'the guard allows reads and writes inside the lab');
-  ok(denied(agentCall('Write', { file_path: join(tmpdir(), 'scratch.js') })) && denied(agentCall('Edit', { file_path: REAL + '/taste.md' })) && denied(agentCall('Write', { file_path: REAL + '/brief/spec.md' })), 'the guard refuses writes outside the lab and to orchestrator files');
+  ok(denied(agentCall('Write', { file_path: join(tmpdir(), 'scratch.js') })) && denied(agentCall('Edit', { file_path: REAL + '/taste.md' })) && denied(agentCall('Write', { file_path: REAL + '/brief/spec.md' })) && denied(agentCall('Write', { file_path: REAL + '/board/app/index.html' })) && denied(agentCall('Write', { file_path: REAL + '/board/gates/gate-1/gate.json' })), 'the guard refuses writes outside the lab, to orchestrator files and anywhere under board/');
   ok(denied(agentCall('mcp__Claude_Browser__navigate', {})) && denied(agentCall('mcp__claude-in-chrome__computer', {})) && !denied(agentCall('mcp__3689852d__search_screens', {})), 'the guard refuses shared browser tools, not other MCP tools');
   ok(denied(agentCall('Bash', { command: 'cat > /tmp/x.js <<EOF' })) && denied(agentCall('Bash', { command: 'ls ../../' })) && !denied(agentCall('Bash', { command: `node ${REAL}/tools/walker.mjs start s1 "file://${REAL}/stages/F2/x/app/index.html#s01-start" desktop stages/F2/x/walks/shots/s1` })), 'the guard reads Bash commands for paths outside the lab');
+  ok(denied(agentCall('Bash', { command: 'security find-generic-password -s JEV_TOKEN -w' }))
+    && denied(agentCall('Bash', { command: 'node tools/decide.mjs test' }))
+    && denied(agentCall('Bash', { command: 'node tools/screen-gate.mjs F2' }))
+    && denied(agentCall('Bash', { command: 'node tools/triage.mjs gate-1' }))
+    && denied(agentCall('Bash', { command: 'node tools/taste.mjs screen F2' }))
+    && denied(agentCall('Bash', { command: 'node tools/taste.mjs --mock screen F2' }))
+    && !denied(agentCall('Bash', { command: 'cat tools/decide.mjs' }))
+    && !denied({ tool_name: 'Bash', tool_input: { command: 'node tools/decide.mjs status' } }),
+    'the guard blocks Keychain and orchestrator-only decision scripts (including flag-first taste screen) while allowing reads and orchestrator runs');
   const agy = (mode, name, args) => { const r = spawnSync(process.execPath, ['agy-guard.mjs'], { cwd: join(LAB, '.agents'), env: { ...env, DESIGN_LAB_MODE: mode }, encoding: 'utf8', input: JSON.stringify({ hookEventName: 'PreToolUse', cwd: REAL, toolCall: { name, args } }) }); return JSON.parse(r.stdout).decision; };
   ok(R('.agents/hooks.json')['lab-isolation-guard']?.PreToolUse?.[0]?.hooks?.[0]?.command === 'node ./agy-guard.mjs'
     && agy('work', 'write_file', { Path: join(tmpdir(), 'x.txt'), Content: 'x' }) === 'deny'

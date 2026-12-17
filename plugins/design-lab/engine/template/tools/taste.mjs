@@ -7,6 +7,9 @@
 //   node tools/taste.mjs import              copy every other lab's exemplars and picks from the library
 //   node tools/taste.mjs calibration [--max 12]
 //                                            calibrate from the owner's past picks instead of new pairs
+//   node tools/taste.mjs screen <stage|dir> [--only id,id] [--providers auto|jev|gemini|both] [--mock]
+//                                            advisory System 1 pre-screen of 100% light-theme frames against
+//                                            exemplars and taste.md Patterns (writes <dir>/taste-screen.json)
 //
 // Taste lives in the things the owner judged, not in a description of it. taste.md keeps the owner's
 // words; this keeps what those words were about: the screen, the part, and whether the owner kept it
@@ -18,11 +21,16 @@
 import { copyFileSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
-import { CONFIG, LAB, ensureDir, readJson, shuffle, writeJson } from './lib.mjs';
+import { CONFIG, LAB, ensureDir, readJson, rel, shuffle, writeJson } from './lib.mjs';
+import { decide, getDecisionsConfig, isMockMode, mapLimit } from './decide.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, dflt = null) => { const i = argv.indexOf(name); if (i < 0) return dflt; const v = argv[i + 1]; argv.splice(i, 2); return v; };
+const hasFlag = (name) => { const i = argv.indexOf(name); if (i < 0) return false; argv.splice(i, 1); return true; };
 const max = Number(flag('--max', '12'));
+const onlyFlag = flag('--only');
+const providersFlag = flag('--providers');
+const mockFlag = hasFlag('--mock');
 const [cmd, gateId] = argv;
 const L = (p) => join(LAB, p);
 const TASTE = ensureDir(L('taste'));
@@ -168,7 +176,214 @@ if (cmd === 'record') {
   writeJson(join(pack, 'pairs.json'), packPairs);
   writeJson(L('stages/gates/calibration.json'), { gate: 'calibration', submitted: true, source: 'taste library', note: '', kept: [], nudged: [], scrapped: [], picks: ownerPicks });
   console.log(`calibration from the library: ${pairs.length} pairs with the owner's earlier picks. Next: node tools/jobs.mjs calibrate`);
+} else if (cmd === 'screen') {
+  const targetArg = gateId;
+  if (!targetArg) throw new Error('usage: taste.mjs screen <stage|dir> [--only id,id] [--providers auto|jev|gemini|both] [--mock]');
+  const cfg = getDecisionsConfig();
+  const useMock = isMockMode(mockFlag);
+  if (!cfg.enabled && !providersFlag && !useMock) {
+    console.log('taste screen: skipped (lab.json "decisions.enabled" is false; set decisions.enabled=true or pass --providers / --mock to run).');
+    process.exit(0);
+  }
+  const directDir = resolve(targetArg);
+  const directLabDir = L(targetArg);
+  let targets = [];
+  if (existsSync(join(directDir, 'captures/manifest.json'))) {
+    targets = [{ id: basename(directDir), dir: directDir }];
+  } else if (existsSync(join(directLabDir, 'captures/manifest.json'))) {
+    targets = [{ id: basename(directLabDir), dir: directLabDir }];
+  } else {
+    const stageDir = L(`stages/${targetArg}`);
+    if (!existsSync(stageDir)) throw new Error(`No stage or captured direction folder at ${targetArg}.`);
+    const only = onlyFlag ? new Set(onlyFlag.split(',').filter(Boolean)) : null;
+    targets = readdirSync(stageDir)
+      .filter((d) => !d.startsWith('council') && existsSync(join(stageDir, d, 'captures/manifest.json')) && (!only || only.has(d)))
+      .sort()
+      .map((d) => ({ id: d, dir: join(stageDir, d) }));
+  }
+  if (!targets.length) throw new Error(`No captured directions found for ${targetArg}.`);
+
+  const pickExemplars = (list, verdicts, limit = 2) => {
+    const valid = list
+      .filter((e) => verdicts.includes(e.verdict) && e.image && existsSync(L(e.image)))
+      .sort((a, b) => Number(Boolean(b.part)) - Number(Boolean(a.part)));
+    const out = [];
+    const seen = new Set();
+    for (const e of valid) {
+      if (seen.has(e.image)) continue;
+      seen.add(e.image);
+      out.push(e);
+      if (out.length >= limit) break;
+    }
+    return out;
+  };
+
+  const extractPatterns = (md) => {
+    const out = [];
+    const seen = new Set();
+    let inPatterns = false;
+    for (const rawLine of md.split('\n')) {
+      const line = rawLine.trim();
+      if (/^(?:#{2,4}\s+patterns\b|\*\*patterns:?\*\*|patterns:)/i.test(line)) { inPatterns = true; continue; }
+      if (!inPatterns) continue;
+      if (/^#{1,6}\s+/.test(line) || /^---+$/.test(line)) { inPatterns = false; continue; }
+      const m = line.match(/^[-*•]\s+(.+)/);
+      if (m) {
+        const text = m[1].trim();
+        const key = text.toLowerCase();
+        if (text && !seen.has(key)) { seen.add(key); out.push(text); }
+      }
+    }
+    return out.slice(0, 12);
+  };
+
+  const ownEx = load(EX, []);
+  const libEx = load(join(TASTE, 'library/exemplars.json'), []);
+  const keptEx = (pickExemplars(ownEx, ['kept', 'picked'], 2).length ? pickExemplars(ownEx, ['kept', 'picked'], 2) : pickExemplars(libEx, ['kept', 'picked'], 2))
+    .map((e, i) => ({ key: `ex_keep_${i + 1}`, ...e }));
+  const droppedEx = (pickExemplars(ownEx, ['dropped', 'scrapped', 'passed'], 2).length ? pickExemplars(ownEx, ['dropped', 'scrapped', 'passed'], 2) : pickExemplars(libEx, ['dropped', 'scrapped', 'passed'], 2))
+    .map((e, i) => ({ key: `ex_drop_${i + 1}`, ...e }));
+  const patterns = existsSync(L('taste.md')) ? extractPatterns(readFileSync(L('taste.md'), 'utf8')) : [];
+  const patternIds = patterns.map((text, i) => ({ id: `pattern_${String(i + 1).padStart(2, '0')}`, text }));
+
+  const keepDesc = keptEx.length
+    ? `Matches the owner's kept taste exemplars (${keptEx.map((e) => e.key).join(', ')}) and respects their stated preferences.`
+    : 'Clean, direct, restrained UI aligned with the owner\'s stated preferences.';
+  const dropDesc = droppedEx.length
+    ? `Repeats patterns the owner let go or dropped (${droppedEx.map((e) => e.key).join(', ')}) or contradicts their stated preferences.`
+    : 'Drifts into clutter, unnecessary text, or patterns the owner asked to avoid.';
+
+  const questions = {
+    taste_alignment: {
+      type: 'choice',
+      instructions: 'Compare `screen` against the owner\'s kept/dropped examples and stated taste patterns. Would this owner likely KEEP or DROP the design shown in `screen`?',
+      criteria: {
+        keep: keptEx.length ? { description: keepDesc, example: keptEx[0].key } : keepDesc,
+        drop: droppedEx.length ? { description: dropDesc, example: droppedEx[0].key } : dropDesc,
+      },
+    },
+    likely_taste_drift: {
+      type: 'noul',
+      instructions: 'Does `screen` visibly drift away from the owner\'s kept exemplars or contradict any of the owner\'s stated taste patterns?',
+      criteria: {
+        true: 'Shows patterns the owner rejected or visibly contradicts the owner\'s taste patterns.',
+        false: 'Aligns with the owner\'s kept taste and stated patterns.',
+      },
+    },
+    ...Object.fromEntries(patternIds.map(({ id, text }) => [id, {
+      type: 'noul',
+      instructions: `Owner taste pattern: "${text}". Does \`screen\` violate or contradict this preference?`,
+      criteria: {
+        true: 'The screen visibly violates or drifts against this owner preference.',
+        false: 'The screen respects this preference or the preference does not apply here.',
+      },
+    }])),
+  };
+
+  const providers = providersFlag ?? cfg.providers ?? 'auto';
+  const thresholds = cfg.thresholds;
+  const r3 = (n) => Number(Number(n).toFixed(3));
+
+  for (const { id: dirId, dir } of targets) {
+    const manifest = readJson(join(dir, 'captures/manifest.json'));
+    const light = manifest.filter((c) => c.theme !== 'dark');
+    const frames = light.length ? light : manifest;
+    const usedProviders = new Set();
+
+    const scanned = await mapLimit(frames, 3, async (frame) => {
+      const images = {
+        candidate: L(frame.file),
+        ...Object.fromEntries(keptEx.map((e) => [e.key, L(e.image)])),
+        ...Object.fromEntries(droppedEx.map((e) => [e.key, L(e.image)])),
+      };
+      const state = {
+        screen: 'candidate',
+        ...(keptEx.length ? { kept_examples: keptEx.map((e) => ({ image: e.key, part: e.part ?? null, words: e.words ?? '' })) } : {}),
+        ...(droppedEx.length ? { dropped_examples: droppedEx.map((e) => ({ image: e.key, part: e.part ?? null, words: e.words ?? '' })) } : {}),
+        ...(patterns.length ? { owner_taste_patterns: patterns } : {}),
+      };
+      try {
+        const res = await decide({ state, questions, images, providers, mock: useMock, maxSide: 1024 });
+        res.providers.forEach((p) => usedProviders.add(p));
+        const a = res.answers;
+        const align = a.taste_alignment;
+        const p_drop = r3(align?.probabilities?.drop ?? 0);
+        const drift_p = r3(a.likely_taste_drift?.avg_p ?? 0);
+        const pattern_hits = patternIds
+          .map(({ id, text }) => ({ id, pattern: text, p: r3(a[id]?.avg_p ?? 0), split: r3(a[id]?.split ?? 0), providers_agree: a[id]?.providers_agree ?? true }))
+          .filter((h) => h.p >= thresholds.uncertain_low)
+          .sort((x, y) => y.p - x.p);
+        const max_pattern_p = pattern_hits[0]?.p ?? 0;
+        const risk_score = r3(Math.max(p_drop, drift_p, max_pattern_p));
+        const flagged = p_drop >= 0.50 || drift_p >= thresholds.uncertain_low || pattern_hits.length > 0;
+        return {
+          id: frame.id,
+          file: frame.file,
+          viewport: frame.viewport ?? 'desktop',
+          risk_score,
+          flagged,
+          taste_alignment: align?.choice ?? null,
+          p_drop,
+          drift_p,
+          providers_agree: (align?.providers_agree !== false) && (a.likely_taste_drift?.providers_agree !== false),
+          pattern_hits,
+          latencyMs: res.latencyMs,
+        };
+      } catch (err) {
+        return {
+          id: frame.id,
+          file: frame.file,
+          viewport: frame.viewport ?? 'desktop',
+          risk_score: 0.5,
+          flagged: true,
+          taste_alignment: null,
+          p_drop: 0,
+          drift_p: 0,
+          providers_agree: false,
+          pattern_hits: [],
+          latencyMs: 0,
+          error: err.message,
+        };
+      }
+    });
+
+    scanned.sort((a, b) => b.risk_score - a.risk_score || a.id.localeCompare(b.id));
+    const flagged = scanned.filter((f) => f.flagged);
+    const patternHitCounts = {};
+    for (const f of scanned) {
+      for (const h of f.pattern_hits) patternHitCounts[h.pattern] = (patternHitCounts[h.pattern] ?? 0) + 1;
+    }
+    const totalLatency = scanned.reduce((s, f) => s + (f.latencyMs ?? 0), 0);
+    const report = {
+      direction: dirId,
+      target: targetArg,
+      stage: targetArg,
+      advisory: true,
+      mock: useMock,
+      providers: [...usedProviders],
+      generated_at: new Date().toISOString(),
+      exemplars_used: {
+        kept: keptEx.map((e) => ({ key: e.key, image: e.image, part: e.part ?? null, words: e.words ?? '' })),
+        dropped: droppedEx.map((e) => ({ key: e.key, image: e.image, part: e.part ?? null, words: e.words ?? '' })),
+      },
+      patterns_checked: patterns,
+      summary: {
+        frames_scanned: scanned.length,
+        flagged_count: flagged.length,
+        high_risk_count: scanned.filter((f) => f.risk_score >= thresholds.fail).length,
+        error_count: scanned.filter((f) => f.error).length,
+        pattern_hit_counts: patternHitCounts,
+        total_latency_ms: totalLatency,
+        avg_latency_ms: Math.round(totalLatency / (scanned.length || 1)),
+      },
+      flagged,
+      frames: scanned,
+    };
+    const outPath = join(dir, 'taste-screen.json');
+    writeJson(outPath, report);
+    console.log(`taste screen ${rel(dir)}: ${scanned.length} frames scanned, ${flagged.length} flagged (${report.summary.high_risk_count} high-risk), ${keptEx.length} kept / ${droppedEx.length} dropped exemplars, ${patterns.length} pattern(s) -> ${rel(outPath)}`);
+  }
 } else {
-  console.error('usage: taste.mjs record <gateId> | index | export | import | calibration [--max N]');
+  console.error('usage: taste.mjs record <gateId> | index | export | import | calibration [--max N] | screen <stage|dir> [--only id,id] [--providers auto|jev|gemini|both] [--mock]');
   process.exit(2);
 }

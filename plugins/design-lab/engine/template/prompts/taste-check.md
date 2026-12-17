@@ -22,7 +22,11 @@ it against the owner's own words and judgements.
 5. The notes about this direction at past gates: in each `LAB/stages/gates/gate-*.json`, the
    entry whose `id` is `DIRECTION_ID` (in `kept`, `nudged` or `scrapped`), its `parts` entries,
    and the overall `note`. Notes about other directions matter too when they state a pattern.
-6. The direction itself: `DIR/meta.json`, every PNG in `DIR/captures/` (light theme first), and
+6. `DIR/taste-screen.json`, if it exists. Read it first as a pointer to which frames across 100%
+   of captures triggered visual exemplar or pattern hits, then open those frames and still verify
+   every hit against the owner's verbatim `taste.md` and `taste/` images. It is a pointer, not a
+   verdict: never invent taste, and still check the rest of the captures.
+7. The direction itself: `DIR/meta.json`, every PNG in `DIR/captures/` (light theme first), and
    at F2 and later the prototype source in `DIR/app/` when you need to see how something works.
 
 ## What counts

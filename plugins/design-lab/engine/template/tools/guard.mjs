@@ -9,7 +9,10 @@
 //   - shared-browser and desktop tools (the browser pane, Chrome, Playwright MCP, computer use);
 //   - Read, Glob, Grep and the like on a path outside the lab;
 //   - Write, Edit and NotebookEdit outside the lab, or on a file only the orchestrator may change;
-//   - Bash commands that name a path outside the lab in the home folder or a temp folder.
+//   - Bash commands that name a path outside the lab in the home folder or a temp folder;
+//   - Bash commands that call the macOS Keychain (security find-generic-password and the like) or
+//     run an orchestrator-only decision script (tools/decide.mjs, screen-gate.mjs, triage.mjs,
+//     taste.mjs screen), which call outside model APIs.
 // Reads may also reach the paths in lab.json "guard.read_allow" and "design_system.source", and
 // "guard.enabled": false turns the guard off (it's read on every call, so no restart is needed).
 // The Bash check reads the command's words, so it is a backstop, not a sandbox.
@@ -22,7 +25,19 @@ import { fileURLToPath } from 'node:url';
 
 const LAB = realOr(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 // Files only the orchestrator changes (AGENTS.md "Where you write").
-const PROTECTED = ['brief', 'taste.md', 'taste', 'lab.json', 'prompts', 'seats', 'rubrics', 'tools', 'workflows', 'lenses.json', 'AGENTS.md', 'CLAUDE.md', 'RUNBOOK.md', 'PROCESS.md', '.claude', '.engine.json', 'board/index.html'];
+const PROTECTED = ['brief', 'taste.md', 'taste', 'lab.json', 'prompts', 'seats', 'rubrics', 'tools', 'workflows', 'lenses.json', 'AGENTS.md', 'CLAUDE.md', 'RUNBOOK.md', 'PROCESS.md', '.claude', '.engine.json', 'board'];
+// macOS Keychain CLI reads (and other secret-touching subcommands). Lab agents never touch the
+// Keychain: the orchestrator alone holds the decision-provider keys.
+const KEYCHAIN = /(^|[\s;|&(`$'"\/])security\s+(find-generic-password|find-internet-password|find-certificate|find-identity|find-key|dump-keychain|export|unlock-keychain|add-generic-password|add-internet-password|delete-generic-password|delete-internet-password|set-keychain-settings|default-keychain|list-keychains)\b/;
+// Orchestrator-only scripts that call outside decision APIs. Matched when run (by node, bun or
+// deno, or directly as ./tools/x.mjs), so reading the file with cat or grep still works.
+const RUN = String.raw`(?:\b(?:node|bun|deno)\b[^;|&\n]*?|(?:^|[;|&\n(\x60]\s*)(?:\.\/)?)[\w./-]*?`;
+const DECISION_SCRIPTS = [
+  [new RegExp(`${RUN}\\bdecide\\.mjs\\b`), 'tools/decide.mjs'],
+  [new RegExp(`${RUN}\\bscreen-gate\\.mjs\\b`), 'tools/screen-gate.mjs'],
+  [new RegExp(`${RUN}\\btriage\\.mjs\\b`), 'tools/triage.mjs'],
+  [new RegExp(`${RUN}\\btaste\\.mjs\\b[^;|&\\n]*\\bscreen\\b`), 'tools/taste.mjs screen'],
+];
 const SHARED_BROWSER = /^mcp__(Claude_Browser|claude-in-chrome|computer-use|playwright|remote-devices)__|^mcp__plugin_[^_]*chrome-devtools|^mcp__.*(browser|chrome|puppeteer|computer)/i;
 const READS = { Read: 'file_path', Glob: 'path', Grep: 'path', LS: 'path', NotebookRead: 'notebook_path' };
 const WRITES = { Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' };
@@ -73,6 +88,13 @@ export function decide(input) {
   }
   if (tool === 'Bash') {
     const cmd = String(args.command ?? '');
+    if (KEYCHAIN.test(cmd)) {
+      return 'This command calls the macOS Keychain (security …). Lab agents never read or change the Keychain; only the orchestrator holds provider keys.';
+    }
+    const script = DECISION_SCRIPTS.find(([re]) => re.test(cmd));
+    if (script) {
+      return `This command runs ${script[1]}, an orchestrator-only decision script that calls outside model APIs. Lab agents never run it; do the work your prompt names and return your output.`;
+    }
     const home = realOr(homedir());
     const temps = [tmpdir(), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders', input.scratchpad_dir].filter(Boolean).map(realOr);
     // Words that are paths: absolute, home-relative, or climbing out with `..`. Splitting on `=`

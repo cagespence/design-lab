@@ -44,6 +44,11 @@ Rules:
   isn't written.
 - Take a shot at every dead end, at anything that confuses you, and at the moment you reach the
   goal or give up.
+- **Dead clicks.** `walker.mjs` prints `"Nothing on screen changed."` when an action changes
+  nothing on screen, and warns after 3 unchanged actions in a row. Treat a dead click on a control
+  that should act as a concrete defect, take a shot, and record it in `dead_ends`. Try one
+  reasonable alternative if the person would, then stop thrashing—never keep clicking the same
+  unresponsive control.
 - Give up after 25 actions, or sooner when you are truly stuck. The person would stop too.
 - If the screen says this task is done somewhere else (another viewport or surface), stop there.
   That does not meet the success condition. Say what the screen told you in `notes`.

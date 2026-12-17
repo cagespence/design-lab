@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { ADAPTERS, CONFIG, FAMILIES, LAB, OTHER_FAMILIES, REFS, SAMPLE_DATA, TRACK, TRACK_NAME, TRACKS, activeLenses, heroScenarios, playwright, readJson, scenarios } from './lib.mjs';
+import { ADAPTERS, CONFIG, DECISIONS, FAMILIES, LAB, OTHER_FAMILIES, REFS, SAMPLE_DATA, TRACK, TRACK_NAME, TRACKS, activeLenses, heroScenarios, playwright, readJson, scenarios } from './lib.mjs';
 
 const asJson = process.argv.includes('--json');
 const L = (p) => join(LAB, p);
@@ -76,6 +76,13 @@ for (const name of OTHER_FAMILIES) {
 }
 warn(OTHER_FAMILIES.length > 0, `a second model family is on (on: ${Object.keys(FAMILIES).join(', ')})`, 'With Claude alone, councils can\'t measure own-family preference. Turn on codex, gemini or another CLI in lab.json "families" if you have one.');
 if ((CONFIG.references?.source ?? 'web') === 'mobbin') warn(CONFIG.references?.collection_id, 'a Mobbin collection id is set', 'Create a collection with the Mobbin create_collection tool and save its id in lab.json references.collection_id.');
+if (CONFIG.decisions?.enabled) {
+  const mode = DECISIONS.mode ?? 'shadow';
+  const validMode = ['shadow', 'gate'].includes(mode);
+  const statusDoc = has('stages/decisions/status.json') ? (() => { try { return readJson(L('stages/decisions/status.json')); } catch { return null; } })() : null;
+  const checked = Boolean((statusDoc?.available_providers ?? []).length || process.env.JEV_TOKEN || process.env.TYPESAFE_API_KEY || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+  warn(validMode && checked, `decisions enabled (mode: ${mode}, providers: ${DECISIONS.providers ?? 'auto'})`, validMode ? 'Run `node tools/decide.mjs status` to verify provider credentials (env or Keychain).' : 'Set lab.json decisions.mode to "shadow" or "gate" (start in "shadow" until calibrated).');
+}
 
 // ---- Progress ----
 const lenses = activeLenses();
@@ -118,7 +125,7 @@ const steps = [
   { id: 'F3 design system', section: '8', done: has('stages/F3/ds/README.md'), next: 'copy lab.json design_system.source into stages/F3/ds/, or let the port build one' },
   { id: 'F3 port', section: '8', done: f3dirs.some((d) => has(`stages/F3/${d}/r0/captures/manifest.json`)), next: 'node tools/jobs.mjs port <id> --from F2' },
   { id: 'F3 rivals', section: '8', done: dirs('stages/F3/rivals').length > 0, next: 'node tools/rivals.mjs' },
-  { id: 'gate 4', section: '8', done: !!gate('gate-4'), next: 'polish rounds until scores flatten, then pack stages/F3/final and gate-4' },
+  { id: 'gate 4', section: '8', done: !!gate('gate-4'), next: 'polish rounds (one per polish_levels entry), then pack stages/F3/final and gate-4' },
 ];
 const live = steps.filter((s) => !s.skip);
 const firstOpen = live.find((s) => !s.done);

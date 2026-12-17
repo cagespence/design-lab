@@ -22,6 +22,14 @@ frame (assume → confirm) → brief → scout references → calibrate judges �
 | F2 | Clickable prototypes in a neutral kit | Council, persona walks, interrogation, taste check |
 | F3 | Hi-fi in your design system, polished against rival products | Council, final gate |
 
+**Fail-fast eval funnel.** Checks layer from cheapest deterministic checks to human taste:
+- **Tier 0 (always on):** `capture.mjs` flags unlabeled controls, unreadable contrast and horizontal/clipped `overflow` in `qa.json`; `jobs.mjs walks` skips prototypes with unfixed `qa.json` (`--force` overrides); `walker.mjs` flags dead clicks and stuck loops.
+- **Tier 1 (opt-in, orchestrator-only):** `lab.json` `decisions.enabled: true` turns on fast System 1 decision tools (`decide.mjs`, `screen-gate.mjs`, `taste.mjs screen`, `triage.mjs`). They start in `shadow` mode by default—logging findings without blocking—so you calibrate agreement against councils and owner gates (`screen-gate.mjs compare`) before promoting `decisions.mode` to `gate`.
+- **Tier 2:** scoped persona walks, interrogation, taste check and blind multi-family councils.
+- **Tier 3:** the owner gate. Taste decides; nothing synthetic outvotes you.
+
+**Empirical reference scouting.** Scouts research decision-first across direct products, cross-domain tools, open-source UI primitives and WAI-ARIA patterns—measuring live pages with `shoot.mjs --measure` and synthesizing conventions, splits, outliers and gaps instead of browsing aimlessly.
+
 **Gates are where you decide.** The board shows your hero scenarios first, keeps defects apart from design problems, and only asks questions that need you. You keep, drop or nudge directions, keep or drop their parts, and write notes in your own words. Those notes and picks steer every build that follows.
 
 **Councils are blind and mixed.** Judges score artifacts labeled A, B, C… with no idea who made them. They're calibrated against your picks before the run. With several model families on, each council has seats from every family, and the board shows where they split and how much each family favors its own work.
@@ -49,7 +57,7 @@ Each lab is a plain folder with its own `CLAUDE.md`, `RUNBOOK.md`, tools and pro
 
 **Taste lives in the work.** Taste is hard to put into words, so the lab keeps it as judgements on real artifacts. These are the screens and parts you kept and dropped, with your words as captions. Builders look at them, and they carry into your next lab.
 
-**Implementation is a separate step.** The lab ends at a prototype that serves as the spec. Production code, accessibility audits and launch come after it.
+**Implementation is a separate step.** The lab ends at a prototype that serves as the spec, with an optional `<500-word` high-trust handoff (`node tools/jobs.mjs handoff <id> --from <stage>`) for a coding agent. Production code, accessibility audits and launch come after it.
 
 [PROCESS.md](../plugins/design-lab/engine/template/PROCESS.md) explains each part in depth, and what the first real run taught. [RUNBOOK.md](../plugins/design-lab/engine/template/RUNBOOK.md) is the orchestrator's step-by-step guide.
 
@@ -57,7 +65,7 @@ Each lab is a plain folder with its own `CLAUDE.md`, `RUNBOOK.md`, tools and pro
 
 | Path | What it is | Who changes it |
 |---|---|---|
-| `lab.json` | Name, track and entry point, viewports, hero scenarios, first-class surfaces, edge cases, model families, councils, stage sizes, guard | You and the orchestrator |
+| `lab.json` | Name, track and entry point, viewports, hero scenarios, first-class surfaces, edge cases, model families, councils, stage sizes, optional `decisions`, guard | You and the orchestrator |
 | `brief/` | The frame (problem, jobs, goals, non-goals, constraints, assumptions, changes), the system context, the spec with reading rules, the people and scenarios, and your decisions from gates | You and the orchestrator |
 | `taste.md` | Your notes from every gate, verbatim. Builders read it; judges never do | The orchestrator |
 | `taste/` | Your judgements as exemplars: the screens and parts you kept and let go, with your words. `taste/library/` holds those from your other labs | `tools/taste.mjs` |
@@ -91,6 +99,16 @@ The adapter notes at the top of `tools/lib.mjs` list the fields. Then check it w
 
 Work spreads across every family that's on. F0 lenses and F1 builders take turns, and judges sit on the family whose picks agreed with yours at calibration.
 
+## Decision models (optional)
+
+Fast System 1 decision checks (`screen-gate.mjs`, `taste.mjs screen`, `triage.mjs`) are off by default and need no extra packages. To turn them on in a lab:
+
+```json
+"decisions": { "enabled": true, "mode": "shadow", "providers": "auto" }
+```
+
+Provide `JEV_TOKEN` (TypeSafe Jev) and/or `GEMINI_API_KEY` (Gemini Decision 2) via environment variables or macOS Keychain (`security add-generic-password -a "$USER" -s "JEV_TOKEN" -w "..."`), then run `node tools/decide.mjs status` and `node tools/decide.mjs test`. Start in `shadow` mode and check `node tools/screen-gate.mjs compare <directionDir>` before switching `mode` to `"gate"`. `triage.mjs` is always advisory and never writes `verdicts.json`.
+
 ## Isolation
 
 A lab designs from first principles, so its agents must not see the product or each other's work in a shared browser, and must not leave files outside the lab. The prompts ask for this, and two things enforce it:
@@ -99,7 +117,8 @@ A lab designs from first principles, so its agents must not see the product or e
   - reads and writes outside the lab;
   - writes to the brief, taste, seats, prompts and tools;
   - the shared browser, Chrome and computer-use tools;
-  - Bash commands that name paths outside the lab.
+  - Bash commands that name paths outside the lab;
+  - macOS Keychain commands and the orchestrator-only decision scripts (`decide.mjs`, `screen-gate.mjs`, `triage.mjs`, `taste.mjs screen`).
 
   `lab.json` `guard` can allow extra read paths, or turn the guard off for one step. The guard loads only when Claude Code starts in the lab folder. Codex runs in its own sandbox. agy (the Gemini family) gets the same guard through the lab's `.agents/hooks.json`, and a judge there writes nothing.
 - **Agent types.** Judges, walkers and builders run as `design-lab:judge`, `design-lab:walker` and `design-lab:builder` (`plugins/design-lab/agents/`). Their frontmatter sets their tools and model:
@@ -139,6 +158,7 @@ node <plugin>/engine/bin/lab.mjs upgrade ~/my-checkout-lab
 
 ```
 .claude-plugin/marketplace.json      this repo as a plugin marketplace
+board-app/                           local gate board source (built into template/board/app/)
 plugins/design-lab/
   .claude-plugin/plugin.json
   skills/new|run|report/SKILL.md     intake, orchestrator, flow matrix and best-of

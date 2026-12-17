@@ -5,7 +5,8 @@
 //
 // Output: <dir>/captures/<id>.png, <dir>/captures/manifest.json, and <dir>/captures/qa.json: controls
 // with no label, or with a label too faint to read (a light label on a light button renders blank,
-// and judges score that as a broken flow).
+// and judges score that as a broken flow), and overflow (a page that scrolls sideways, text cut
+// off without an ellipsis, a box running past the right edge).
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -43,6 +44,48 @@ function findUnreadable(root) {
     const [a, b] = [lum(fg), lum(bgOf(el))];
     const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     if (ratio < 2) out.push({ kind: 'unreadable', text: text.slice(0, 40), contrast: Math.round(ratio * 100) / 100 });
+  }
+
+  // Overflow. Kept in this one function: Playwright sends it to the page on its own.
+  // Page: the frame (or the document) is wider than its box, so it scrolls sideways.
+  const rootEl = root ?? document.scrollingElement ?? document.documentElement;
+  if (rootEl.scrollWidth > rootEl.clientWidth + 2) out.push({ kind: 'overflow', axis: 'page', by_px: Math.round(rootEl.scrollWidth - rootEl.clientWidth) });
+  // Element: text cut off by a box that clips without an ellipsis, or a box that runs past the
+  // right edge. Intentional single-line ellipsis truncation, scroll containers (carousels, tables)
+  // and anything inside a clipping ancestor are left alone. At most 5 per frame.
+  const rootRight = root ? root.getBoundingClientRect().right : document.documentElement.clientWidth;
+  const shown = (el, cs) => { const b = el.getBoundingClientRect(); return b.width >= 2 && b.height >= 2 && cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.05; };
+  const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+  const contained = (el) => {
+    // A scroll container or a clipping box between el and the root: what sticks out is meant to.
+    for (let e = el.parentElement; e && e !== rootEl && e !== document.documentElement; e = e.parentElement) {
+      if (getComputedStyle(e).overflowX !== 'visible') return true;
+    }
+    return false;
+  };
+  const pastEdge = (el) => el.getBoundingClientRect().right > rootRight + 2;
+  let flagged = 0;
+  for (const el of scope.querySelectorAll('*')) {
+    if (flagged >= 5) break;
+    if (!(el instanceof HTMLElement) || el.closest('[aria-hidden="true"]')) continue;
+    if (['INPUT', 'TEXTAREA', 'SELECT', 'OPTION', 'SCRIPT', 'STYLE', 'TEMPLATE'].includes(el.tagName) || el.isContentEditable) continue;
+    const cs = getComputedStyle(el);
+    if (!shown(el, cs)) continue;
+    const text = (el.innerText || el.getAttribute('aria-label') || el.tagName.toLowerCase()).trim().replace(/\s+/g, ' ');
+    // Clipped text: overflow hidden/clip, no ellipsis, no line clamp, really wider than its box.
+    if (['hidden', 'clip'].includes(cs.overflowX) && cs.textOverflow !== 'ellipsis' && (cs.webkitLineClamp ?? 'none') === 'none'
+      && el.clientHeight >= 10 && el.scrollWidth > el.clientWidth + 4 && (ownText(el) || (el.children.length === 0 && el.innerText.trim()))) {
+      out.push({ kind: 'overflow', axis: 'element', text: text.slice(0, 40), by_px: Math.round(el.scrollWidth - el.clientWidth) });
+      flagged++;
+      continue;
+    }
+    // Past the right edge: report only the outermost box that sticks out, not each child of it.
+    if (cs.position !== 'fixed' && pastEdge(el) && !contained(el)) {
+      const parent = el.parentElement;
+      if (parent && parent !== rootEl && scope.contains(parent) && pastEdge(parent)) continue;
+      out.push({ kind: 'overflow', axis: 'element', text: text.slice(0, 40), by_px: Math.round(el.getBoundingClientRect().right - rootRight) });
+      flagged++;
+    }
   }
   return out;
 }
@@ -108,8 +151,16 @@ writeJson(join(outDir, 'manifest.json'), manifest);
 writeJson(join(outDir, 'qa.json'), qa);
 console.log(`captured ${manifest.length} images into ${rel(outDir)}`);
 if (qa.length) {
-  console.log(`${qa.length} control(s) with a missing or unreadable label (captures/qa.json). Fix them before a council sees this:`);
-  for (const q of qa.slice(0, 15)) console.log(`  - ${q.id}: ${q.kind === 'no-label' ? `no label: ${q.html}` : `"${q.text}" at contrast ${q.contrast}:1`}`);
+  const counts = qa.reduce((m, q) => ({ ...m, [q.kind]: (m[q.kind] ?? 0) + 1 }), {});
+  console.log(`${qa.length} problem(s) in captures/qa.json (${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ')}). Fix them before a council sees this:`);
+  const say = (q) => {
+    if (q.kind === 'no-label') return `control with no label: ${q.html}`;
+    if (q.kind === 'unreadable') return `"${q.text}" is unreadable, contrast ${q.contrast}:1`;
+    if (q.kind === 'overflow' && q.axis === 'page') return `the page is ${q.by_px}px wider than the screen (scrolls sideways)`;
+    if (q.kind === 'overflow') return `"${q.text}" overflows its box by ${q.by_px}px`;
+    return JSON.stringify(q);
+  };
+  for (const q of qa.slice(0, 15)) console.log(`  - ${q.id}: ${say(q)}`);
 }
 if (errors.length) {
   console.log(`${errors.length} problem(s):`);

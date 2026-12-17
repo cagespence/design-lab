@@ -86,6 +86,27 @@ Every stage follows the same pattern:
 
 Within a stage the loop never waits on the owner. It sends one-line FYI pings and carries on.
 
+## The fail-fast eval funnel
+
+Running every deep check on every build wastes agents on broken screens and buries real craft calls
+in noise. Evaluation is layered from cheapest deterministic checks to human taste:
+
+| Tier | What runs | Role |
+|---|---|---|
+| **Tier 0: Deterministic QA** | `capture.mjs` (`qa.json`: missing labels, low contrast, horizontal/clipped `overflow`), `walker.mjs` dead-click detection, `jobs.mjs walks` skipping unfixed `qa.json` | Fail fast on broken builds before spending walks or council runs. Always on. |
+| **Tier 1: System 1 decisions (opt-in)** | Orchestrator-only `decide.mjs`, `screen-gate.mjs`, `taste.mjs screen`, `triage.mjs` (`lab.json` `decisions.enabled: true`) | Fast calibrated binary/choice checks across 100% of captures and advisory D31 note triage. |
+| **Tier 2: Scoped walks, interrogation & council** | Persona walks, browser + static interrogation, taste check, blind multi-family council | Deep functional and structural critique on builds that passed lower tiers. |
+| **Tier 3: Owner gate** | The gate board | Taste decides. Nothing synthetic outvotes the owner. |
+
+**Calibrate decision models in shadow mode before routing.** Fast System 1 models (TypeSafe Jev,
+Gemini Decisions) return calibrated probabilities rather than essay critiques, which makes them
+cheap enough to screen every capture. Even so, an uncalibrated gate can silently reject good work
+or flag false positives. That is why `decisions.mode` starts in `"shadow"` (observe and log only):
+compare Tier 1 flags against the council and owner gates (`screen-gate.mjs compare`) first, and
+promote to `"gate"` only once agreement is proven. High-confidence objective craft flags go to
+`fix-defects`; uncertain mid-band flags and cross-family splits become owner questions via the
+chair—never extra judge scores.
+
 ## Why each part exists
 
 | Part | Why |
@@ -242,7 +263,9 @@ before hi-fi, because hi-fi keeps flows as they are.
 
 ## What the lab leaves to implementation
 
-The prototype the owner picks is the spec. These come later, in the real codebase:
+The prototype the owner picks is the spec (optionally accompanied by a concise `<500-word`
+high-trust handoff from `jobs.mjs handoff` / `prompts/handoff.md` with exact tokens, measured
+values and reference synthesis). These come later, in the real codebase:
 - detailed state-by-state specs;
 - accessibility audits and keyboard work;
 - instrumentation;
@@ -265,3 +288,5 @@ doesn't spend the owner's time on them.
 | BMAD Method (analyst brief) | List premises for the owner to agree or disagree with; a yes to a group accepts nothing; calibrate depth to stakes; an append-only log of facts, decisions and changes. |
 | Shape Up, JTBD, Teresa Torres, David Bland | The problem as one concrete story of today failing; no-gos and rabbit holes; job stories; opportunities that are needs, not solutions in disguise; assumptions sorted by importance and evidence. |
 | Steve Jobs | Taste as the deciding instrument; people often don't know what they want until they see it; start from the customer's experience. |
+| Emil Kowalski (`ui-research`) | Decision-first reference scouting across four source kinds, hard evidence rules ("memory tells you where to look, never what you saw") with computed DOM measurement (`shoot.mjs --measure`), shared comparison axes and synthesis, and `<500-word` high-trust implementation handoffs. |
+| System One Decision Models (TypeSafe Jev / Gemini Decisions) | Optional Tier 1 calibrated binary/choice checks (`decide.mjs`, `screen-gate.mjs`, `triage.mjs`, `taste.mjs screen`), run by the orchestrator in shadow mode first before routing so fast screening stays calibrated and never outvotes taste. |

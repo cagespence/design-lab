@@ -33,3 +33,9 @@ Workflow tool as RUNBOOK.md section 1 says.
    with its files (`root` = that `app` folder). Write the URL to
    `stages/best-of/best-of-<stage>/artifact.json`, log it, and give the owner the link with a short list of
    what came from where and what was dropped.
+7. **Implementation handoff, optional (after Gate 4 or best-of).** When the owner is ready to hand
+   the finished prototype to a coding agent, run `node tools/jobs.mjs handoff <id> --from <stage>`
+   (uses `prompts/handoff.md`; for example `--from F3` or `--from best-of`), then run the run file
+   as RUNBOOK section 1 says. It writes a concise (<500-word) high-trust handoff spec pointing at
+   the prototype, tokens, decisions with exact values, research synthesis, and open engineering
+   choices.

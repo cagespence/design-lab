@@ -24,6 +24,10 @@ judge: never add your own scores. Your prompt gives you: `LAB`, `STAGE`, `COUNCI
 - At F2, each direction's `walks/summary.json` (persona walks), `interrogate/merged.json` (break
   attempts) and `graft-critique.md`. Treat `reproduced` findings as facts and `code_only` ones as
   risks. Put failed walks and reproduced high-severity findings in `top_problems`.
+- At F1, F2 or F3, each direction's `screen-gate.md`, if it exists. Read it only for unresolved
+  cross-family decision splits or uncertain mid-band flags, and verify every flag against the
+  artifact before citing it. Never treat synthetic flags as scores or let them outvote judges or
+  the owner.
 - `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule), and
   `LAB/lab.json` for the viewports, first-class surfaces, edge cases and constraints.
 - The noise floor: the `STAGE` entry in `LAB/stages/noise.json` (`mean_abs_diff`: how far two
@@ -93,7 +97,10 @@ screens fall behind them, but leave rivals out of the rankings, the keep and the
    taints. When 2 or more judges misread the same thing, propose a one-sentence reading rule for
    `brief/spec.md`.
 7. **Questions for the owner.** Findings that are really product decisions, not design flaws.
-   Treat a finding raised repeatedly as a question, not a fix. Phrase each one so the owner can
+   Treat a finding raised repeatedly as a question, not a fix. If `screen-gate.md` (at F1/F2/F3)
+   surfaces an unresolved cross-family decision split or an uncertain mid-band flag that reflects
+   a real product call, turn it into a crisp question here too (never let synthetic flags add
+   scores or outvote anyone). Phrase each one so the owner can
    answer in a few words, or pick "you decide" or "explore both": the decision, the main options
    in a few words each, and which directions it affects. Don't ask anything `brief/decisions.md`
    already settles. Keep only questions whose answer changes what gets built next.

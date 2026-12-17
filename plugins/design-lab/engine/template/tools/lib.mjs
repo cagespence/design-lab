@@ -23,6 +23,15 @@ export function viewportOptions(name) {
   const mobile = v.mobile ?? v.width < 600;
   return { viewport: { width: v.width, height: v.height }, isMobile: mobile, hasTouch: mobile };
 }
+// Outside decision models (lab.json "decisions"): opt-in, off by default. A lab without the key
+// gets these defaults; nested thresholds merge key by key.
+const DECISION_DEFAULTS = { enabled: false, mode: 'shadow', providers: 'auto', keychain: true, gemini_resolution: 'medium', thresholds: { fail: 0.75, uncertain_low: 0.40, split: 0.30, audit_sample: 0.1 } };
+const rawDecisions = CONFIG.decisions && typeof CONFIG.decisions === 'object' ? CONFIG.decisions : {};
+export const DECISIONS = {
+  ...DECISION_DEFAULTS,
+  ...rawDecisions,
+  thresholds: { ...DECISION_DEFAULTS.thresholds, ...(rawDecisions.thresholds && typeof rawDecisions.thresholds === 'object' ? rawDecisions.thresholds : {}) },
+};
 export const REFS = join(LAB, 'references');
 export const SAMPLE_DATA = join(LAB, 'data/sample-data.json');
 
@@ -155,7 +164,7 @@ export const TRACKS = {
 export const AGENT_ROLES = {
   judge: ['judge.md', 'calibrate.md', 'deliberate.md', 'chair.md', 'taste-check.md', 'interrogate-static.md', 'graft-critique.md'],
   walker: ['walker.md', 'interrogate.md', 'reproduce.md'],
-  builder: ['generate-F0.md', 'build-F1.md', 'build-F2.md', 'build-F3.md', 'build-mix.md', 'build-best-of.md', 'polish-F3.md', 'subtract.md', 'taste-fix.md', 'flow-matrix.md', 'make-sample-data.md'],
+  builder: ['generate-F0.md', 'build-F1.md', 'build-F2.md', 'build-F3.md', 'build-mix.md', 'build-best-of.md', 'polish-F3.md', 'subtract.md', 'taste-fix.md', 'flow-matrix.md', 'make-sample-data.md', 'fix-defects.md', 'handoff.md'],
 };
 export const AGENT_PREFIX = CONFIG.claude_agents === undefined ? 'design-lab' : CONFIG.claude_agents || null;
 export const roleFor = (promptFile) => Object.keys(AGENT_ROLES).find((r) => AGENT_ROLES[r].includes(promptFile)) ?? null;

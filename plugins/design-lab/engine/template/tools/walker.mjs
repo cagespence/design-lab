@@ -11,7 +11,11 @@
 //   node tools/walker.mjs <session> stop
 //
 // "start" runs a background server for the session, which stops by itself after 15 idle minutes.
+// Every action is logged to stages/tmp/walker/<session>.log.jsonl with "changed": whether anything
+// on screen changed. An action that changed nothing says so, and three in a row add a warning
+// (tools/walks-summary.mjs counts them as dead clicks).
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -84,6 +88,29 @@ function snapshot() {
   ].join('\n');
 }
 
+// Runs inside the page. What a person sees, as one string: the hash, the visible text, the controls
+// with their values and states, and the scroll position. Unlike snapshot() it touches nothing, so
+// taking it before an action can't renumber the controls the walker is about to use.
+function screenKey() {
+  const vw = innerWidth, vh = innerHeight;
+  const onScreen = (r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+  const visible = (el) => { const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
+  const sel = 'a[href],button,input,select,textarea,summary,[contenteditable="true"],[role],[onclick],[tabindex]';
+  const controls = [];
+  for (const el of document.querySelectorAll(sel)) {
+    if (!visible(el) || !onScreen(el.getBoundingClientRect())) continue;
+    controls.push([el.tagName, el.getAttribute('role'), el.getAttribute('aria-label'), el.innerText?.slice(0, 80), 'value' in el ? el.value : '', el.checked, el.disabled, el.getAttribute('aria-pressed'), el.getAttribute('aria-selected'), el.getAttribute('aria-expanded')].join('\u0001'));
+  }
+  const text = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const t = walker.currentNode.textContent.trim();
+    const p = walker.currentNode.parentElement;
+    if (t && p && visible(p) && onScreen(p.getBoundingClientRect())) text.push(t);
+  }
+  return [location.hash, Math.round(scrollX), Math.round(scrollY), text.join('\u0002'), controls.join('\u0002')].join('\u0003');
+}
+
 async function serveSession([session, url, viewport, shotsDir]) {
   const { chromium } = playwright();
   const browser = await chromium.launch();
@@ -93,7 +120,10 @@ async function serveSession([session, url, viewport, shotsDir]) {
   await page.goto(url.startsWith('/') ? `file://${resolve(url)}` : url, { waitUntil: 'load' });
   await page.waitForTimeout(250);
   const log = join(SESSIONS, `${session}.log.jsonl`);
+  writeFileSync(log, ''); // a fresh log per session, so a re-run walk doesn't count the last one's dead clicks
   let actions = 0;
+  let unchangedStreak = 0;
+  const screenHash = async () => createHash('sha1').update(await page.evaluate(screenKey).catch(() => '')).digest('hex');
   let idle;
   const bump = () => { clearTimeout(idle); idle = setTimeout(stop, 15 * 60 * 1000); };
   async function stop() { await browser.close().catch(() => {}); rmSync(sessionFile(session), { force: true }); process.exit(0); }
@@ -105,6 +135,8 @@ async function serveSession([session, url, viewport, shotsDir]) {
     for await (const chunk of req) body += chunk;
     const { cmd, args = [] } = JSON.parse(body || '{}');
     let out;
+    const isAction = ['click', 'type', 'press', 'scroll'].includes(cmd);
+    const prevHash = isAction ? await screenHash() : null;
     try {
       if (cmd === 'look') out = await page.evaluate(snapshot);
       else if (cmd === 'stop') { res.end(`stopped after ${actions} actions`); appendFileSync(log, JSON.stringify({ cmd }) + '\n'); return stop(); }
@@ -130,8 +162,15 @@ async function serveSession([session, url, viewport, shotsDir]) {
     } catch (e) {
       out = `That didn't work: ${e.message.split('\n')[0]}\n\n${await page.evaluate(snapshot).catch(() => '')}`;
     }
+    let changed;
+    if (isAction) {
+      changed = (await screenHash()) !== prevHash;
+      unchangedStreak = changed ? 0 : unchangedStreak + 1;
+      if (!changed) out += '\n\nNothing on screen changed.';
+      if (unchangedStreak >= 3) out += '\nWarning: 3 actions in a row changed nothing on screen. Try another path or give up.';
+    }
     if (errors.length) out += `\n\n(The page reported ${errors.length} script error(s).)`;
-    appendFileSync(log, JSON.stringify({ cmd, args, actions }) + '\n');
+    appendFileSync(log, JSON.stringify(isAction ? { cmd, args, actions, changed } : { cmd, args, actions }) + '\n');
     res.end(out);
   });
   server.listen(0, '127.0.0.1', () => {
