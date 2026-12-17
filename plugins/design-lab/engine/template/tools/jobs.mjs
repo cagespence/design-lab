@@ -10,6 +10,7 @@
 //   node tools/jobs.mjs chair <councilDir> --keep N
 //   node tools/jobs.mjs subtract <stage> <gateId>
 //   node tools/jobs.mjs build <F1|F2> <gateId> [--from <stage>]
+//   node tools/jobs.mjs variations <stage> <gateId> [--only id,id] [--count 3] [--force]
 //   node tools/jobs.mjs combine <fromStage> <toStage> <gateId>   (reads stages/gates/<gateId>.mixes.json)
 //   node tools/jobs.mjs walks <stage> [--scenarios 1,2|all] [--viewports desktop,phone] [--force] [--funnel]
 //        (skips a prototype whose captures/qa.json lists problems unless --force; --funnel, or
@@ -35,7 +36,7 @@
 //
 // Output: stages/runs/<name>.claude-<n>.json and stages/runs/<name>.families.json.
 import { existsSync, readdirSync } from 'node:fs';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { AGENT_PREFIX, CONFIG, DECISIONS, FAMILIES, LAB, TRACK, activeLenses, ensureDir, familyOr, heroScenarios, nthFamily, nthOther, readJson, roleFor, scenarios, shuffle, writeJson } from './lib.mjs';
 
 const argv = process.argv.slice(2);
@@ -52,6 +53,7 @@ const councilFlag = flag('--council');
 const only = flag('--only');
 const seatsFlag = flag('--seats');
 const severitiesFlag = flag('--severities');
+const countFlag = flag('--count', '3');
 const bool = (name) => { const i = argv.indexOf(name); if (i < 0) return false; argv.splice(i, 1); return true; };
 const forceFlag = bool('--force');
 const forceFunnel = bool('--funnel');
@@ -184,6 +186,76 @@ if (task === 'scout') {
     writeJson(join(out, 'builder.json'), { stage, family });
     push({ family, label: `build ${id}`, promptFile: `build-${stage}.md`, values: { DIRECTION_ID: id, FAMILY: family, IN_DIR: L(`stages/${from}/${id}`), GATE_FILE: L(`stages/gates/${gateId}.json`), GRAFTS: JSON.stringify(g[id] ?? []), OUT_DIR: out }, mode: 'work', dir: out, out: join(out, '.cli-final.md') });
   });
+} else if (task === 'variations') {
+  // In-gate variations micro-round: turn unfulfilled [variations] marks in an open (or submitted)
+  // gate into in-place switchable variation slots (default 3 new options + Original = 4 total).
+  const [stage, gateId] = [a1, a2];
+  if (!stage || !gateId) throw new Error('usage: jobs.mjs variations <stage> <gateId> [--only id,id] [--count 3] [--force]');
+  const fbPath = L(`stages/gates/${gateId}.feedback.json`);
+  if (!existsSync(fbPath)) throw new Error(`no feedback at ${relative(LAB, fbPath)}`);
+  const fb = readJson(fbPath);
+  const gatePath = L(`board/gates/${gateId}/gate.json`);
+  const gate = existsSync(gatePath) ? readJson(gatePath) : null;
+  const fulfilled = forceFlag ? new Set() : new Set(gate?.fulfilled_notes ?? []);
+  const onlySet = only ? new Set(only.split(',').filter(Boolean)) : null;
+  const count = Math.max(1, Number(countFlag) || 3);
+  const notes = fb.notes ?? [];
+  const pending = notes.filter((n) => n?.kind === 'variations' && !fulfilled.has(n.id) && n.about?.direction && (!onlySet || onlySet.has(n.about.direction)));
+  if (!pending.length) throw new Error(`no unfulfilled [variations] marks in ${gateId}`);
+
+  const dirOf = (id) => {
+    const it = gate?.items?.find((x) => x.kind === 'direction' && x.id === id);
+    if (it?.dir && existsSync(L(it.dir))) return L(it.dir);
+    if (it?.prototype && existsSync(dirname(dirname(L(it.prototype))))) return dirname(dirname(L(it.prototype)));
+    const src = it?.frames?.[0]?.src ?? it?.images?.[0]?.src;
+    if (src && existsSync(dirname(dirname(L(src))))) return dirname(dirname(L(src)));
+    return L(`stages/${stage}/${id}`);
+  };
+
+  name = `variations-${gateId}`;
+  const byDir = new Map();
+  for (const n of pending) {
+    const id = n.about.direction;
+    if (!byDir.has(id)) byDir.set(id, []);
+    byDir.get(id).push(n);
+  }
+  const gateNote = notes.find((n) => n.id === 'gate')?.text?.trim() ?? '';
+  for (const [id, reqs] of byDir) {
+    const dir = dirOf(id);
+    if (!existsSync(dir)) throw new Error(`direction folder not found for ${id}: ${relative(LAB, dir)}`);
+    const mode = existsSync(join(dir, 'app/index.html')) ? 'states' : 'frames';
+    const existingSlots = existsSync(join(dir, 'captures/slots.json')) ? readJson(join(dir, 'captures/slots.json')) : [];
+    const contextNotes = notes
+      .filter((n) => n.id !== 'gate' && n.about?.direction === id && !reqs.includes(n) && ((n.text ?? '').trim() || (n.kind && n.kind !== 'note')))
+      .map((n) => ({ id: n.id, ...(n.number ? { number: n.number } : {}), ...(n.kind ? { kind: n.kind } : {}), text: (n.text ?? '').trim(), about: n.about ?? {}, ...(n.crop ? { crop: n.crop } : {}) }));
+    const briefPath = L(`stages/gates/${gateId}.variation-brief.${id}.json`);
+    writeJson(briefPath, {
+      gate: gateId,
+      stage,
+      direction: id,
+      count,
+      mode,
+      gate_note: gateNote,
+      requests: reqs.map((n) => ({ id: n.id, ...(n.number ? { number: n.number } : {}), text: (n.text ?? '').trim(), about: n.about ?? {}, ...(n.crop ? { crop: n.crop } : {}) })),
+      context_notes: contextNotes,
+      existing_slots: existingSlots,
+      active_variants: fb.variants?.[id] ?? {},
+    });
+    // Variation builders check their work with capture.mjs (and qa.json across all options), so they stay on Claude.
+    push({
+      family: 'claude',
+      label: `variations ${id} (${reqs.length})`,
+      promptFile: 'build-variations.md',
+      effort: 'high',
+      values: { STAGE: stage, GATE_ID: gateId, DIRECTION_ID: id, DIR: dir, BRIEF_FILE: briefPath, MODE: mode, COUNT: String(count) },
+    });
+  }
+  // If the board wrote a variations request status file, move it to "building" so the UI updates via SSE.
+  const varStatusPath = L(`stages/gates/${gateId}.variations.json`);
+  if (existsSync(varStatusPath)) {
+    const cur = readJson(varStatusPath);
+    writeJson(varStatusPath, { ...cur, status: 'building', started_at: new Date().toISOString() });
+  }
 } else if (task === 'combine') {
   // The owner asked to combine kept prototypes. stages/gates/<gateId>.mixes.json, written by the
   // orchestrator from the owner's notes: [{ "id", "base", "thesis", "stance" }]. One builder per mix.

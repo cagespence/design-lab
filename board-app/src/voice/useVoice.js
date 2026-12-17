@@ -88,13 +88,16 @@ export function useVoice({ g, view, set, state, store, readOnly, demo, act, draf
     return () => window.removeEventListener('pointermove', onMove, { capture: true });
   }, [recording, g, recordTarget]);
 
-  // Passive iframe hover tracking whenever a live prototype iframe is mounted while recording.
-  const protoKey = recording && view.card?.t === 'item' ? `${view.card.dir}|${view.card.scn}|${view.mode}|${view.runs?.[`${view.card.dir}|${view.card.scn}`] ?? 0}` : null;
+  // Passive iframe hover tracking whenever a live prototype or standalone HTML frame iframe is mounted while recording.
+  const fposKey = view.card?.t === 'item' ? (view.fpos?.[`${view.card.dir}|${view.card.scn}`] ?? '') : '';
+  const protoKey = recording && (view.card?.t === 'item' || view.card?.t === 'sketch')
+    ? `${view.card.t}|${view.card.dir}|${view.card.scn ?? ''}|${view.mode}|${fposKey}|${view.runs?.[`${view.card.dir}|${view.card.scn}`] ?? 0}|${g?.revision ?? 1}`
+    : null;
   useEffect(() => {
     if (!protoKey) return;
     let detach = null;
     const tryAttach = () => {
-      const iframe = document.querySelector('[data-testid="proto"]');
+      const iframe = document.querySelector('[data-testid="proto"], [data-testid="frame-html"]');
       if (!iframe) return false;
       detach = attachPassiveProto(iframe, () => latestRef.current, recordTarget);
       return true;

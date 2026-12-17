@@ -29,6 +29,8 @@ export function App() {
   const [listError, setListError] = useState(null);
   const [data, setData] = useState(null);
   const [gateError, setGateError] = useState(null);
+  const [varStatus, setVarStatus] = useState({ status: 'idle', requests: [] });
+  const [liveRefresh, setLiveRefresh] = useState(null); // { rev, message }
 
   useEffect(() => {
     let stop = false, t;
@@ -43,30 +45,99 @@ export function App() {
   const gateId = list ? (useNamed ? named.gate : params.get('gate') ?? list.live) : null;
   useEffect(() => {
     if (!gateId) return;
-    setData(null); setGateError(null);
+    setData(null); setGateError(null); setVarStatus({ status: 'idle', requests: [] }); setLiveRefresh(null);
     api.getGate(gateId).then((d) => { if (useNamed && !d.fixture) setNotFixture(true); else setData(d); }, (e) => (useNamed ? setNotFixture(true) : setGateError(e.message)));
+    if (!useNamed) api.getVariations(gateId).then((v) => setVarStatus(v), () => {});
   }, [gateId]);
 
   const demo = useNamed && data?.fixture ? named : null;
   const readOnly = demo ? !!demo.readOnly : !!list && gateId !== list.live;
   const io = useMemo(() => (demo ? memoryIO({ seed: demo.seed, fail: demo.fail }) : null), [demo?.id]);
   const g = useMemo(() => (data ? buildGate(data) : null), [data]);
-  const [store, state] = useFeedbackStore(g ? gateId : null, readOnly, io);
+  const [store, state] = useFeedbackStore(g ? gateId : null, readOnly, io, {
+    onGate: (nextGate) => {
+      if (!nextGate || nextGate.gate_id !== gateId) return;
+      setData((prev) => {
+        const prevRev = prev?.revision ?? 1;
+        const nextRev = nextGate.revision ?? prevRev;
+        if (nextRev > prevRev || (nextGate.fulfilled_notes?.length ?? 0) > (prev?.fulfilled_notes?.length ?? 0)) {
+          const allSlots = (nextGate.items ?? []).flatMap((it) => it.slots ?? []);
+          const labels = [...new Set(allSlots.map((s) => s.label || s.id))].slice(0, 3);
+          const msg = labels.length
+            ? `Variations ready (${labels.join(', ')}) — hover or press [ / ] to flip.`
+            : 'Gate updated with new variations.';
+          setLiveRefresh({ rev: nextRev, message: msg });
+        }
+        return nextGate;
+      });
+    },
+    onVariations: (v) => { if (v) setVarStatus(v); },
+  });
 
   if (listError && !list) return <Empty title="Can't reach the board's server" body={`${listError}. Start it again with node tools/board.mjs; this page reconnects by itself.`} error />;
   if (!list) return <Empty title="Loading…" />;
   if (demo?.nogate || !gateId) return <NoGate list={list} />;
   if (gateError) return <Empty title={`Gate ${gateId} can't be opened`} body={gateError} error />;
   if (!g || !state) return <Empty title="Loading…" />;
-  return <Board g={g} state={state} store={store} list={list} readOnly={readOnly} demo={demo} />;
+  return <Board g={g} state={state} store={store} list={list} readOnly={readOnly} demo={demo} varStatus={varStatus} setVarStatus={setVarStatus} liveRefresh={liveRefresh} />;
 }
 
-function Board({ g, state, store, list, readOnly, demo }) {
+function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus, liveRefresh }) {
   const [view, set] = useState(() => initialView(demo?.view ?? {}));
+  const [requestingVars, setRequestingVars] = useState(false);
+  const [justReady, setJustReady] = useState(false);
   const fitTw = useFitWidth(g, view.panelHome);
   const draft = useRef(null);
+  const slotNavRef = useRef(null);
+  const syncedVariants = useRef(false);
   const act = makeActions({ view, set, state, store, draft });
   const voice = useVoice({ g, view, set, state, store, readOnly, demo, act, draft });
+
+  // Hydrate saved active variants from feedback.json once loaded so reloads keep your flipped slots.
+  useEffect(() => {
+    if (!state.loaded || syncedVariants.current) return;
+    syncedVariants.current = true;
+    const saved = state.doc.variants;
+    if (saved && Object.keys(saved).length) {
+      set((v) => ({ ...v, slots: { ...saved, ...v.slots } }));
+    }
+  }, [state.loaded]);
+
+  // Announce in-gate live gate refreshes pushed over SSE and pulse the newly ready slots.
+  const seenRefresh = useRef(null);
+  useEffect(() => {
+    if (!liveRefresh || seenRefresh.current === liveRefresh.rev) return;
+    seenRefresh.current = liveRefresh.rev;
+    setJustReady(true);
+    set((v) => ({ ...v, toast: { text: liveRefresh.message } }));
+    const id = setTimeout(() => setJustReady(false), 1800);
+    return () => clearTimeout(id);
+  }, [liveRefresh]);
+
+  const onSetSlot = (dirId, slotId, optionId) => {
+    if (!dirId || !slotId) return;
+    set((v) => ({ ...v, slots: { ...(v.slots ?? {}), [dirId]: { ...(v.slots?.[dirId] ?? {}), [slotId]: optionId } } }));
+    store.putVariant(dirId, slotId, optionId);
+  };
+
+  const requestVariations = async () => {
+    if (readOnly || requestingVars || demo) return;
+    setRequestingVars(true);
+    try {
+      act.settle();
+      await store.flush();
+      const res = await api.requestVariations(g.id);
+      setVarStatus(res);
+      const n = res.requests?.length ?? 0;
+      set((v) => ({ ...v, toast: { text: `Requested variations (${n}). Keep reviewing — they'll appear here when ready.` } }));
+    } catch (e) {
+      set((v) => ({ ...v, toast: { text: e.message || 'Could not request variations.' } }));
+    } finally {
+      setRequestingVars(false);
+    }
+  };
+
+  const varCtrl = { status: varStatus, request: requestVariations, requesting: requestingVars, onSetSlot, slotNavRef, justReady };
   // The note card belongs to what's in view: moving on (next, previous, the switch, Back, close)
   // saves what it holds and closes it, and drops a box's selection.
   const tkey = targetOf(g, view)?.key ?? null;
@@ -118,6 +189,8 @@ function Board({ g, state, store, list, readOnly, demo }) {
         if (t instanceof HTMLElement && t.closest('[data-slot="slider"], [data-slot="segmented-control"], [role="menu"]')) return;
         e.preventDefault();
         set((v) => step(g, v, e.key === 'ArrowRight' ? 1 : -1));
+      } else if (!typing && view.card && (e.key === '[' || e.key === ']') && !e.metaKey && !e.altKey && !e.ctrlKey) {
+        if (slotNavRef.current?.(e.key === ']' ? 1 : -1)) e.preventDefault();
       }
     };
     addEventListener('keydown', onKey);
@@ -130,14 +203,14 @@ function Board({ g, state, store, list, readOnly, demo }) {
   return (
     <div className="board" data-card={view.card ? '' : undefined}>
       <div className="page" inert={view.card ? true : undefined}>
-        <Header g={g} view={view} set={set} state={state} store={store} list={demo ? null : list} readOnly={readOnly} fitTw={fitTw} voice={voice} />
+        <Header g={g} view={view} set={set} state={state} store={store} list={demo ? null : list} readOnly={readOnly} fitTw={fitTw} voice={voice} varCtrl={varCtrl} />
         <Banners state={state} store={store} />
         <div className="body" data-panel={view.panelHome ? '' : undefined}>
           {proto ? <PickCheck gate={{ items: [] }} state={state} store={store} /> : <Grid g={g} view={view} set={set} doc={state.doc} tw={view.tw ?? fitTw} />}
           {view.panelHome && <aside className="side" aria-label="Your notes" data-testid="home-panel">{home}</aside>}
         </div>
       </div>
-      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} voice={voice} />}
+      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} voice={voice} varCtrl={varCtrl} />}
       <VoiceOverlay voice={voice} marking={view.marking} />
       {view.toast && <Toast toast={view.toast} store={store} set={set} />}
     </div>

@@ -5,6 +5,7 @@ import { dirById, groupOf } from '../model/gate.js';
 import { clampRegion, targetOf } from '../model/marks.js';
 import { currentFrame, effMode } from '../model/view.js';
 import { canReach, describe, elementAt, screenOf } from '../pick/picker.js';
+import { slotContextForElement } from '../pick/slots.js';
 
 export const HOVER_LOOKBACK = 1.0;
 const MAX_AGE = 90;
@@ -186,8 +187,15 @@ export function hitTestBoard(x, y, g, view) {
     };
   }
 
-  // 3. Static frame or sketch card.
+  // 3. Static frame or sketch card (or standalone HTML frame at F0/F1).
   if (c && (c.t === 'sketch' || (c.t === 'item' && effMode(g, view) === 'frames'))) {
+    const htmlIframe = document.querySelector('[data-testid="frame-html"]');
+    if (htmlIframe && canReach(htmlIframe)) {
+      const fr = htmlIframe.getBoundingClientRect();
+      if (x >= fr.left && x <= fr.right && y >= fr.top && y <= fr.bottom) {
+        return hitTestProtoPoint(htmlIframe, x, y, g, view);
+      }
+    }
     const t = targetOf(g, view);
     const f = currentFrame(g, view);
     const fbox = document.querySelector('[data-testid="frame-stage"] .fbox');
@@ -285,33 +293,42 @@ export function hitTestBoard(x, y, g, view) {
   return viewFallback(g, view);
 }
 
-// Inspect a live prototype element at board viewport coordinates (bx, by).
+// Inspect a live prototype or standalone HTML frame element at board viewport coordinates (bx, by).
 export function hitTestProtoPoint(iframe, bx, by, g, view) {
   const t = targetOf(g, view);
-  if (!t || t.kind !== 'proto' || !canReach(iframe)) return viewFallback(g, view);
+  if (!t || !canReach(iframe)) return viewFallback(g, view);
+  const isProto = t.kind === 'proto';
   const el = elementAt(iframe, bx, by);
   if (!el) {
     const win = iframe.contentWindow;
-    const screen = screenOf(iframe);
+    const screen = isProto ? screenOf(iframe) : null;
     return {
       kind: 'view',
-      key: `proto:${t.dir.id}:${t.start.hash}:${screen ?? ''}`,
-      label: `${t.dir.name} (live)`,
-      about: { ...t.about, url: win?.location?.href, ...(screen != null ? { screen } : {}) },
+      key: isProto ? `proto:${t.dir.id}:${t.start.hash}:${screen ?? ''}` : `frame:${t.frame.id}`,
+      label: isProto ? `${t.dir.name} (live)` : `${t.dir.name}${t.frame?.caption ? ` · ${t.frame.caption}` : ''}`,
+      about: { ...t.about, ...(isProto ? { url: win?.location?.href, ...(screen != null ? { screen } : {}) } : {}) },
     };
   }
   const info = describe(iframe, el);
+  const slotCtx = slotContextForElement(iframe, el);
   const about = {
     ...t.about,
-    url: info.about.url,
-    ...(info.about.screen != null ? { screen: info.about.screen } : {}),
+    ...(isProto ? { url: info.about.url, ...(info.about.screen != null ? { screen: info.about.screen } : {}) } : {}),
     element: info.about.element,
     region: info.about.region,
+    ...slotCtx,
   };
+  const slotKey = slotCtx.slot ? `:slot:${slotCtx.slot}=${slotCtx.variant}` : '';
+  const slotPrefix = slotCtx.slot
+    ? `${slotCtx.slot_label ?? slotCtx.slot} · ${slotCtx.variant_index}/${slotCtx.variant_total} ${slotCtx.variant_label ?? slotCtx.variant} · `
+    : '';
+  const baseKey = isProto
+    ? `el:${t.dir.id}:${t.start.hash}:${info.about.screen ?? ''}`
+    : `el:${t.dir.id}:${t.frame.id}`;
   return {
     kind: 'element',
-    key: `el:${t.dir.id}:${t.start.hash}:${info.about.screen ?? ''}:${info.about.element.selector}`,
-    label: info.about.element.label,
+    key: `${baseKey}${slotKey}:${info.about.element.selector}`,
+    label: `${slotPrefix}${info.about.element.label}`,
     about,
     region: info.about.region,
     rect: info.rect,

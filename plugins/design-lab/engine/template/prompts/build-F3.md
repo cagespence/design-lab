@@ -68,7 +68,10 @@ them.
 
 Copy `IN_DIR/app/` to `OUT_DIR/app/`. Copy the design system files you use into `OUT_DIR/app/ds/`
 and load them from there: `capture.mjs` serves only `app/`, and the board ships only `app/`, so
-nothing may load from outside it. Remove `neutral-kit.css`. No network and no external libraries.
+nothing may load from outside it. Remove `neutral-kit.css`. If `IN_DIR/app/` still holds variation
+slot scaffolding (`data-var-slot`, `gateSlots`, `gateSetSlot`) from an earlier gate's micro-round,
+bake in the owner's chosen variant or synthesis from `taste.md` / the last gate record and strip
+the slot scaffolding so F3 starts clean. No network and no external libraries.
 
 **Keep everything but the visual layer:**
 

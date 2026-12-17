@@ -52,22 +52,32 @@ counts or rewriting the file to hit an exact limit) with these sections, in this
 10. **References.** The references you drew from: the file (`references/<area>/<file>`), its source
     link from that area's `INDEX.md`, and what you took from it.
 
-**`sketch.html`**: one HTML file showing the direction's most characteristic screen, with exactly
-one frame per viewport in `lab.json`:
+**`styles.css` and `frames/DIRECTION_ID-VIEWPORT.html`**: one shared stylesheet (`styles.css`) and
+one standalone HTML file per viewport in `lab.json` showing the direction's most characteristic
+screen:
 
 ```html
-<section class="frame" data-frame="DIRECTION_ID-VIEWPORT" data-viewport="VIEWPORT"
-         data-caption="…what this frame shows…" style="width:Wpx;height:Hpx">…</section>
+<!doctype html>
+<html lang="en" data-frame="DIRECTION_ID-VIEWPORT" data-viewport="VIEWPORT"
+      data-caption="…what this frame shows…">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>…</body>
+</html>
 ```
 
-`VIEWPORT` is the viewport's name in `lab.json`, and `W` and `H` are its `width` and `height`.
-Show the same screen at each viewport, or its closest equivalent there. The judge pack keeps one
-sketch image per viewport, so don't add more frames.
+`VIEWPORT` is the viewport's name in `lab.json` (for example `desktop` and `phone`). The gate board
+renders these standalone HTML files directly at their viewport size (with crisp zoom and element
+picking), and `capture.mjs` opens each file at its true viewport (`width × height` from `lab.json`)
+for PNG thumbnails and judge packs. Show the same screen at each viewport, or its closest equivalent
+there. The judge pack keeps one sketch image per viewport, so don't add more frames.
 
 Use grayscale only and system fonts. The sketch shows structure, not styling. Use realistic
-content: names, numbers and words from `LAB/data/sample-data.json`, never lorem ipsum. Inline CSS,
-no scripts needed and no external resources. Each frame stands alone at its exact size, and
-nothing overflows it.
+content: names, numbers and words from `LAB/data/sample-data.json`, never lorem ipsum. No scripts
+needed and no external resources. Design each frame to fit its viewport cleanly with no horizontal
+overflow (`html, body { margin: 0; }` and `box-sizing: border-box`).
 
 **`meta.json`**:
 

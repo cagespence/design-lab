@@ -11,8 +11,9 @@ to bring in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) an
 2. `LAB/lab.json`: `viewports`, `first_class`, `edge_cases`, `constraints` and `generic_baseline`.
 3. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule). The
    owner's decisions bind as firmly as the spec, and a later decision overrides an earlier one.
-4. `IN_DIR/thesis.md`, `IN_DIR/sketch.html` and `IN_DIR/cuts.md`, if there is one (the subtract
-   pass: apply every cut in it). The thesis is the direction. Don't drift into a different idea.
+4. `IN_DIR/thesis.md`, `IN_DIR/frames/` (or `IN_DIR/sketch.html` on older labs) and `IN_DIR/cuts.md`,
+   if there is one (the subtract pass: apply every cut in it). The thesis is the direction. Don't
+   drift into a different idea.
 5. `GATE_FILE`: the owner's verdict and note for `DIRECTION_ID` (under `kept` or `nudged`), the
    owner's overall `note`, and `answers` to the council's questions.
    - A nudge note is an instruction. A keep note is guidance you follow too.
@@ -28,19 +29,34 @@ to bring in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) an
 
 ## Write into `OUT_DIR`
 
-- **`storyboards/sNN.html`**, one per scenario in the table in `brief/people-and-scenarios.md`
-  (`s01`, `s02` and so on, always two digits). Each file holds that scenario's frames in order:
-  2–6 frames at each viewport in `lab.json`, as
-  `<section class="frame" data-frame="DIRECTION_ID-sNN-VIEWPORT-K" data-viewport="VIEWPORT" data-caption="Step K: …" style="width:Wpx;height:Hpx">`.
-  `VIEWPORT` is the viewport's name in `lab.json`, and `W` and `H` are its `width` and `height`.
-  Captions say what the person does and sees.
+- **`styles.css` and `frames/DIRECTION_ID-sNN-VIEWPORT-K.html`**: one shared grayscale stylesheet
+  (`styles.css`) and one standalone HTML file per frame (`s01`, `s02` and so on, always two digits;
+  2–6 frames per scenario at each viewport in `lab.json`):
+
+  ```html
+  <!doctype html>
+  <html lang="en" data-frame="DIRECTION_ID-sNN-VIEWPORT-K" data-viewport="VIEWPORT"
+        data-caption="Step K: …">
+  <head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="../styles.css">
+  </head>
+  <body>…</body>
+  </html>
+  ```
+
+  `VIEWPORT` is the viewport's name in `lab.json`. The gate board renders these standalone HTML
+  files directly at their true viewport size (with crisp zoom, element picking, and in-place
+  variation slots if requested), and `capture.mjs` screenshots each file at its exact viewport for
+  thumbnails and judge packs. Captions say what the person does and sees.
   - A scenario marked with a viewport name in the brief, such as "(phone)", happens mainly there.
     Storyboard that viewport first and in the most detail.
   - A scenario that never happens at some viewport may skip that viewport's frames. Say why in the
     first caption of a viewport it does use.
   - Where a scenario runs into an edge case or constraint from `lab.json`, or a limit in the spec,
     show how the direction handles it in that scenario's frames.
-- **`index.html`**: links to every storyboard, with one sentence per scenario.
+- **`index.html`**: links to every frame grouped by scenario, with one sentence per scenario (do not
+  put `data-frame` on `index.html`).
 - **`meta.json`**:
   `{ "id": "DIRECTION_ID", "name", "family": "FAMILY", "one_liner", "key_frames": ["3 frame ids that best show the direction"], "concept_count": N, "nouns": ["…"], "assumes": [] }`.
   Carry `name` and `one_liner` over from F0, updated if the cuts changed them.
@@ -59,8 +75,9 @@ to bring in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) an
   sample data can't produce. If the data has a gap, say so in your summary.
 - Charts and other data displays are simple shapes, drawn to scale from the sample data.
 - Every first-class surface in `lab.json` is designed in from the start, never bolted on.
-- Self-contained HTML: inline CSS, no scripts needed, no external resources.
-- Each frame stands alone at its exact size, so nothing overflows the frame.
+- Plain HTML + shared `styles.css`: no scripts needed, no external resources.
+- Each frame fits its viewport cleanly (`html, body { margin: 0; }`, `box-sizing: border-box`), with
+  no horizontal overflow.
 
 ## Check your work
 

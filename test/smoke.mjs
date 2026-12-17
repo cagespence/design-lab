@@ -92,7 +92,7 @@ try {
   for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab/.claude-plugin/plugin.json']) {
     let j = null; try { j = JSON.parse(readFileSync(join(REPO, f), 'utf8')); } catch { /* fails below */ }
     const ver = j?.version ?? j?.plugins?.[0]?.version;
-    ok(j?.name === 'design-lab' && ver === '0.6.1', `${f} is valid JSON at 0.6.1`);
+    ok(j?.name === 'design-lab' && ver === '0.7.0', `${f} is valid JSON at 0.7.0`);
   }
   for (const s of ['new', 'run', 'report']) {
     const md = readFileSync(join(REPO, `plugins/design-lab/skills/${s}/SKILL.md`), 'utf8');
@@ -474,6 +474,97 @@ try {
     W('lab.json', decCfg);
   }
 
+  // ---------------------------------------------------------------- standalone HTML frames + in-gate variations
+  section('Standalone HTML frames & in-gate variation slots');
+  {
+    // Standalone F0 sketch HTML + F1 standalone frame with declarative variation slots (including a bad-contrast variant caught by QA).
+    const stDir = 'stages/F0/f0-standalone';
+    W(`${stDir}/styles.css`, '*{box-sizing:border-box}html,body{margin:0;font:16px system-ui}[hidden]{display:none!important}header{padding:12px 16px;background:#fff;border-bottom:1px solid #ddd}');
+    W(`${stDir}/frames/f0-standalone-desktop.html`, '<!doctype html><html data-frame="f0-standalone-desktop" data-viewport="desktop" data-caption="Standalone desktop"><head><link rel="stylesheet" href="../styles.css"></head><body><header><h1>Rooms</h1><button>Book</button></header></body></html>');
+    tool('capture.mjs', 'frames', stDir);
+    const stMan = R(`${stDir}/captures/manifest.json`);
+    ok(stMan.length === 1 && stMan[0].standalone === true && stMan[0].width === 1440 && stMan[0].height === 900 && stMan[0].source === `${stDir}/frames/f0-standalone-desktop.html` && has(stMan[0].file),
+      'capture frames captures standalone HTML pages at true viewport size and records standalone/source/dimensions');
+    rmSync(join(LAB, stDir), { recursive: true, force: true });
+
+    // Standalone F1 frame with declarative variation slots + per-variant QA check.
+    const f1Var = 'stages/F1/f1-var-check';
+    W(`${f1Var}/styles.css`, '*{box-sizing:border-box}html,body{margin:0;font:16px system-ui}[hidden]{display:none!important}');
+    W(`${f1Var}/frames/f1-var-check-s01-1.html`, `<!doctype html><html data-frame="f1-var-check-s01-1" data-viewport="desktop" data-caption="Step 1"><head><link rel="stylesheet" href="../styles.css"></head><body>
+      <div data-var-slot="header" data-var-slot-label="Header bar" data-var-scope="global" data-var-note="n9">
+        <div data-var-opt="original" data-var-label="Original"><header><button style="color:#111;background:#fff">Book</button></header></div>
+        <div data-var-opt="bad" data-var-label="Low contrast" hidden><header><button style="color:#f5f5f5;background:#fff">Ghost</button></header></div>
+      </div></body></html>`);
+    tool('capture.mjs', 'frames', f1Var);
+    const f1Qa = R(`${f1Var}/captures/qa.json`);
+    const f1Slots = R(`${f1Var}/captures/slots.json`);
+    ok(f1Qa.some((q) => q.slot === 'header' && q.variant === 'bad' && q.kind === 'unreadable'), 'capture frames runs Tier 0 QA on every declarative variation option and tags slot+variant', JSON.stringify(f1Qa));
+    ok(f1Slots.length === 1 && f1Slots[0].id === 'header' && f1Slots[0].scope === 'global' && f1Slots[0].from_note === 'n9' && f1Slots[0].options.every((o) => has(o.crop)),
+      'capture frames writes captures/slots.json with slot metadata and option crops');
+    rmSync(join(LAB, f1Var), { recursive: true, force: true });
+
+    // Full in-gate variations loop on live F2 gate-3 (before Submit!):
+    // 1. Owner leaves an unfulfilled [variations] mark on f0-01-document.
+    W('stages/gates/gate-3.feedback.json', {
+      format: 1, gate: 'gate-3', submitted: false, picks: [],
+      notes: [{ id: 'n1', number: 1, kind: 'variations', text: 'Try compact and split search headers', about: { direction: 'f0-01-document', scenario: 's01', state: '#home', region: { x: 0, y: 0, w: 1, h: 0.1 } } }],
+    });
+    W('stages/gates/gate-3.variations.json', { gate: 'gate-3', status: 'requested', requests: [{ id: 'n1', direction: 'f0-01-document' }] });
+    // 2. jobs.mjs variations works mid-gate (before Submit) and moves variations status to "building".
+    tool('jobs.mjs', 'variations', 'F2', 'gate-3');
+    const varRun = R('stages/runs/variations-gate-3.claude-1.json');
+    const varBrief = R('stages/gates/gate-3.variation-brief.f0-01-document.json');
+    ok(varRun.count === 1 && varRun.tasks[0].prompt_file === 'build-variations.md' && varRun.tasks[0].agent === 'builder' && varRun.tasks[0].values.COUNT === '3',
+      'jobs.mjs variations dispatches a build-variations.md builder task before final Submit');
+    ok(varBrief.requests.length === 1 && varBrief.requests[0].id === 'n1' && R('stages/gates/gate-3.variations.json').status === 'building',
+      'jobs.mjs variations writes the per-direction variation brief and marks status building');
+    // 3. Builder adds 3 new options + original to stages/F2/f0-01-document/app/ and re-captures.
+    W('stages/F2/f0-01-document/app/app.js', `
+      const OPTS = [
+        { id: 'original', label: 'Original', html: '<header data-var-slot="header"><h1>Original</h1><button>Book</button></header>' },
+        { id: 'compact', label: 'Compact row', html: '<header data-var-slot="header"><span>Compact</span><button>Book</button></header>' },
+        { id: 'split', label: 'Split search', html: '<header data-var-slot="header"><span>Split</span><input aria-label="Search"><button>Book</button></header>' },
+        { id: 'tabs', label: 'Tabbed nav', html: '<header data-var-slot="header"><nav><button>Rooms</button><button>Mine</button></nav></header>' },
+      ];
+      let active = 'original';
+      const r = () => {
+        const cur = OPTS.find((o) => o.id === active) || OPTS[0];
+        document.getElementById('app').innerHTML = cur.html + '<main><h2>' + (location.hash || '#home') + '</h2></main>';
+      };
+      window.gateSlots = () => [{ id: 'header', label: 'Header bar', scope: 'global', from_note: 'n1', active, options: OPTS.map(({ id, label }) => ({ id, label })) }];
+      window.gateSetSlot = (id, opt) => { if (id === 'header' && OPTS.some((o) => o.id === opt)) { active = opt; r(); } };
+      addEventListener('hashchange', r); r();
+    `);
+    tool('capture.mjs', 'states', 'stages/F2/f0-01-document');
+    const f2Slots = R('stages/F2/f0-01-document/captures/slots.json');
+    ok(f2Slots.length === 1 && f2Slots[0].options.length === 4 && f2Slots[0].options.every((o) => has(o.crop)) && R('stages/F2/f0-01-document/captures/qa.json').length === 0,
+      'capture states discovers window.gateSlots(), captures all 4 option crops, and clears per-variant QA');
+    // 4. gate.mjs refresh updates gate-3 in place without closing it.
+    tool('gate.mjs', 'refresh', 'gate-3');
+    const g3Ref = R('board/gates/gate-3/gate.json');
+    const g3Doc = g3Ref.items.find((i) => i.id === 'f0-01-document');
+    ok(g3Ref.revision === 2 && g3Ref.fulfilled_notes?.includes('n1') && g3Doc.slots?.length === 1 && R('stages/gates/gate-3.variations.json').status === 'ready',
+      'gate.mjs refresh bumps revision, attaches slots, marks n1 fulfilled, and sets variations status ready');
+    // 5. Owner leaves variant-anchored notes and submits; gate.mjs record + taste.mjs record capture controlled exemplars.
+    W('stages/gates/gate-3.feedback.json', {
+      format: 1, gate: 'gate-3', submitted: true, picks: [],
+      variants: { 'f0-01-document': { header: 'split' } },
+      notes: [
+        { id: 'n1', number: 1, kind: 'variations', text: 'Try compact and split search headers', about: { direction: 'f0-01-document', scenario: 's01', state: '#home', region: { x: 0, y: 0, w: 1, h: 0.1 } } },
+        { id: 'n2', number: 2, text: 'Split search feels clearest; bring compact height from option 2', about: { direction: 'f0-01-document', scenario: 's01', state: '#home', slot: 'header', slot_label: 'Header bar', variant: 'split', variant_label: 'Split search', variant_index: 3, variant_total: 4, region: { x: 0, y: 0, w: 1, h: 0.1 } } },
+      ],
+    });
+    W('stages/gates/gate-3.verdicts.json', { 'f0-01-document': 'keep', 'f0-01-document::slot:header': 'split' });
+    tool('gate.mjs', 'record', 'gate-3');
+    const g3Rec = R('stages/gates/gate-3.json');
+    ok(g3Rec.variation_requests?.length === 1 && g3Rec.variation_requests[0].fulfilled === true && g3Rec.slot_notes?.length === 1 && g3Rec.slot_notes[0].variant === 'split' && g3Rec.active_variants?.['f0-01-document']?.header === 'split',
+      'gate.mjs record surfaces fulfilled variation_requests, slot_notes, and passive active_variants');
+    tool('taste.mjs', 'record', 'gate-3');
+    const ex3 = R('taste/exemplars.json').filter((e) => e.gate === 'gate-3' && /Header bar/.test(e.part ?? ''));
+    ok(ex3.length === 4 && ex3.find((e) => e.verdict === 'picked')?.caption === 'Split search' && ex3.filter((e) => e.verdict === 'passed').length === 3 && ex3.every((e) => has(e.image)),
+      'taste.mjs record saves controlled picked/passed exemplars with slot crops from inferred slot verdicts');
+  }
+
   // ---------------------------------------------------------------- jobs
   section('jobs.mjs: every task');
   W('stages/gates/gate-3.json', { gate: 'gate-3', submitted: true, note: '', kept: [], nudged: F2.map((id) => ({ id, note: '' })), scrapped: [], picks: [], answers: [] });
@@ -488,6 +579,7 @@ try {
     ['interrogate', ['F2']], ['reproduce', ['F2']], ['fix-defects', ['F2']], ['graft', ['F2', 'gate-1', '--from', 'F0']],
     ['combine', ['F2', 'F2-mix', 'gate-3']], ['matrix', ['F2', 'stages/F2/council']], ['best-of', ['F2', 'stages/F2/council', '--base', 'f0-01-document']],
     ['port', ['f0-01-document', '--from', 'F2']], ['polish', ['f0-01-document', '--round', '1', '--council', 'stages/F2/council']],
+    ['variations', ['F2', 'gate-3', '--force']],
     ['handoff', ['f0-01-document', '--from', 'F2']],
     ['judge', ['stages/F0/council', '--family', 'codex']], ['judge', ['stages/F0/council', '--family', 'gemini']],
   ];
@@ -513,7 +605,7 @@ try {
       tool('jobs.mjs', task, ...args);
       for (const f of readdirSync(join(LAB, 'stages/runs')).filter((f) => f.includes('.claude-'))) all.push(R(`stages/runs/${f}`));
     }
-    const roles = { 'judge.md': 'judge', 'chair.md': 'judge', 'deliberate.md': 'judge', 'calibrate.md': 'judge', 'walker.md': 'walker', 'interrogate.md': 'walker', 'reproduce.md': 'walker', 'generate-F0.md': 'builder', 'build-F1.md': 'builder', 'build-F3.md': 'builder', 'polish-F3.md': 'builder', 'build-best-of.md': 'builder', 'fix-defects.md': 'builder', 'handoff.md': 'builder' };
+    const roles = { 'judge.md': 'judge', 'chair.md': 'judge', 'deliberate.md': 'judge', 'calibrate.md': 'judge', 'walker.md': 'walker', 'interrogate.md': 'walker', 'reproduce.md': 'walker', 'generate-F0.md': 'builder', 'build-F1.md': 'builder', 'build-F2.md': 'builder', 'build-F3.md': 'builder', 'build-variations.md': 'builder', 'polish-F3.md': 'builder', 'build-best-of.md': 'builder', 'fix-defects.md': 'builder', 'handoff.md': 'builder' };
     const tasks = all.flatMap((r) => r.tasks);
     const wrong = tasks.filter((t) => roles[t.prompt_file] && t.agent !== roles[t.prompt_file]).map((t) => `${t.prompt_file}→${t.agent}`);
     ok(all.every((r) => r.agent_prefix === 'design-lab') && !wrong.length && tasks.filter((t) => t.prompt_file === 'scout.md').every((t) => !t.agent),

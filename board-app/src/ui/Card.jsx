@@ -10,6 +10,7 @@ import { marksOn, newComp, targetOf } from '../model/marks.js';
 import { answered, answerOf } from '../model/notes.js';
 import { cropLive } from '../pick/crop.js';
 import { describe, elementAt, regionOf, screenOf, scrollAt } from '../pick/picker.js';
+import { slotContextForElement, slotContextForRegion } from '../pick/slots.js';
 import { Across } from './Across.jsx';
 import { MarkLayer } from './Marks.jsx';
 import { Pick } from './Grid.jsx';
@@ -17,12 +18,13 @@ import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
 import { InfoPopover } from './InfoPopover.jsx';
 import { NoteText } from './NoteText.jsx';
+import { SlotLayer, useIframeSlots, VariationsAction } from './Slots.jsx';
 import { FrameImage, StandIn } from './Thumb.jsx';
 import { VoiceControls } from './VoiceBar.jsx';
 
 // The fullscreen view over the dimmed grid, like Mobbin's flow view (C2, D34). It covers the header
 // too (chair defect 4). One slim bar: Back, what this is, the switch, one stepper, the notes.
-export function Card({ g, view, set, state, store, panel, act, draft, voice }) {
+export function Card({ g, view, set, state, store, panel, act, draft, voice, varCtrl }) {
   const c = view.card;
   const d = c.dir ? dirById(g, c.dir) : null;
   const L = navList(g, view);
@@ -72,6 +74,7 @@ export function Card({ g, view, set, state, store, panel, act, draft, voice }) {
               <Icon name="addcomment" /><span>Comment</span>
             </Button>
           )}
+          {!act.readOnly && <VariationsAction g={g} doc={state.doc} varStatus={varCtrl?.status} onRequest={varCtrl?.request} readOnly={act.readOnly} requesting={varCtrl?.requesting} prefix="card" />}
           {!act.readOnly && <VoiceControls voice={voice} prefix="card" />}
           <Button className="count-b" aria-pressed={view.panelCard} data-testid="card-count"
             aria-label={`${view.panelCard ? 'Hide' : 'Show'} your notes (${n.notes})${qs.length ? `, ${qOpen} questions to answer` : ''}`} title={`${view.panelCard ? 'Hide' : 'Show'} your notes`}
@@ -84,7 +87,7 @@ export function Card({ g, view, set, state, store, panel, act, draft, voice }) {
         <div className="cbody">
           {c.t === 'across' ? <Across g={g} view={view} set={set} doc={state.doc} />
             : c.t === 'pair' ? <PairBody g={g} view={view} set={set} state={state} store={store} voice={voice} />
-            : <ItemBody g={g} view={view} set={set} doc={state.doc} mk={mk} />}
+            : <ItemBody g={g} view={view} set={set} doc={state.doc} mk={mk} varCtrl={varCtrl} />}
         </div>
       </section>
       {panel && <aside className="side card-panel" aria-label="Your notes" data-testid="card-panel">{panel}</aside>}
@@ -128,23 +131,23 @@ function Switch({ g, view, set }) {
   );
 }
 
-function ItemBody({ g, view, set, doc, mk }) {
+function ItemBody({ g, view, set, doc, mk, varCtrl }) {
   const c = view.card;
   const d = dirById(g, c.dir);
-  if (c.t === 'sketch') return <FrameStage frame={d.frames[0]} view={view} set={set} caption={d.frames[0].shows} mk={mk} />;
+  if (c.t === 'sketch') return <FrameStage g={g} d={d} frame={d.frames[0]} view={view} set={set} caption={d.frames[0].shows} mk={mk} varCtrl={varCtrl} />;
   const gr = groupOf(g, c.dir, c.scn);
   const m = effMode(g, view);
   // When the scenario lacks what the switch is on, say what shows instead (D35: never swap silently).
   const said = g.proto && m !== view.mode
     ? <div className="said" data-testid="said">{view.mode === 'proto' ? 'This scenario has no prototype start, so its captured frames show.' : 'This scenario has no captured frames, so its prototype runs.'}</div>
     : null;
-  if (m === 'proto') return <>{said}<LiveStage g={g} d={d} gr={gr} view={view} set={set} mk={mk} /></>;
+  if (m === 'proto') return <>{said}<LiveStage g={g} d={d} gr={gr} view={view} set={set} mk={mk} varCtrl={varCtrl} /></>;
   const f = currentFrame(g, view);
   const i = gr.frames.indexOf(f);
   return (
     <>
       {said}
-      <FrameStage frame={f} view={view} set={set} mk={mk}
+      <FrameStage g={g} d={d} frame={f} view={view} set={set} mk={mk} varCtrl={varCtrl}
         caption={<><span className="scn-name">{g.scenarioName(c.scn)}</span><span className="dot">·</span><span>{i + 1} of {gr.frames.length}</span><span className="dot">·</span>{f.key && <span className="key" title="A key frame: the builder says it carries the idea">key</span>}<span className="ct">{f.caption}</span></>} />
       <Strip g={g} d={d} gr={gr} cur={f} set={set} doc={doc} />
     </>
@@ -165,14 +168,22 @@ function useSize(ref) {
 }
 
 // A frame fits the card by default; Full size shows it at its own resolution, and 200% zooms in (A5).
-// The frame sits in a box of its own size, so marks on it are fractions of the frame (spec 4.3).
-function FrameStage({ frame, view, set, caption, mk }) {
+// Standalone F0/F1 frames render as real same-origin HTML/CSS (crisp zoom, real DOM element picking,
+// and in-place variation slots at F1); PNG-only frames and F2/F3 snapshot frames render as images.
+function FrameStage({ g, d, frame, view, set, caption, mk, varCtrl }) {
   const z = view.zoom ?? 0;
   const ref = useRef(null);
+  const htmlRef = useRef(null);
   const { w: W, h: H } = useSize(ref);
+  const isHtml = !!frame?.html;
+  const rev = g?.revision ?? 1;
+  const htmlSrc = isHtml ? `${protoUrl(frame.html)}${rev > 1 ? `?rev=${rev}` : ''}` : null;
   const [nat, setNat] = useState(null);
-  useEffect(() => { setNat(null); }, [frame?.src]);
-  const aw = nat?.[0] ?? 1280, ah = nat?.[1] ?? 800;
+  const [htmlReady, setHtmlReady] = useState(false);
+  useEffect(() => { setNat(null); setHtmlReady(false); }, [frame?.src, htmlSrc]);
+  const defaultDims = frame?.viewport === 'phone' ? [390, 844] : [1440, 900];
+  const aw = isHtml ? (frame.width ?? defaultDims[0]) : (nat?.[0] ?? 1280);
+  const ah = isHtml ? (frame.height ?? defaultDims[1]) : (nat?.[1] ?? 800);
   const pad = 8;
   const k = z === 0 ? Math.max(0.01, Math.min((W - pad) / aw, (H - pad) / ah)) : z === 1 ? 1 : 2;
   const bw = aw * k, bh = ah * k;
@@ -180,20 +191,101 @@ function FrameStage({ frame, view, set, caption, mk }) {
   const box = { x: (cw - bw) / 2, y: (ch - bh) / 2, w: bw, h: bh };
   const t = mk?.t?.kind === 'frame' && mk.t.frame.id === frame?.id ? mk.t : null;
   const parts = t ? t.dir.parts.filter((p) => p.frame === frame.id) : [];
-  const loaded = !frame?.src || nat;
+  const dirId = t?.dir?.id ?? d?.id;
+  const slotState = useIframeSlots({
+    iframeRef: htmlRef,
+    dirId,
+    viewSlots: isHtml ? view.slots?.[dirId] : null,
+    onSetSlot: varCtrl?.onSetSlot,
+    slotNavRef: isHtml ? varCtrl?.slotNavRef : null,
+    rev,
+  });
+  const fulfilled = new Set(g?.fulfilledNotes ?? []);
+  const loaded = isHtml ? htmlReady : (!frame?.src || nat);
+
+  const onHtmlLoad = () => {
+    setHtmlReady(true);
+    slotState.syncLoad(htmlRef.current);
+  };
+  const pickHtml = (r, ev) => {
+    const f = htmlRef.current;
+    if (!f) { mk.act.open(newComp(t, r)); return; }
+    const b = f.getBoundingClientRect();
+    const el = elementAt(f, ev ? ev.clientX : b.left + b.width / 2, ev ? ev.clientY : b.top + b.height / 2);
+    if (!el) {
+      const slotCtx = slotContextForRegion(f, r);
+      mk.act.open(newComp(t, r, { about: { ...t.about, ...slotCtx }, crop: cropLive(f, null, r).catch(() => null) }));
+      return;
+    }
+    const info = describe(f, el);
+    const slotCtx = slotContextForElement(f, el);
+    mk.act.open(newComp(t, info.about.region, {
+      element: info.about.element,
+      about: { ...t.about, ...slotCtx },
+      crop: cropLive(f, el, info.about.region).catch(() => null),
+    }));
+  };
+  const drawHtml = (r) => {
+    const f = htmlRef.current;
+    const slotCtx = f ? slotContextForRegion(f, r) : {};
+    mk.act.open(newComp(t, r, {
+      about: { ...t.about, ...slotCtx },
+      ...(f ? { crop: cropLive(f, null, r).catch(() => null) } : {}),
+    }));
+  };
+  const hoverHtml = (e) => {
+    const f = htmlRef.current;
+    if (!f) return null;
+    const el = elementAt(f, e.clientX, e.clientY);
+    return el ? regionOf(el) : null;
+  };
+  const wheelHtml = (e) => { if (htmlRef.current) scrollAt(htmlRef.current, e.clientX, e.clientY, e.deltaX, e.deltaY); };
+
   return (
     <>
-      <div className="stage" data-zoom={z} data-testid="frame-stage" data-comment={view.marking && t && !mk.act.readOnly ? '' : undefined} ref={ref} tabIndex={-1}>
+      <div className="stage" data-zoom={z} data-testid="frame-stage" data-html={isHtml ? '' : undefined} data-comment={view.marking && t && !mk.act.readOnly ? '' : undefined} ref={ref} tabIndex={-1}>
         {W > 0 && (
           <div className="canvas" style={{ width: cw, height: ch }}>
-            <div className="fbox" style={{ left: box.x, top: box.y, width: bw, height: bh, fontSize: Math.max(9, 18 * k), visibility: loaded ? undefined : 'hidden' }}>
-              {frame?.src
+            <div className="fbox" style={{ left: box.x, top: box.y, width: bw, height: bh, fontSize: Math.max(9, 18 * k), visibility: loaded || isHtml ? undefined : 'hidden' }}>
+              {isHtml ? (
+                <div className="fhtml-wrap">
+                  <iframe
+                    ref={htmlRef}
+                    key={`${htmlSrc}#${rev}`}
+                    className="fhtml"
+                    src={htmlSrc}
+                    title={frame.caption ?? d?.name ?? 'Frame'}
+                    style={{ width: aw, height: ah, transform: `scale(${k})`, transformOrigin: '0 0' }}
+                    onLoad={onHtmlLoad}
+                    data-testid="frame-html"
+                  />
+                </div>
+              ) : frame?.src
                 ? <img className="fimg" src={fileUrl(frame.src)} alt={frame.caption ?? ''} draggable={false} decoding="async"
                     onLoad={(e) => setNat([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])} onError={() => setNat([1280, 800])} />
                 : <StandIn title={frame?.caption} body={frame?.shows} />}
               {t && loaded && (
-                <MarkLayer t={t} box={box} canvas={{ w: cw, h: ch }} view={view} act={mk.act} draft={mk.draft} notes={marksOn(mk.doc, t)} parts={parts}
-                  onPoint={(r) => mk.act.open(newComp(t, r))} onBox={(r) => mk.act.open(newComp(t, r))} />
+                <MarkLayer
+                  t={t} box={box} canvas={{ w: cw, h: ch }} view={view} act={mk.act} draft={mk.draft}
+                  notes={marksOn(mk.doc, t, null, isHtml ? slotState.activeMap : null, isHtml ? fulfilled : null)}
+                  parts={parts}
+                  onPoint={isHtml ? pickHtml : (r) => mk.act.open(newComp(t, r))}
+                  onBox={isHtml ? drawHtml : (r) => mk.act.open(newComp(t, r))}
+                  onHover={isHtml ? hoverHtml : undefined}
+                  onWheel={isHtml ? wheelHtml : undefined}
+                />
+              )}
+              {isHtml && loaded && slotState.mounted.length > 0 && (
+                <SlotLayer
+                  slots={slotState.slots}
+                  box={{ x: 0, y: 0, w: bw, h: bh }}
+                  hoveredSlot={slotState.hoveredSlot}
+                  focusedSlot={slotState.focusedSlot}
+                  onHoverPill={slotState.setPillHover}
+                  onFocusSlot={slotState.setFocusedSlot}
+                  onStep={slotState.stepSlot}
+                  justReady={varCtrl?.justReady}
+                />
               )}
             </div>
           </div>
@@ -201,6 +293,12 @@ function FrameStage({ frame, view, set, caption, mk }) {
       </div>
       <div className="cap">
         <span className="cap-t">{caption}</span>
+        {isHtml && slotState.mounted.length > 0 && (
+          <span className="var-hint" data-testid="var-hint" title="Hover a highlighted component or press [ / ] to flip variations">
+            <Icon name="k-variations" />
+            {slotState.mounted.length} {slotState.mounted.length === 1 ? 'variation' : 'variations'} · [ / ]
+          </span>
+        )}
         <span className="zm" role="group" aria-label="Frame size">
           <IconButton icon="zoomout" label={z ? `Zoom out: ${ZOOMS[z - 1].toLowerCase()}` : 'Zoom out'} disabled={z <= 0} onClick={() => set((v) => ({ ...v, zoom: Math.max(0, z - 1) }))} />
           <span className="zl" data-testid="zoom">{ZOOMS[z]}</span>
@@ -236,11 +334,12 @@ function Strip({ g, d, gr, cur, set, doc }) {
 
 // A live prototype, running on the board's own origin. It always looks unlike a captured frame (C6):
 // a "Live" bar under it names the start it ran from, picks another, and restarts (C7).
-function LiveStage({ g, d, gr, view, set, mk }) {
+function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   const start = currentStart(g, view);
   const k = `${view.card.dir}|${view.card.scn}`;
   const run = view.runs[k] ?? 0;
-  const src = `${protoUrl(d.prototype)}${start?.hash ?? ''}`;
+  const rev = g?.revision ?? 1;
+  const src = `${protoUrl(d.prototype)}${rev > 1 ? `?rev=${rev}` : ''}${start?.hash ?? ''}`;
   const frame = useRef(null);
   const [missing, setMissing] = useState(false);
   const screen = view.screens?.[k];
@@ -248,15 +347,25 @@ function LiveStage({ g, d, gr, view, set, mk }) {
   const { w: W, h: H } = useSize(stage);
   // The screen the prototype says it's on, so its marks show only there (data-contract.md).
   const [now, setNow] = useState(null);
+  const slotState = useIframeSlots({
+    iframeRef: frame,
+    dirId: d.id,
+    viewSlots: view.slots?.[d.id],
+    onSetSlot: varCtrl?.onSetSlot,
+    slotNavRef: varCtrl?.slotNavRef,
+    rev,
+  });
+  const fulfilled = new Set(g?.fulfilledNotes ?? []);
 
-  useEffect(() => { setMissing(false); setNow(null); }, [src, run]);
+  useEffect(() => { setMissing(false); setNow(null); }, [src, run, rev]);
   const onLoad = () => {
     const f = frame.current;
     try {
       const doc = f.contentDocument;
       if (doc?.title?.startsWith('404') || doc?.body?.textContent?.startsWith('{"error"')) setMissing(true);
       if (screen && typeof f.contentWindow.gateApplyScreen === 'function') f.contentWindow.gateApplyScreen(screen);
-      const look = () => setTimeout(() => setNow(screenOf(f)), 30);
+      slotState.syncLoad(f);
+      const look = () => setTimeout(() => { setNow(screenOf(f)); slotState.refresh(); }, 30);
       playDemo(f);
       for (const ev of ['click', 'keyup', 'change', 'hashchange']) (ev === 'hashchange' ? f.contentWindow : doc).addEventListener(ev, look, true);
       setNow(screenOf(f));
@@ -278,18 +387,20 @@ function LiveStage({ g, d, gr, view, set, mk }) {
     const c = newComp(t, info.about.region, { text: dm.text ?? '', element: info.about.element, about: withPlace(info.about), crop: cropLive(fr, el, info.about.region).catch(() => null) });
     if (dm.save) mk.act.saveNow(c); else mk.act.open(c);
   };
-  const withPlace = (about) => ({ ...t.about, url: about.url, ...(about.screen != null ? { screen: about.screen } : {}) });
+  const withPlace = (about, extra = {}) => ({ ...t.about, url: about.url, ...(about.screen != null ? { screen: about.screen } : {}), ...extra });
   // Comment mode: a click picks the element under the pointer (D2, D37); a drag draws a box.
   const pick = (r, ev) => {
     const b = f().getBoundingClientRect();
     const el = elementAt(f(), ev ? ev.clientX : b.left + b.width / 2, ev ? ev.clientY : b.top + b.height / 2);
     if (!el) return;
     const info = describe(f(), el);
-    mk.act.open(newComp(t, info.about.region, { element: info.about.element, about: withPlace(info.about), crop: cropLive(f(), el, info.about.region).catch(() => null) }));
+    const slotCtx = slotContextForElement(f(), el);
+    mk.act.open(newComp(t, info.about.region, { element: info.about.element, about: withPlace(info.about, slotCtx), crop: cropLive(f(), el, info.about.region).catch(() => null) }));
   };
   const drawn = (r) => {
     const about = { url: f().contentWindow.location.href, screen: screenOf(f()) };
-    mk.act.open(newComp(t, r, { about: withPlace(about), crop: cropLive(f(), null, r).catch(() => null) }));
+    const slotCtx = slotContextForRegion(f(), r);
+    mk.act.open(newComp(t, r, { about: withPlace(about, slotCtx), crop: cropLive(f(), null, r).catch(() => null) }));
   };
   const hover = (e) => { const el = elementAt(f(), e.clientX, e.clientY); return el ? regionOf(el) : null; };
   const wheel = (e) => scrollAt(f(), e.clientX, e.clientY, e.deltaX, e.deltaY);
@@ -305,10 +416,22 @@ function LiveStage({ g, d, gr, view, set, mk }) {
           ? <p className="said">This prototype isn't where the gate says ({d.prototype}).</p>
           : (
             <div className="fbox live-box">
-              <iframe ref={frame} key={`${src}#${run}`} src={src} title={`${d.name}, live from ${start?.caption ?? 'its start'}`} onLoad={onLoad} data-testid="proto" />
+              <iframe ref={frame} key={`${src}#${run}#${rev}`} src={src} title={`${d.name}, live from ${start?.caption ?? 'its start'}`} onLoad={onLoad} data-testid="proto" />
               {t && W > 0 && (
                 <MarkLayer t={t} box={{ x: 0, y: 0, w: W, h: H }} canvas={{ w: W, h: H }} view={view} act={mk.act} draft={mk.draft}
-                  notes={marksOn(mk.doc, t, now)} onPoint={pick} onBox={drawn} onHover={hover} onWheel={wheel} forceHover={forced} />
+                  notes={marksOn(mk.doc, t, now, slotState.activeMap, fulfilled)} onPoint={pick} onBox={drawn} onHover={hover} onWheel={wheel} forceHover={forced} />
+              )}
+              {W > 0 && slotState.mounted.length > 0 && (
+                <SlotLayer
+                  slots={slotState.slots}
+                  box={{ x: 0, y: 0, w: W, h: H }}
+                  hoveredSlot={slotState.hoveredSlot}
+                  focusedSlot={slotState.focusedSlot}
+                  onHoverPill={slotState.setPillHover}
+                  onFocusSlot={slotState.setFocusedSlot}
+                  onStep={slotState.stepSlot}
+                  justReady={varCtrl?.justReady}
+                />
               )}
             </div>
           )}
@@ -329,6 +452,12 @@ function LiveStage({ g, d, gr, view, set, mk }) {
         </Menu>
         <IconButton icon="restart" label="Restart the prototype from here" data-testid="restart"
           onClick={() => set((v) => ({ ...v, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 }, screens: { ...v.screens, [k]: null } }))} />
+        {slotState.mounted.length > 0 && (
+          <span className="var-hint" data-testid="var-hint" title="Hover a highlighted component or press [ / ] to flip variations">
+            <Icon name="k-variations" />
+            {slotState.mounted.length} {slotState.mounted.length === 1 ? 'variation' : 'variations'} · [ / ]
+          </span>
+        )}
         <span className="spacer" />
         <IconButton icon="external" label="Open the prototype on its own page" render={<a href={src} target="_blank" rel="noreferrer" />}/>
       </div>

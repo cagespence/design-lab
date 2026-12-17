@@ -56,8 +56,10 @@ Rank the list with `LEVEL` first. Fix other levels only when they're high severi
 
 ## Fix
 
-Copy `IN_DIR/app/`, `IN_DIR/states.json` and `IN_DIR/meta.json` to `OUT_DIR`. Then work down the
-list.
+Copy `IN_DIR/app/`, `IN_DIR/states.json` and `IN_DIR/meta.json` to `OUT_DIR`. If `IN_DIR/app/` held
+variation slots from an earlier in-gate micro-round, bake in the owner's chosen variant or synthesis
+and strip the `data-var-slot` / `gateSlots` / `gateSetSlot` scaffolding before polishing. Then work
+down the list.
 
 - **Never change flows or scope.** Keep every route, state, step and control, and every word on
   screen, except a label a judge couldn't read or understand; keep its meaning. If a problem can

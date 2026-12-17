@@ -47,12 +47,18 @@ export function targetOf(g, v) {
 }
 
 // The notes that sit on this target as marks. On a live prototype a note belongs to the start it ran
-// from and, when the prototype names its screens, to the screen it was made on.
-export function marksOn(doc, t, screen = null) {
+// from and, when the prototype names its screens, to the screen it was made on. When variation slots
+// are active, notes anchored to a slot variant only appear while that variant is showing, and
+// fulfilled "variations" request boxes step aside so the live slot stays unobstructed.
+export function marksOn(doc, t, screen = null, activeSlots = null, fulfilledNotes = null) {
   if (!t) return [];
   return doc.notes.filter((n) => {
     const a = n.about ?? {};
     if (!a.region || a.question || a.pair) return false;
+    if (n.kind === 'variations' && fulfilledNotes?.has(n.id)) return false;
+    if (a.slot && a.variant && activeSlots && Object.prototype.hasOwnProperty.call(activeSlots, a.slot)) {
+      if (activeSlots[a.slot] !== a.variant) return false;
+    }
     if (t.kind === 'frame') return a.frame === t.frame.id;
     if (a.frame || a.direction !== t.dir.id || a.state !== t.start.hash) return false;
     return (a.screen ?? null) === (screen ?? null);
@@ -133,6 +139,12 @@ export function placeBeside(b, r, cw, ch, w, h) {
 // The card's title says what the note is on, only when that's narrower than what's in view (D7).
 export function compTitle(comp, n, partName) {
   if (n) return `Note ${n.number ?? ''}`.trim();
+  if (comp.about?.slot) {
+    const sn = comp.about.slot_label ?? comp.about.slot;
+    const vl = comp.about.variant_label ?? comp.about.variant;
+    const idx = comp.about.variant_index && comp.about.variant_total ? `${comp.about.variant_index}/${comp.about.variant_total} ` : '';
+    return vl ? `${sn} · ${idx}${vl}` : sn;
+  }
   if (comp.part) return partName ?? 'This part';
   if (comp.element) return 'Note on this element';
   return 'New note';

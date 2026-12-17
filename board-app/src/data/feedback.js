@@ -88,6 +88,15 @@ export function removePick(doc, pair) {
   return { ...doc, picks: doc.picks.filter((p) => p.pair !== pair) };
 }
 
+// Passively remember the active variant per direction/slot as context (never overrides notes).
+export function putVariant(doc, dirId, slotId, optionId) {
+  if (!dirId || !slotId) return doc;
+  const prev = doc.variants ?? {};
+  const dirPrev = prev[dirId] ?? {};
+  if (dirPrev[slotId] === optionId) return doc;
+  return { ...doc, variants: { ...prev, [dirId]: { ...dirPrev, [slotId]: optionId } } };
+}
+
 // Submit works at any point and can be pressed again; the first submit time is kept.
 export function submit(doc, now = new Date().toISOString()) {
   return { ...doc, submitted: true, submitted_at: doc.submitted_at ?? now };
@@ -117,6 +126,17 @@ export function merge(local, remote, { keep = new Set(), removed = new Set() } =
   for (const l of local.picks) if (!pickBy.has(l.pair) && keep.has(`pick:${l.pair}`)) picks.push(l);
 
   const submitted_at = [local.submitted_at, remote.submitted_at].filter(Boolean).sort()[0] ?? null;
+  let variants = remote.variants ? { ...remote.variants } : undefined;
+  if (local.variants) {
+    variants = variants ?? {};
+    for (const [d, slots] of Object.entries(local.variants)) {
+      const merged = { ...(variants[d] ?? {}) };
+      for (const [s, v] of Object.entries(slots ?? {})) {
+        if (keep.has(`var:${d}:${s}`) || merged[s] === undefined) merged[s] = v;
+      }
+      variants[d] = merged;
+    }
+  }
   return {
     ...local,
     submitted: local.submitted || remote.submitted,
@@ -124,6 +144,7 @@ export function merge(local, remote, { keep = new Set(), removed = new Set() } =
     saved_at: later(remote.saved_at, local.saved_at) ? remote.saved_at : local.saved_at,
     notes,
     picks,
+    ...(variants ? { variants } : {}),
   };
 }
 

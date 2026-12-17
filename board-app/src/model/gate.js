@@ -60,8 +60,12 @@ export function buildGate(gate) {
     let frames;
     if (kind === 'sketches') {
       const sk = it.sketch ?? {};
-      const src = sk.src ?? it.images?.[0]?.src ?? it.frames?.[0]?.src ?? null;
-      frames = [{ id: `${it.id}@sketch`, kind: 'sketch', caption: 'Sketch', shows: sk.shows ?? it.one_liner ?? '', src, viewport: sk.viewport ?? 'desktop', scenario: null, step: 1, key: true }];
+      const img0 = it.images?.[0] ?? it.frames?.[0] ?? {};
+      const src = sk.src ?? img0.src ?? null;
+      const html = sk.html ?? img0.html ?? null;
+      const width = sk.width ?? img0.width ?? null;
+      const height = sk.height ?? img0.height ?? null;
+      frames = [{ id: `${it.id}@sketch`, kind: 'sketch', caption: 'Sketch', shows: sk.shows ?? it.one_liner ?? '', src, ...(html ? { html, width, height } : {}), viewport: sk.viewport ?? img0.viewport ?? 'desktop', scenario: null, step: 1, key: true }];
     } else {
       frames = (it.frames ?? []).map((f, i) => ({
         ...f,
@@ -76,7 +80,7 @@ export function buildGate(gate) {
       pick: !!it.recommended && rankOf.get(it) === topRank,
       prototype: hasProto(stage) ? it.prototype ?? null : null,
       starts: hasProto(stage) && it.prototype ? starts : [],
-      frames, parts: it.parts ?? [],
+      frames, parts: it.parts ?? [], slots: it.slots ?? [],
       // A combine round's mix names the prototype it builds on and the side it takes (RUNBOOK, Combine round).
       base: it.base ? { id: it.base, name: it.base_name ?? it.base } : null, stance: it.stance && it.stance !== 'none' ? it.stance : '',
     };
@@ -99,6 +103,7 @@ export function buildGate(gate) {
   const pairs = items.filter((i) => i.kind === 'pair');
   return {
     id: gate.gate_id, stage, kind, lab: gate.lab_name ?? 'Lab', words: stageWords(stage), proto: hasProto(stage),
+    revision: gate.revision ?? 1, fulfilledNotes: gate.fulfilled_notes ?? [],
     title: gate.title, ask: gate.ask ?? '', intro: gate.intro ?? '', hero, questions: gate.questions ?? [],
     dirs, scenarios, pairs,
     scenarioName: (sid) => scenarioLabel(names.get(sid)) ?? (sid ? `Scenario ${num(sid)}` : ''),

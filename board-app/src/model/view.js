@@ -10,6 +10,7 @@ export function initialView(over = {}) {
     fpos: {},          // 'dir|scn' → the frame id shown
     starts: {},        // 'dir|scn' → the start hash chosen, when not the scenario's own
     runs: {},          // 'dir|scn' → restart counter
+    slots: {},         // dirId → { [slotId]: optionId }, persisted globally across screens/scenarios
     last: null,        // the item just viewed, marked on the grid
     tw: null,          // grid tile width (px); null → fit four across
     atw: null,         // across view tile width (px); null → fit
@@ -117,8 +118,12 @@ export const filtered = (v) => !!(v.filter.dirs || v.filter.scns);
 // Open a note where it was made (model/notes.js noteCard), with the notes beside it.
 export function goNote(v, target, id = null) {
   if (!target) return v;
-  const { card, mode, frame, start, screen } = target;
+  const { card, mode, frame, start, screen, slot, variant, variants } = target;
   const nv = { ...open(v, card, null), panelCard: true, marking: false, comp: null, sel: null, flash: id ?? v.flash };
+  if (card.dir && (slot && variant || variants)) {
+    const nextDirSlots = { ...(v.slots?.[card.dir] ?? {}), ...(variants ?? {}), ...(slot && variant ? { [slot]: variant } : {}) };
+    nv.slots = { ...(v.slots ?? {}), [card.dir]: nextDirSlots };
+  }
   if (card.t !== 'item') return nv;
   const k = `${card.dir}|${card.scn}`;
   if (mode) nv.mode = mode;

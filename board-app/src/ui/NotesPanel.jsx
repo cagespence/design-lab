@@ -284,6 +284,7 @@ function NoteItem({ g, n, doc, ro, store, state, view, remove, go, across }) {
   useEffect(() => { if (view.expanded === n.id) setAll(true); }, [view.expanded]);
   const on = onLabel(g, n, { across });
   const kind = kindLabel(n);
+  const fulfilled = n.kind === 'variations' && (g.fulfilledNotes ?? []).includes(n.id);
   const long = (n.text ?? '').length > LONG;
   const failed = !!state.saveError && state.unsaved?.includes(n.id);
   const keepsWithout = isBox(n.about?.region) && n.kind && n.kind !== 'note';
@@ -292,9 +293,14 @@ function NoteItem({ g, n, doc, ro, store, state, view, remove, go, across }) {
       {n.number != null && <span className="num" aria-hidden="true">{n.number}</span>}
       <Crop g={g} n={n} onGo={() => go(n)} />
       <div className="nb">
-        {(on || kind) && (
+        {(on || kind || fulfilled) && (
           <div className="on">
             {kind && <span className="nkind" data-kind={n.kind}><Icon name={`k-${n.kind}`} />{kind}</span>}
+            {fulfilled && (
+              <button type="button" className="var-ready-badge" data-testid="var-ready-badge" onClick={() => go(n)} title="Variations ready — click to view and flip in place">
+                <Icon name="check" />Variations ready
+              </button>
+            )}
             {on && (noteCard(g, n) ? <button className="lnk" onClick={() => go(n)} title={`Show it: ${on}`}>{on}</button> : <span title={on}>{on}</span>)}
           </div>
         )}

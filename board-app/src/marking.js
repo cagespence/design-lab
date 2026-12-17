@@ -22,7 +22,15 @@ export function makeActions({ view, set, state, store, draft }) {
   }
 
   function crop(id, c, region, created) {
-    if (created && c.crop) { c.crop.then((b) => store.putCrop(id, b), () => {}); return; }
+    if (created && c.crop) {
+      c.crop.then((b) => {
+        if (b) store.putCrop(id, b);
+        else if (c.src) cropFrame(c.src, region).then((fb) => store.putCrop(id, fb), () => {});
+      }, () => {
+        if (c.src) cropFrame(c.src, region).then((fb) => store.putCrop(id, fb), () => {});
+      });
+      return;
+    }
     if (c.src) cropFrame(c.src, region).then((b) => store.putCrop(id, b), () => {});
   }
 

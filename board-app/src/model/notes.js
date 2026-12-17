@@ -41,7 +41,14 @@ export function onLabel(g, n, { across = false } = {}) {
   const a = n.about ?? {};
   const d = a.direction ? dirById(g, a.direction) : null;
   let l = '';
+  const slotTag = a.slot
+    ? `${a.slot_label ?? a.slot}${a.variant_label || a.variant ? ` · ${a.variant_index && a.variant_total ? `${a.variant_index}/${a.variant_total} ` : ''}${a.variant_label ?? a.variant}` : ''}`
+    : '';
   if (a.part && d) { const p = d.parts.find((x) => x.id === a.part); l = p ? `Part: ${p.name}` : ''; }
+  if (!l && slotTag) {
+    const elPart = a.element?.label ? ` · ${a.element.label}` : '';
+    l = `${slotTag}${elPart}`;
+  }
   if (!l && a.frame) {
     const f = frameById(g, a.frame)?.f;
     l = f ? (g.kind === 'sketches' ? '' : `${f.caption} · ${g.scenarioName(f.scenario ?? a.scenario)}`) : '';
@@ -53,6 +60,13 @@ export function onLabel(g, n, { across = false } = {}) {
   if (!l && a.scenario) l = `${g.scenarioName(a.scenario)}${a.direction ? '' : ' · every direction'}`;
   if (across && d) return l ? `${d.name} · ${l}` : d.name;
   return l;
+}
+
+// Notes marked "Variations" that aren't yet fulfilled by a live slot in the current gate (F1–F3).
+export function pendingVariationNotes(g, doc) {
+  if (!g || g.kind === 'pairs' || g.kind === 'sketches') return [];
+  const done = new Set(g.fulfilledNotes ?? []);
+  return (doc?.notes ?? []).filter((n) => n.kind === 'variations' && !done.has(n.id) && n.about?.direction);
 }
 
 export const kindLabel = (n) => (isBox(n.about?.region) && n.kind && n.kind !== 'note' ? KINDS[n.kind]?.label : null);
@@ -77,18 +91,22 @@ export function noteCard(g, n) {
   if (g.kind === 'sketches') return { card: { t: 'sketch', dir: d.id } };
   let frame = a.frame;
   if (!frame && a.part) frame = d.parts.find((p) => p.id === a.part)?.frame;
+  const slotReplay = {
+    ...(a.slot ? { slot: a.slot, variant: a.variant ?? null } : {}),
+    ...(a.variants ? { variants: a.variants } : {}),
+  };
   if (frame) {
     const f = frameById(g, frame)?.f;
     const scn = f?.scenario ?? a.scenario;
-    if (f && groupOf(g, d.id, scn)) return { card: { t: 'item', dir: d.id, scn }, mode: 'frames', frame: f.id };
+    if (f && groupOf(g, d.id, scn)) return { card: { t: 'item', dir: d.id, scn }, mode: 'frames', frame: f.id, ...slotReplay };
   }
   if (a.state) {
     const s = d.starts.find((x) => x.hash === a.state);
     const scn = a.scenario ?? s?.scenario;
-    if (scn && groupOf(g, d.id, scn)) return { card: { t: 'item', dir: d.id, scn }, mode: 'proto', start: a.state, screen: a.screen ?? null };
+    if (scn && groupOf(g, d.id, scn)) return { card: { t: 'item', dir: d.id, scn }, mode: 'proto', start: a.state, screen: a.screen ?? null, ...slotReplay };
   }
   const scn = a.scenario && groupOf(g, d.id, a.scenario) ? a.scenario : (g.hero.find((h) => groupOf(g, d.id, h)) ?? d.groups[0]?.scn);
-  return scn ? { card: { t: 'item', dir: d.id, scn } } : null;
+  return scn ? { card: { t: 'item', dir: d.id, scn }, ...slotReplay } : null;
 }
 
 // A direction opens on the scenario in view, else its first hero scenario (D30).

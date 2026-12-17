@@ -7,7 +7,7 @@
 // with no label, or with a label too faint to read (a light label on a light button renders blank,
 // and judges score that as a broken flow), and overflow (a page that scrolls sideways, text cut
 // off without an ellipsis, a box running past the right edge).
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_VIEWPORT, VIEWPORTS, ensureDir, listFiles, playwright, readJson, rel, serve, viewportOptions, writeJson } from './lib.mjs';
@@ -24,6 +24,154 @@ const browser = await chromium.launch();
 const manifest = [];
 const errors = [];
 const qa = [];
+const slotsMap = new Map(); // slotId -> { id, label, scope, from_note, where: Set, options: Map<optId, { id, label, crop }> }
+
+const safeSlug = (s) => String(s ?? '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'x';
+
+function recordSlotMeta(slot, whereId) {
+  if (!slot?.id || !Array.isArray(slot.options) || slot.options.length < 2) return;
+  let entry = slotsMap.get(slot.id);
+  if (!entry) {
+    entry = { id: slot.id, label: slot.label || slot.id, scope: slot.scope || 'screen', from_note: slot.from_note || null, where: new Set(), options: new Map() };
+    slotsMap.set(slot.id, entry);
+  }
+  if (slot.label && entry.label === entry.id) entry.label = slot.label;
+  if (slot.scope === 'global') entry.scope = 'global';
+  if (slot.from_note && !entry.from_note) entry.from_note = slot.from_note;
+  if (whereId) entry.where.add(whereId);
+  for (const opt of slot.options) {
+    if (!opt?.id) continue;
+    if (!entry.options.has(opt.id)) entry.options.set(opt.id, { id: opt.id, label: opt.label || opt.id, crop: null });
+  }
+}
+
+// Runs in the page: discover mounted variation slots via window.gateSlots() and/or [data-var-slot].
+function discoverSlotsInPage(root) {
+  const scope = root ?? document;
+  const out = [];
+  const seen = new Set();
+  const findEl = (id) => {
+    for (const el of scope.querySelectorAll('[data-var-slot]')) {
+      if (el.getAttribute('data-var-slot') === id) return el;
+    }
+    return null;
+  };
+  if (!root && typeof window.gateSlots === 'function') {
+    try {
+      for (const s of window.gateSlots() ?? []) {
+        if (!s?.id || seen.has(s.id)) continue;
+        const el = findEl(s.id);
+        const options = Array.isArray(s.options) ? s.options.map((o) => ({ id: String(o.id), label: String(o.label ?? o.id) })) : [];
+        if (options.length < 2) continue;
+        seen.add(s.id);
+        out.push({
+          id: String(s.id),
+          label: String(s.label ?? el?.getAttribute('data-var-slot-label') ?? s.id),
+          scope: s.scope ?? el?.getAttribute('data-var-scope') ?? 'screen',
+          from_note: s.from_note ?? el?.getAttribute('data-var-note') ?? null,
+          active: String(s.active ?? options[0].id),
+          mounted: !!el,
+          viaHook: true,
+          options,
+        });
+      }
+    } catch { /* prototype hook failed */ }
+  }
+  for (const el of scope.querySelectorAll('[data-var-slot]')) {
+    const id = el.getAttribute('data-var-slot');
+    if (!id || seen.has(id)) continue;
+    const opts = [...el.querySelectorAll('[data-var-opt]')].filter((o) => o.closest('[data-var-slot]') === el);
+    if (opts.length < 2) continue;
+    seen.add(id);
+    const activeEl = opts.find((o) => !o.hidden) ?? opts[0];
+    out.push({
+      id,
+      label: el.getAttribute('data-var-slot-label') || id,
+      scope: el.getAttribute('data-var-scope') || 'screen',
+      from_note: el.getAttribute('data-var-note') || null,
+      active: activeEl.getAttribute('data-var-opt'),
+      mounted: true,
+      viaHook: false,
+      options: opts.map((o) => ({ id: o.getAttribute('data-var-opt'), label: o.getAttribute('data-var-label') || o.getAttribute('data-var-opt') })),
+    });
+  }
+  return out;
+}
+
+// Runs in the page: switch one variation slot inside a specific root element (legacy frames).
+function setSlotOnElement(root, { slotId, optId }) {
+  let target = null;
+  for (const el of root.querySelectorAll('[data-var-slot]')) {
+    if (el.getAttribute('data-var-slot') === slotId) { target = el; break; }
+  }
+  if (!target) return false;
+  for (const o of target.querySelectorAll('[data-var-opt]')) {
+    if (o.closest('[data-var-slot]') !== target) continue;
+    o.hidden = o.getAttribute('data-var-opt') !== optId;
+  }
+  return true;
+}
+
+// Runs in the page: switch one variation slot on the full document (hook or declarative).
+function setSlotOnDocument({ slotId, optId, viaHook }) {
+  if (viaHook && typeof window.gateSetSlot === 'function') {
+    window.gateSetSlot(slotId, optId);
+    return true;
+  }
+  let target = null;
+  for (const el of document.querySelectorAll('[data-var-slot]')) {
+    if (el.getAttribute('data-var-slot') === slotId) { target = el; break; }
+  }
+  if (!target) return false;
+  for (const o of target.querySelectorAll('[data-var-opt]')) {
+    if (o.closest('[data-var-slot]') !== target) continue;
+    o.hidden = o.getAttribute('data-var-opt') !== optId;
+  }
+  return true;
+}
+
+async function inspectSlots({ page, rootLocator = null, frameId, captureCrops = true }) {
+  const slots = rootLocator
+    ? await rootLocator.evaluate(discoverSlotsInPage)
+    : await page.evaluate(discoverSlotsInPage);
+  for (const slot of slots) {
+    recordSlotMeta(slot, slot.mounted ? frameId : null);
+    if (!slot.mounted) continue;
+    const entry = slotsMap.get(slot.id);
+    const defaultOpt = slot.active ?? slot.options[0]?.id;
+    for (const opt of slot.options) {
+      if (opt.id !== defaultOpt) {
+        if (rootLocator) await rootLocator.evaluate(setSlotOnElement, { slotId: slot.id, optId: opt.id });
+        else await page.evaluate(setSlotOnDocument, { slotId: slot.id, optId: opt.id, viaHook: slot.viaHook });
+        await page.waitForTimeout(70);
+      }
+      const optEntry = entry?.options.get(opt.id);
+      if (captureCrops && optEntry && !optEntry.crop) {
+        try {
+          const slotLoc = (rootLocator ?? page).locator(`[data-var-slot="${slot.id.replace(/"/g, '\\"')}"]`).first();
+          const box = await slotLoc.boundingBox();
+          if (box && box.width >= 4 && box.height >= 4) {
+            const cropDir = ensureDir(join(outDir, 'slots'));
+            const cropPath = join(cropDir, `${safeSlug(slot.id)}--${safeSlug(opt.id)}.png`);
+            await slotLoc.screenshot({ path: cropPath });
+            optEntry.crop = rel(cropPath);
+          }
+        } catch { /* crop is optional */ }
+      }
+      if (opt.id !== defaultOpt) {
+        const findings = rootLocator
+          ? await rootLocator.evaluate(findUnreadable)
+          : await page.evaluate(findUnreadable);
+        for (const f of findings) qa.push({ id: frameId, slot: slot.id, variant: opt.id, ...f });
+      }
+    }
+    if (defaultOpt != null) {
+      if (rootLocator) await rootLocator.evaluate(setSlotOnElement, { slotId: slot.id, optId: defaultOpt });
+      else await page.evaluate(setSlotOnDocument, { slotId: slot.id, optId: defaultOpt, viaHook: slot.viaHook });
+      await page.waitForTimeout(40);
+    }
+  }
+}
 
 // Runs in the page: buttons and links whose label is missing or has contrast under 2:1.
 function findUnreadable(root) {
@@ -90,16 +238,76 @@ function findUnreadable(root) {
   return out;
 }
 
+// Detect whether an HTML file is a standalone frame page (<html data-frame=...> or <body data-frame=...>).
+function peekStandalone(file) {
+  const head = readFileSync(file, 'utf8').slice(0, 4096);
+  const tag = head.match(/<(?:html|body)\b[^>]*\bdata-frame\s*=\s*["']([^"']+)["'][^>]*>/i);
+  if (!tag) return null;
+  const vp = tag[0].match(/\bdata-viewport\s*=\s*["']([^"']+)["']/i)?.[1] ?? DEFAULT_VIEWPORT;
+  return { id: tag[1], viewport: vp };
+}
+
 if (mode === 'frames') {
-  const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
-  page.on('pageerror', (e) => errors.push(e.message));
+  let multiPage = null;
   for (const file of listFiles(dir, (p) => p.endsWith('.html'))) {
-    await page.goto(pathToFileURL(file).href, { waitUntil: 'load' });
-    await page.waitForTimeout(150);
-    for (const el of await page.locator('[data-frame]').all()) {
+    const standalone = peekStandalone(file);
+    if (standalone) {
+      const vpName = VIEWPORTS[standalone.viewport] ? standalone.viewport : DEFAULT_VIEWPORT;
+      const want = VIEWPORTS[vpName] ?? VIEWPORTS[DEFAULT_VIEWPORT];
+      const page = await browser.newPage(viewportOptions(vpName));
+      page.on('pageerror', (e) => errors.push(`${standalone.id}: ${e.message}`));
+      try {
+        await page.goto(pathToFileURL(file).href, { waitUntil: 'load' });
+        await page.waitForTimeout(150);
+        const meta = await page.evaluate(() => {
+          const root = document.documentElement.hasAttribute('data-frame') ? document.documentElement : document.body;
+          return {
+            id: root.getAttribute('data-frame'),
+            viewport: root.getAttribute('data-viewport'),
+            caption: root.getAttribute('data-caption') ?? '',
+            shows: root.getAttribute('data-shows') ?? '',
+          };
+        });
+        const id = meta.id || standalone.id;
+        const viewport = meta.viewport || vpName;
+        const actualVp = VIEWPORTS[viewport] ?? want;
+        if (actualVp.width !== want.width || actualVp.height !== want.height) {
+          await page.setViewportSize({ width: actualVp.width, height: actualVp.height });
+          await page.waitForTimeout(80);
+        }
+        const png = join(outDir, `${id}.png`);
+        await page.screenshot({ path: png });
+        for (const f of await page.evaluate(findUnreadable)) qa.push({ id, ...f });
+        await inspectSlots({ page, frameId: id, captureCrops: true });
+        manifest.push({
+          id,
+          file: rel(png),
+          viewport,
+          caption: meta.caption,
+          ...(meta.shows ? { shows: meta.shows } : {}),
+          source: rel(file),
+          standalone: true,
+          width: actualVp.width,
+          height: actualVp.height,
+        });
+      } catch (e) {
+        errors.push(`${standalone.id}: ${e.message.split('\n')[0]}`);
+      }
+      await page.close();
+      continue;
+    }
+
+    if (!multiPage) {
+      multiPage = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+      multiPage.on('pageerror', (e) => errors.push(e.message));
+    }
+    await multiPage.goto(pathToFileURL(file).href, { waitUntil: 'load' });
+    await multiPage.waitForTimeout(150);
+    for (const el of await multiPage.locator('[data-frame]').all()) {
       const id = await el.getAttribute('data-frame');
       const viewport = (await el.getAttribute('data-viewport')) ?? DEFAULT_VIEWPORT;
       const caption = (await el.getAttribute('data-caption')) ?? '';
+      const shows = (await el.getAttribute('data-shows')) ?? '';
       const box = await el.boundingBox();
       const want = VIEWPORTS[viewport];
       if (box && want && (Math.abs(box.width - want.width) > 2 || Math.abs(box.height - want.height) > 2)) {
@@ -108,9 +316,11 @@ if (mode === 'frames') {
       const png = join(outDir, `${id}.png`);
       await el.screenshot({ path: png });
       for (const f of await el.evaluate(findUnreadable)) qa.push({ id, ...f });
-      manifest.push({ id, file: rel(png), viewport, caption, source: rel(file) });
+      await inspectSlots({ page: multiPage, rootLocator: el, frameId: id, captureCrops: true });
+      manifest.push({ id, file: rel(png), viewport, caption, ...(shows ? { shows } : {}), source: rel(file) });
     }
   }
+  await multiPage?.close();
 }
 
 if (mode === 'states') {
@@ -136,6 +346,7 @@ if (mode === 'states') {
         const png = join(outDir, `${id}.png`);
         await page.screenshot({ path: png });
         for (const f of await page.evaluate(findUnreadable)) qa.push({ id, ...f });
+        await inspectSlots({ page, frameId: id, captureCrops: theme === 'light' });
         manifest.push({ id, file: rel(png), viewport: s.viewport ?? DEFAULT_VIEWPORT, caption: s.caption ?? '', theme, hash: s.hash });
       } catch (e) {
         errors.push(`${s.id}: ${e.message.split('\n')[0]}`);
@@ -149,7 +360,21 @@ if (mode === 'states') {
 await browser.close();
 writeJson(join(outDir, 'manifest.json'), manifest);
 writeJson(join(outDir, 'qa.json'), qa);
-console.log(`captured ${manifest.length} images into ${rel(outDir)}`);
+const slotsPath = join(outDir, 'slots.json');
+if (slotsMap.size > 0) {
+  const slotsOut = [...slotsMap.values()].map((s) => ({
+    id: s.id,
+    label: s.label,
+    scope: s.scope,
+    ...(s.from_note ? { from_note: s.from_note } : {}),
+    where: [...s.where],
+    options: [...s.options.values()],
+  }));
+  writeJson(slotsPath, slotsOut);
+} else if (existsSync(slotsPath)) {
+  rmSync(slotsPath, { force: true });
+}
+console.log(`captured ${manifest.length} images into ${rel(outDir)}${slotsMap.size ? ` (${slotsMap.size} variation slot(s))` : ''}`);
 if (qa.length) {
   const counts = qa.reduce((m, q) => ({ ...m, [q.kind]: (m[q.kind] ?? 0) + 1 }), {});
   console.log(`${qa.length} problem(s) in captures/qa.json (${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ')}). Fix them before a council sees this:`);
@@ -160,7 +385,7 @@ if (qa.length) {
     if (q.kind === 'overflow') return `"${q.text}" overflows its box by ${q.by_px}px`;
     return JSON.stringify(q);
   };
-  for (const q of qa.slice(0, 15)) console.log(`  - ${q.id}: ${say(q)}`);
+  for (const q of qa.slice(0, 15)) console.log(`  - ${q.id}${q.slot ? ` [${q.slot}=${q.variant}]` : ''}: ${say(q)}`);
 }
 if (errors.length) {
   console.log(`${errors.length} problem(s):`);

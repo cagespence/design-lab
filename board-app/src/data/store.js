@@ -5,7 +5,7 @@
 // - Another window's changes arrive over Server-Sent Events and merge in; a note this window hasn't
 //   saved yet, or is typing in, is never overwritten.
 import * as api from './api.js';
-import { emptyFeedback, merge, normalize, putNote, putPick, removeNote, removePick, submit } from './feedback.js';
+import { emptyFeedback, merge, normalize, putNote, putPick, putVariant, removeNote, removePick, submit } from './feedback.js';
 
 const DEBOUNCE = 500;
 const RETRY = [1000, 2000, 4000, 8000, 15000];
@@ -20,7 +20,7 @@ function stashWrite(gate, value) {
 
 // `io` swaps the server for something else: memoryIO() for the named fixture states, which never
 // touch the disk.
-export function createStore(gate, { readOnly = false, io = api } = {}) {
+export function createStore(gate, { readOnly = false, io = api, onGate, onVariations } = {}) {
   const keepLocal = io === api;
   let state = {
     gate,
@@ -89,6 +89,10 @@ export function createStore(gate, { readOnly = false, io = api } = {}) {
   }
 
   function changedSince(id, sent) {
+    if (id.startsWith('var:')) {
+      const [, d, s] = id.split(':');
+      return state.doc.variants?.[d]?.[s] !== sent.variants?.[d]?.[s];
+    }
     if (id.startsWith('pick:')) {
       const pair = id.slice(5);
       return state.doc.picks.find((p) => p.pair === pair)?.updated_at !== sent.picks.find((p) => p.pair === pair)?.updated_at;
@@ -130,6 +134,8 @@ export function createStore(gate, { readOnly = false, io = api } = {}) {
     if (events || closed) return;
     events = io.feedbackEvents(gate, {
       onFeedback: receive,
+      onGate: (gDoc) => onGate?.(gDoc),
+      onVariations: (vDoc) => onVariations?.(vDoc),
       onOpen: () => {
         set({ live: true, everLive: true });
         // Back after the server was away: pick up anything that changed, and send what's waiting.
@@ -194,6 +200,11 @@ export function createStore(gate, { readOnly = false, io = api } = {}) {
       if (state.readOnly) return;
       dirty.delete(`pick:${pair}`); removed.add(`pick:${pair}`);
       set({ doc: removePick(state.doc, pair), save: 'pending' }); stash(); schedule(DEBOUNCE);
+    },
+    putVariant(dirId, slotId, optionId) {
+      if (state.readOnly || !dirId || !slotId) return;
+      if (state.doc.variants?.[dirId]?.[slotId] === optionId) return;
+      change((d) => putVariant(d, dirId, slotId, optionId), [`var:${dirId}:${slotId}`]);
     },
     submit() {
       if (state.readOnly || !state.loaded) return;

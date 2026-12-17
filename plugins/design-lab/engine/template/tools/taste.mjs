@@ -105,6 +105,58 @@ if (cmd === 'record') {
       const part = (item[p.direction]?.parts ?? []).find((x) => x.id === p.part);
       out.push({ gate: gateId, stage: board.stage, direction: p.direction, part: part?.name ?? p.part, verdict: p.verdict === 'drop' ? 'dropped' : 'kept', words: [part?.what, p.note].filter(Boolean).join(' — Owner: '), image: keepImage(cropFor(`${p.direction}::${p.part}`) ? L(cropFor(`${p.direction}::${p.part}`)) : fromBoard(part?.src), `${gateId}-${p.direction}-${p.part}`) });
     }
+    // Variation slots: controlled same-context comparisons inferred from the owner's words.
+    // verdicts.json may hold "<dir>::slot:<slotId>": "<chosenVariantId>" (marks winner picked, rest passed)
+    // and/or "<dir>::slot:<slotId>::<variantId>": "keep|drop" (ideal when combining parts of multiple variants).
+    const verdictsPath = L(`stages/gates/${gateId}.verdicts.json`);
+    const verdicts = existsSync(verdictsPath) ? readJson(verdictsPath) : {};
+    const slotNotes = rec.slot_notes ?? [];
+    const noteTextFor = (dir, slotId, varId) => slotNotes
+      .filter((n) => n.direction === dir && n.slot === slotId && (!varId || n.variant === varId))
+      .map((n) => n.text).filter(Boolean).join(' ');
+    const noteCropFor = (dir, slotId, varId) => slotNotes
+      .find((n) => n.direction === dir && n.slot === slotId && n.variant === varId && n.crop && existsSync(L(n.crop)))?.crop ?? null;
+    const recordedVariants = new Set();
+    for (const [k, val] of Object.entries(verdicts)) {
+      const m = /^([^:]+)::slot:([^:]+)(?:::(.+))?$/.exec(k);
+      if (!m || !val) continue;
+      const [, dirId, slotId, explicitVar] = m;
+      const slot = (item[dirId]?.slots ?? []).find((s) => s.id === slotId);
+      const slotName = slot?.label ?? slotId;
+      if (explicitVar) {
+        const rk = `${dirId}::${slotId}::${explicitVar}`;
+        if (recordedVariants.has(rk)) continue;
+        recordedVariants.add(rk);
+        const opt = slot?.options?.find((o) => o.id === explicitVar);
+        const imgPath = noteCropFor(dirId, slotId, explicitVar) ?? opt?.crop ?? null;
+        const words = noteTextFor(dirId, slotId, explicitVar) || noteTextFor(dirId, slotId, null);
+        out.push({
+          gate: gateId, stage: board.stage, direction: dirId,
+          part: `${slotName} · ${opt?.label ?? explicitVar}`,
+          verdict: val === 'drop' || val === 'scrap' ? 'dropped' : 'kept',
+          words,
+          image: keepImage(imgPath ? L(imgPath) : null, `${gateId}-${dirId}-slot-${slotId}-${explicitVar}`),
+          caption: opt?.label ?? explicitVar,
+        });
+      } else if (slot?.options?.length) {
+        for (const opt of slot.options) {
+          const rk = `${dirId}::${slotId}::${opt.id}`;
+          if (recordedVariants.has(rk)) continue;
+          recordedVariants.add(rk);
+          const picked = opt.id === val;
+          const imgPath = noteCropFor(dirId, slotId, opt.id) ?? opt.crop ?? null;
+          const words = noteTextFor(dirId, slotId, opt.id) || noteTextFor(dirId, slotId, null);
+          out.push({
+            gate: gateId, stage: board.stage, direction: dirId,
+            part: `${slotName} · ${opt.label ?? opt.id}`,
+            verdict: picked ? 'picked' : 'passed',
+            words,
+            image: keepImage(imgPath ? L(imgPath) : null, `${gateId}-${dirId}-slot-${slotId}-${opt.id}`),
+            caption: opt.label ?? opt.id,
+          });
+        }
+      }
+    }
   }
   const all = load(EX, []).filter((e) => e.gate !== gateId).concat(out);
   writeJson(EX, all);

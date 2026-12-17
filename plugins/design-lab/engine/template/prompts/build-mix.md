@@ -52,7 +52,9 @@ because two prototypes had different ones.
 - **Apply every owner note.** Go through each note in `GATE_FILE` (on every prototype, plus the
   overall note and the answers) and each decision in `decisions.md`. Each one either changes what
   you build or doesn't touch your mix. Record which in `applied.md` (below). A note the owner wrote
-  about another prototype still applies when your mix has the same thing.
+  about another prototype still applies when your mix has the same thing. If `BASE_DIR` carried
+  variation slots (`data-var-slot`, `gateSlots`, `gateSetSlot`), bake in the owner's chosen variant
+  or synthesis from `slot_notes` (and `active_variants` as context) and strip the slot scaffolding.
 - **Fix what broke.** Fix every finding in `BASE_DIR/interrogate/merged.json` that still applies,
   `reproduced` and `code_only` alike, and every failed walk in `BASE_DIR/walks/summary.json` that
   your mix still has. Above all: data a person may not see stays hidden on every path (search,

@@ -10,12 +10,14 @@
 //   GET /api/gates                          every gate in board/gates/, the live one marked
 //   GET /api/gates/<gate>                   board/gates/<gate>/gate.json
 //   GET /api/gates/<gate>/feedback          stages/gates/<gate>.feedback.json, or an empty document
-//   GET /api/gates/<gate>/feedback/events   Server-Sent Events: the feedback document each time it changes on disk
+//   GET /api/gates/<gate>/feedback/events   Server-Sent Events: feedback, gate refresh, and variation status
+//   GET /api/gates/<gate>/variations        stages/gates/<gate>.variations.json, or idle status
 //   GET /files/<path>                       a file under stages/, board/, taste/img/ or calibration/
 //   GET /stages/<...>                       the same files at their own address, so prototypes run at real URLs
 // Writes (live gate only):
-//   PUT /api/gates/<gate>/feedback          the whole feedback document → stages/gates/<gate>.feedback.json
-//   PUT /api/gates/<gate>/crops/<id>.png    a PNG → stages/gates/<gate>.crops/<id>.png
+//   PUT  /api/gates/<gate>/feedback            the whole feedback document → stages/gates/<gate>.feedback.json
+//   PUT  /api/gates/<gate>/crops/<id>.png      a PNG → stages/gates/<gate>.crops/<id>.png
+//   POST /api/gates/<gate>/variations/request  request an in-gate variations pass → stages/gates/<gate>.variations.json
 // Voice review (optional, local MLX Whisper + Silero VAD via tools/voice.mjs):
 //   GET  /api/voice/status
 //   GET  /api/gates/<gate>/voice/events     Server-Sent Events: ready, speech_start, speech_end, line, flushed
@@ -56,6 +58,7 @@ const TYPES = {
 const gatesDir = join(LAB, 'board', 'gates');
 const feedbackDir = join(LAB, 'stages', 'gates');
 const feedbackPath = (gate) => join(feedbackDir, `${gate}.feedback.json`);
+const variationsPath = (gate) => join(feedbackDir, `${gate}.variations.json`);
 
 // ---- gates -------------------------------------------------------------------------------------
 
@@ -96,6 +99,15 @@ function emptyFeedback(gate) {
 function readFeedbackText(gate) {
   const path = feedbackPath(gate);
   return existsSync(path) ? readFileSync(path, 'utf8') : JSON.stringify(emptyFeedback(gate));
+}
+
+function emptyVariations(gate) {
+  return { gate, status: 'idle', requests: [] };
+}
+
+function readVariationsText(gate) {
+  const path = variationsPath(gate);
+  return existsSync(path) ? readFileSync(path, 'utf8') : JSON.stringify(emptyVariations(gate));
 }
 
 // ---- files -------------------------------------------------------------------------------------
@@ -161,6 +173,7 @@ function checkFeedback(doc, gate) {
   if (!Array.isArray(doc.notes)) return 'notes must be an array';
   if (!Array.isArray(doc.picks)) return 'picks must be an array';
   if (typeof doc.submitted !== 'boolean') return 'submitted must be true or false';
+  if (doc.variants != null && (typeof doc.variants !== 'object' || Array.isArray(doc.variants))) return 'variants must be an object';
   for (const n of doc.notes) {
     if (!n || typeof n.id !== 'string' || !NAME.test(n.id)) return `note id ${JSON.stringify(n?.id)} is not allowed`;
     if (typeof n.about !== 'object' || n.about === null) return `note ${n.id} has no about`;
@@ -173,6 +186,8 @@ function checkFeedback(doc, gate) {
 
 const listeners = new Map(); // gate → Set of responses
 let lastSent = new Map();    // gate → text, so a write we already announced isn't sent twice
+let lastGateSent = new Map();
+let lastVarSent = new Map();
 
 function announce(gate) {
   const set = listeners.get(gate);
@@ -185,18 +200,64 @@ function announce(gate) {
   for (const res of set) res.write(data);
 }
 
+function announceGate(gate) {
+  const set = listeners.get(gate);
+  if (!set?.size) return;
+  const path = join(gatesDir, gate, 'gate.json');
+  if (!existsSync(path)) return;
+  let text;
+  try { text = readFileSync(path, 'utf8'); JSON.parse(text); } catch { return; }
+  if (lastGateSent.get(gate) === text) return;
+  lastGateSent.set(gate, text);
+  const data = `event: gate\ndata: ${text.replace(/\n/g, '')}\n\n`;
+  for (const res of set) res.write(data);
+}
+
+function announceVariations(gate) {
+  const set = listeners.get(gate);
+  if (!set?.size) return;
+  let text;
+  try { text = readVariationsText(gate); JSON.parse(text); } catch { return; }
+  if (lastVarSent.get(gate) === text) return;
+  lastVarSent.set(gate, text);
+  const data = `event: variations\ndata: ${text.replace(/\n/g, '')}\n\n`;
+  for (const res of set) res.write(data);
+}
+
 let watching = false;
-function watchFeedback() {
-  if (watching) return;
-  mkdirSync(feedbackDir, { recursive: true });
-  watching = true;
-  const timers = new Map();
-  watch(feedbackDir, (_, name) => {
-    const m = /^([a-z0-9][a-z0-9-]*)\.feedback\.json$/.exec(String(name ?? ''));
-    if (!m) return;
-    clearTimeout(timers.get(m[1]));
-    timers.set(m[1], setTimeout(() => announce(m[1]), 40));
-  });
+const gateWatchers = new Map();
+function watchFeedback(gate) {
+  if (!watching) {
+    mkdirSync(feedbackDir, { recursive: true });
+    watching = true;
+    const timers = new Map();
+    watch(feedbackDir, (_, name) => {
+      const s = String(name ?? '');
+      const mf = /^([a-z0-9][a-z0-9-]*)\.feedback\.json$/.exec(s);
+      if (mf) {
+        clearTimeout(timers.get(`f:${mf[1]}`));
+        timers.set(`f:${mf[1]}`, setTimeout(() => announce(mf[1]), 40));
+        return;
+      }
+      const mv = /^([a-z0-9][a-z0-9-]*)\.variations\.json$/.exec(s);
+      if (mv) {
+        clearTimeout(timers.get(`v:${mv[1]}`));
+        timers.set(`v:${mv[1]}`, setTimeout(() => announceVariations(mv[1]), 40));
+      }
+    });
+  }
+  if (gate && !gateWatchers.has(gate)) {
+    const dir = join(gatesDir, gate);
+    if (existsSync(dir)) {
+      let timer = null;
+      const w = watch(dir, (_, name) => {
+        if (name && String(name) !== 'gate.json') return;
+        clearTimeout(timer);
+        timer = setTimeout(() => announceGate(gate), 40);
+      });
+      gateWatchers.set(gate, w);
+    }
+  }
 }
 
 // ---- requests ----------------------------------------------------------------------------------
@@ -262,7 +323,7 @@ async function handle(req, res) {
     }
 
     if (parts[3] === 'feedback' && parts[4] === 'events' && parts.length === 5 && req.method === 'GET') {
-      watchFeedback();
+      watchFeedback(gate);
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       res.write('retry: 2000\n\n');
       if (!listeners.has(gate)) listeners.set(gate, new Set());
@@ -270,6 +331,43 @@ async function handle(req, res) {
       const ping = setInterval(() => res.write(': ping\n\n'), 25000);
       req.on('close', () => { clearInterval(ping); listeners.get(gate)?.delete(res); });
       return;
+    }
+
+    if (parts[3] === 'variations' && parts.length === 4 && req.method === 'GET') {
+      let text;
+      try { text = readVariationsText(gate); JSON.parse(text); } catch (e) { return fail(res, 500, `variations status can't be read: ${e.message}`); }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(text);
+    }
+
+    if (parts[3] === 'variations' && parts[4] === 'request' && parts.length === 5 && req.method === 'POST') {
+      if (liveGate() !== gate) return fail(res, 409, `${gate} is not the live gate; earlier gates are read-only`);
+      let body = {};
+      try {
+        const raw = (await readBody(req, MAX_FEEDBACK)).toString('utf8').trim();
+        if (raw) body = JSON.parse(raw);
+      } catch (e) { return fail(res, e.status ?? 400, e.status ? 'too large' : 'not JSON'); }
+      let fb;
+      try { fb = JSON.parse(readFeedbackText(gate)); } catch { fb = emptyFeedback(gate); }
+      const fulfilled = new Set(data.fulfilled_notes ?? []);
+      const wanted = Array.isArray(body.noteIds) ? new Set(body.noteIds) : null;
+      const requests = (fb.notes ?? [])
+        .filter((n) => n?.kind === 'variations' && !fulfilled.has(n.id) && (!wanted || wanted.has(n.id)))
+        .map((n) => ({
+          id: n.id,
+          ...(n.number != null ? { number: n.number } : {}),
+          direction: n.about?.direction ?? null,
+          scenario: n.about?.scenario ?? null,
+          text: (n.text ?? '').trim(),
+          about: n.about ?? {},
+          ...(n.crop ? { crop: n.crop } : {}),
+        }));
+      if (!requests.length) return fail(res, 400, 'No pending variation marks to request');
+      const now = new Date().toISOString();
+      const doc = { gate, status: 'requested', requested_at: now, revision: data.revision ?? 1, requests };
+      writeWhole(variationsPath(gate), JSON.stringify(doc, null, 2) + '\n');
+      announceVariations(gate);
+      return json(res, 200, doc);
     }
 
     if (parts[3] === 'crops' && parts.length === 5 && req.method === 'PUT') {

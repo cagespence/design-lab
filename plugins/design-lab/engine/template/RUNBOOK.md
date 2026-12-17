@@ -174,14 +174,35 @@ what needs their taste:
      `http://127.0.0.1:4317/`.
    - Write the address in `log.md` the first time.
 3. **Ping the owner.** `PushNotification`: "Gate N is ready: <one line on what to decide>. <address>".
-4. **Wait for Submit.** A gate blocks. Either end your turn until the owner says they submitted,
-   or watch `stages/gates/<gateId>.feedback.json` with the Monitor tool and go on when its
-   `submitted` turns true. The board saves as the owner types, so the file is there before Submit.
+4. **Wait for Submit (and handle in-gate variation requests).** A gate blocks until final Submit.
+   Either end your turn until the owner says they submitted or asked for variations, or watch both
+   `stages/gates/<gateId>.feedback.json` (`submitted: true`) and
+   `stages/gates/<gateId>.variations.json` (`status: "requested"`) with the Monitor tool. The board
+   saves as the owner types, so the feedback file is there before Submit.
+
+   **In-gate variations micro-round (no extra stage, no new council):** while a gate is open (F1,
+   F2, Combine or F3), the owner may mark components with the **Variations** kind and click
+   **Request variations** on the board (or ask in chat). When `stages/gates/<gateId>.variations.json`
+   turns `"requested"` (or the owner asks):
+   1. Run `node tools/jobs.mjs variations <stage> <gateId>` (defaults to 3 new options + verbatim
+      `Original` = 4 total; pass `--count N` to change). It reads the live `feedback.json` (so
+      other notes written so far are already respected), moves `.variations.json` to `"building"`,
+      and writes one Claude builder task per affected direction using `prompts/build-variations.md`.
+   2. Run the Claude workflow file. Each builder wires up in-place variation slots (`scope: "global"`
+      for shared chrome like headers/sidebars, `scope: "screen"` for local widgets), captures every
+      option with `capture.mjs`, and clears every `qa.json` issue (including `[slot=variant]` items).
+   3. Run `node tools/gate.mjs refresh <gateId>`. This updates the open `gate.json` in place without
+      closing the gate or changing council scores, marks the requested notes fulfilled, and pushes a
+      live SSE refresh to the open board so the owner can immediately flip through `1/4`…`4/4` in
+      place and leave notes (or ask for another micro-pass) before pressing Submit once.
+   4. Resume waiting for final Submit.
+
 5. **Read the feedback** once it's submitted:
    - `node tools/gate.mjs record <gateId>`. It reads `stages/gates/<gateId>.feedback.json` and
      writes the record `stages/gates/<gateId>.json`: the whole-gate note, answers, calibration
      picks with their reasons, every note with where it sits (direction, scenario, frame, part,
-     picked element), its box kind and its crop, and `no_words_on`.
+     picked element, variation slot & variant), its box kind and its crop, `variation_requests`,
+     `slot_notes`, `active_variants` (passive context), and `no_words_on`.
    - Directions with no words follow the judges: every recommended one goes forward and the rest
      stop (D2, D13). The record already applies this (`by_default`).
    - Directions and parts with words have no verdict until you write one in step 6. The record
@@ -209,11 +230,14 @@ what needs their taste:
    late on) is late context: see "Late context".
    **Verdicts:** the board has no verdict buttons (D13). Write
    `stages/gates/<gateId>.verdicts.json` (`{ "<item>": "keep|nudge|scrap|drop" }`, parts as
-   `<direction>::<part>`) from the words, then run `gate.mjs record` again, so `unsorted` is empty
-   apart from parts the words don't settle. Then `node tools/taste.mjs record <gateId>`: the owner's
-   verdicts and part verdicts become exemplars (images plus their words) in `taste/`, using a
-   note's saved crop where there is one. Then `node tools/taste.mjs export`, so the owner's next lab
-   starts with this taste.
+   `<direction>::<part>`, and inferred variation-slot judgements as `<direction>::slot:<slotId>`
+   set to the winning variant id or `<direction>::slot:<slotId>::<variantId>` set to `keep|drop`
+   when the owner synthesized multiple variants) from the words, then run `gate.mjs record` again,
+   so `unsorted` is empty apart from parts the words don't settle. Then
+   `node tools/taste.mjs record <gateId>`: the owner's verdicts, part verdicts, and controlled
+   variation-slot judgements become exemplars (images plus their words) in `taste/`, using a note's
+   saved crop or slot crop where there is one. Then `node tools/taste.mjs export`, so the owner's
+   next lab starts with this taste.
 
    A chair's question left unanswered and not answered in any note is "you decide", unless it
    blocks the next build. Then ask once, in chat.

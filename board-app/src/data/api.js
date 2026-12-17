@@ -15,6 +15,13 @@ async function ask(path, init) {
 export const listGates = async () => (await ask('/api/gates')).json();
 export const getGate = async (gate) => (await ask(`/api/gates/${gate}`)).json();
 export const getFeedback = async (gate) => (await ask(`/api/gates/${gate}/feedback`)).json();
+export const getVariations = async (gate) => (await ask(`/api/gates/${gate}/variations`)).json();
+
+export async function requestVariations(gate, body = {}) {
+  return (await ask(`/api/gates/${gate}/variations/request`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })).json();
+}
 
 export async function putFeedback(gate, doc) {
   return (await ask(`/api/gates/${gate}/feedback`, {
@@ -39,9 +46,11 @@ export const fileUrl = (path) => (path ? `/files/${String(path).replace(/^\/+/, 
 // A prototype runs at its own address on the board's origin, so its DOM can be read (D37).
 export const protoUrl = (path) => (path ? '/' + String(path).replace(/^\/+/, '') : null);
 
-export function feedbackEvents(gate, { onFeedback, onOpen, onError }) {
+export function feedbackEvents(gate, { onFeedback, onGate, onVariations, onOpen, onError }) {
   const es = new EventSource(`/api/gates/${gate}/feedback/events`);
-  es.addEventListener('feedback', (e) => { try { onFeedback(JSON.parse(e.data)); } catch { /* skip a bad event */ } });
+  es.addEventListener('feedback', (e) => { try { onFeedback?.(JSON.parse(e.data)); } catch { /* skip a bad event */ } });
+  es.addEventListener('gate', (e) => { try { onGate?.(JSON.parse(e.data)); } catch { /* skip */ } });
+  es.addEventListener('variations', (e) => { try { onVariations?.(JSON.parse(e.data)); } catch { /* skip */ } });
   es.addEventListener('open', () => onOpen?.());
   es.addEventListener('error', () => onError?.());
   return es;

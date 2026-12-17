@@ -298,14 +298,16 @@ export function createVoice({ lab, toolsDir }) {
       const seenKey = new Map();
       for (const n of notes) {
         const cleaned = String(n.text ?? '').replace(/\bwrite behaviour\b/gi, 'write behavior').replace(/^(?:um|uh|so|alright)[,\s]+/i, '').trim();
-        const key = JSON.stringify({ d: n.about?.direction ?? null, f: n.about?.frame ?? null, s: n.about?.state ?? null, p: n.about?.part ?? null, e: n.about?.element?.selector ?? null });
-        if (seenKey.has(key) && key !== '{"d":null,"f":null,"s":null,"p":null,"e":null}') {
+        const key = JSON.stringify({ d: n.about?.direction ?? null, f: n.about?.frame ?? null, s: n.about?.state ?? null, p: n.about?.part ?? null, e: n.about?.element?.selector ?? null, sl: n.about?.slot ?? null, v: n.about?.variant ?? null });
+        if (seenKey.has(key) && key !== '{"d":null,"f":null,"s":null,"p":null,"e":null,"sl":null,"v":null}') {
           const prev = seenKey.get(key);
           prev.text = `${prev.text} ${cleaned}`.trim();
           removals.push(n.id);
         } else {
           const u = { id: n.id, text: cleaned };
-          if (/\bremove this\b/i.test(cleaned) && n.about?.region && (n.about.region.w > 0.005 || n.about.region.h > 0.005)) u.kind = 'remove';
+          const hasBox = n.about?.region && (n.about.region.w > 0.005 || n.about.region.h > 0.005);
+          if (hasBox && /\bremove this\b/i.test(cleaned)) u.kind = 'remove';
+          else if (hasBox && /\bvariations\b/i.test(cleaned)) u.kind = 'variations';
           seenKey.set(key, u);
           updates.push(u);
         }
@@ -329,6 +331,7 @@ export function createVoice({ lab, toolsDir }) {
           id: d.id,
           name: d.name,
           parts: (d.parts ?? []).map((p) => ({ id: p.id, name: p.name })),
+          slots: (d.slots ?? []).map((s) => ({ id: s.id, label: s.label, options: (s.options ?? []).map((o) => ({ id: o.id, label: o.label })) })),
         })),
       questions: (gateDoc?.questions ?? []).map((q) => ({ id: q.id, question: q.question, directions: q.directions ?? [] })),
       notes: notes.map((n) => ({

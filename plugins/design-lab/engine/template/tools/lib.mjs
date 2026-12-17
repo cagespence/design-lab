@@ -175,7 +175,7 @@ export const TRACKS = {
 export const AGENT_ROLES = {
   judge: ['judge.md', 'calibrate.md', 'deliberate.md', 'chair.md', 'taste-check.md', 'interrogate-static.md', 'graft-critique.md'],
   walker: ['walker.md', 'interrogate.md', 'reproduce.md'],
-  builder: ['generate-F0.md', 'build-F1.md', 'build-F2.md', 'build-F3.md', 'build-mix.md', 'build-best-of.md', 'polish-F3.md', 'subtract.md', 'taste-fix.md', 'flow-matrix.md', 'make-sample-data.md', 'fix-defects.md', 'handoff.md'],
+  builder: ['generate-F0.md', 'build-F1.md', 'build-F2.md', 'build-F3.md', 'build-mix.md', 'build-best-of.md', 'build-variations.md', 'polish-F3.md', 'subtract.md', 'taste-fix.md', 'flow-matrix.md', 'make-sample-data.md', 'fix-defects.md', 'handoff.md'],
 };
 export const AGENT_PREFIX = CONFIG.claude_agents === undefined ? 'design-lab' : CONFIG.claude_agents || null;
 export const roleFor = (promptFile) => Object.keys(AGENT_ROLES).find((r) => AGENT_ROLES[r].includes(promptFile)) ?? null;

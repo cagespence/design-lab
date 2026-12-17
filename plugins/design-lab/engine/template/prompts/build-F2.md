@@ -23,6 +23,10 @@ in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) and `OUT_DI
    - An answer whose `choice` is `both` is still open. Build the option your note or
      `brief/decisions.md` gives you. If neither does, build the option that fits the direction, and
      say which in your summary.
+   - **Variation slots from the last gate**: if `GATE_FILE` includes `slot_notes` (or `active_variants`)
+     and `IN_DIR` had `data-var-slot` variations, bake the owner's preferred variant—or synthesis of
+     aspects they praised across variants—cleanly into your build and **strip all `data-var-slot` /
+     `data-var-opt` / `gateSlots` / `gateSetSlot` scaffolding** so this stage stays clean.
 6. For each graft in `GRAFTS`: the named frames (`where`) in the `from` direction's F1 folder, which
    sits next to `IN_DIR`. Fit the part into this direction without changing its idea.
 7. `LAB/taste.md`, `LAB/prompts/neutral-kit.css` and `LAB/data/sample-data.json`.

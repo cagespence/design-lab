@@ -167,7 +167,7 @@
   .ctitle > :not(.t-main):not(.t-sub) { flex-shrink: 0; }
   .ctitle .pick { flex-shrink: 1; min-width: 0; overflow: hidden; }
   @container (max-width: 1000px) {
-    .backb > span, .cmb > span, .talkb > span, .count-q { display: none; }
+    .backb > span, .cmb > span, .talkb > span, .varb > span:not(.var-n), .count-q { display: none; }
   }
   @container (max-width: 820px) {
     .ctitle .pick, .t-sub { display: none; }
@@ -516,4 +516,86 @@
   .vtarget { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 16rem; color: oklch(0.84 0.13 320); }
   .vline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; opacity: 0.9; }
   .vmsg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ---- standalone HTML/CSS frames (F0/F1) & in-place variation slots ---- */
+  :root {
+    --gb-var: light-dark(oklch(0.52 0.17 295), oklch(0.74 0.14 295));
+    --gb-var-soft: color-mix(in oklab, var(--gb-var) 12%, transparent);
+  }
+  .fhtml-wrap { position: absolute; inset: 0; overflow: hidden; background: white; box-shadow: 0 0 0 1px var(--gb-edge); }
+  .fhtml { display: block; border: 0; background: white; }
+
+  .slots { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+  .slot-box {
+    position: absolute; pointer-events: none; border-radius: 3px;
+    outline: 1.5px dashed transparent; transition: outline-color .12s, background-color .12s;
+  }
+  .slot-box.active { outline: 2px solid var(--gb-var); background: color-mix(in oklab, var(--gb-var) 6%, transparent); }
+  .slot-box.pulse { animation: gb-var-pulse 1.4s ease-out 1; }
+  @keyframes gb-var-pulse {
+    0% { outline: 2px solid var(--gb-var); background: var(--gb-var-soft); }
+    100% { outline-color: transparent; background: transparent; }
+  }
+
+  .slot-pill {
+    position: absolute; pointer-events: auto; display: inline-flex; align-items: center; gap: 1px;
+    height: 26px; padding: 2px; border-radius: 999px;
+    background: color-mix(in oklab, var(--ui-background) 94%, transparent);
+    color: var(--ui-foreground);
+    border: 1px solid var(--gb-edge);
+    box-shadow: var(--ui-shadow);
+    font-size: 0.75rem; line-height: 1; white-space: nowrap; max-width: min(20rem, calc(100% - 12px));
+    transition: border-color .12s, background-color .12s, box-shadow .12s;
+  }
+  .slot-pill.changed { border-color: color-mix(in oklab, var(--gb-var) 65%, var(--ui-border)); }
+  .slot-pill.open { border-color: var(--gb-var); background: var(--ui-background); box-shadow: 0 0 0 2px var(--gb-var-soft), var(--ui-shadow); }
+  .slot-pill.pulse { animation: gb-var-pill 1.4s ease-out 1; }
+  @keyframes gb-var-pill { 0% { box-shadow: 0 0 0 0 var(--gb-var); } 100% { box-shadow: 0 0 0 12px transparent; } }
+  .sp-main, .sp-btn {
+    all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    height: 20px; border-radius: 999px; color: inherit;
+  }
+  .sp-main { gap: 0.25rem; padding-inline: 0.45rem; min-width: 0; }
+  .sp-main .ic { width: 12px; height: 12px; color: var(--gb-var); }
+  .sp-main:hover { background: var(--ui-muted); }
+  .sp-main:focus-visible, .sp-btn:focus-visible { outline: 2px solid var(--gb-var); outline-offset: 1px; }
+  .sp-pos { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .slot-pill.changed .sp-pos { color: var(--gb-var); }
+  .sp-lbl { color: var(--ui-muted-foreground); overflow: hidden; text-overflow: ellipsis; max-width: 11rem; padding-left: 0.125rem; }
+  .sp-btn { width: 20px; }
+  .sp-btn .ic { width: 12px; height: 12px; }
+  .sp-btn:hover { background: var(--ui-muted); }
+
+  .var-hint {
+    display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.125rem 0.5rem;
+    border-radius: 999px; font-size: 0.75rem; color: var(--gb-var);
+    background: var(--gb-var-soft); white-space: nowrap; flex: none;
+  }
+  .var-hint .ic { width: 12px; height: 12px; }
+
+  [data-slot="button"].varb {
+    gap: 0.375rem; border-color: color-mix(in oklab, var(--gb-var) 55%, var(--ui-border));
+    background: var(--gb-var-soft); color: var(--ui-foreground);
+  }
+  [data-slot="button"].varb:hover:not([data-disabled]) {
+    border-color: var(--gb-var); background: color-mix(in oklab, var(--gb-var) 20%, transparent);
+  }
+  .varb .ic { color: var(--gb-var); width: 14px; height: 14px; }
+  .varb .var-n {
+    display: inline-grid; place-items: center; min-width: 1.15rem; height: 1.15rem; padding-inline: 0.25rem;
+    border-radius: 999px; background: var(--gb-var); color: var(--ui-background); font-size: 0.6875rem; font-weight: 600;
+  }
+  .var-status {
+    display: inline-flex; align-items: center; gap: 0.375rem; height: calc(var(--ui-spacing) * 7);
+    padding-inline: 0.625rem; border-radius: 999px; font-size: 0.75rem; font-weight: 500;
+    background: var(--gb-var-soft); color: var(--gb-var); white-space: nowrap;
+  }
+  .var-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--gb-var); animation: gb-pulse 1.4s ease-in-out infinite; }
+  .var-ready-badge {
+    all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 0.2rem;
+    padding: 0 0.375rem; border-radius: 999px; background: var(--gb-var-soft); color: var(--gb-var);
+    font-weight: 500; font-size: 0.6875rem;
+  }
+  .var-ready-badge:hover { background: color-mix(in oklab, var(--gb-var) 22%, transparent); }
+  .var-ready-badge .ic { width: 11px; height: 11px; }
 }

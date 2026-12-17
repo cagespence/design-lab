@@ -33,7 +33,7 @@ export function MarkLayer({ t, box, canvas, view, act, notes, parts = [], onPoin
 
   function down(e) {
     if (e.button !== 0 || !marking) return;
-    if (e.target.closest('.kinds, .pin, .ptag, .notecard')) return;
+    if (e.target.closest('.kinds, .pin, .ptag, .notecard, .slot-pill')) return;
     const hnd = e.target.closest('[data-h]');
     const bm = e.target.closest('.boxm');
     const p0 = frac(e);

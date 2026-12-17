@@ -8,11 +8,12 @@ import { Filter } from './Filter.jsx';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
 import { SizeControl } from './SizeControl.jsx';
+import { VariationsAction } from './Slots.jsx';
 import { VoiceControls } from './VoiceBar.jsx';
 
 // One slim bar (B1, D38): what's being designed and the stage in plain words, the round's ask and
 // catch-up on request, the grid's size and filter, the notes, the save status and Submit.
-export function Header({ g, view, set, state, store, list, readOnly, fitTw, voice }) {
+export function Header({ g, view, set, state, store, list, readOnly, fitTw, voice, varCtrl }) {
   const c = counts(state.doc);
   return (
     <header className="top">
@@ -36,6 +37,7 @@ export function Header({ g, view, set, state, store, list, readOnly, fitTw, voic
         </TooltipTrigger>
         <TooltipContent>{view.panelHome ? 'Hide' : 'Show'} your notes</TooltipContent>
       </Tooltip>
+      {!readOnly && <VariationsAction g={g} doc={state.doc} varStatus={varCtrl?.status} onRequest={varCtrl?.request} readOnly={readOnly} requesting={varCtrl?.requesting} />}
       {!readOnly && <VoiceControls voice={voice} />}
       {!readOnly && <SaveStatus state={state} />}
       {!readOnly && <SubmitControl state={state} store={store} />}
