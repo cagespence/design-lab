@@ -161,6 +161,13 @@ function NoteCard({ comp, note, box, canvas, act, partName, draft }) {
     el?.focus({ preventScroll: true });
     el?.setSelectionRange(el.value.length, el.value.length);
   }, [comp.cid]);
+  // Sync externally dictated voice text into an open note card.
+  useEffect(() => {
+    if (comp.text != null) {
+      setText(comp.text);
+      draft.current = { cid: comp.cid, text: comp.text };
+    }
+  }, [comp.text]);
   const isbox = isBox(comp.region);
   const can = says({ ...comp, text });
   const title = compTitle(comp, note, partName);

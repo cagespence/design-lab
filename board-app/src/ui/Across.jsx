@@ -31,7 +31,7 @@ export function Across({ g, view, set, doc }) {
         const gr = d.groups.find((x) => x.scn === scn);
         const notes = doc.notes.filter((n) => n.about?.direction === d.id && n.about?.scenario === scn && ((n.text ?? '').trim() || n.kind));
         return (
-          <section key={d.id} className="arow" aria-label={d.name}>
+          <section key={d.id} className="arow" aria-label={d.name} data-dir={d.id}>
             <div className="arh">
               <button className="an" onClick={() => gr && go(d, (v) => v)} disabled={!gr} title={`Open ${d.name} on this scenario`}>{d.name}</button>
               {d.pick && <Pick />}

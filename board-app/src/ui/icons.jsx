@@ -26,6 +26,8 @@ const PATHS = {
   send: 'M8 13V3.5M4 7.5l4-4 4 4',
   external: 'M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4',
   grid: 'M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z',
+  mic: 'M8 2a2.25 2.25 0 0 1 2.25 2.25v3.5a2.25 2.25 0 0 1-4.5 0v-3.5A2.25 2.25 0 0 1 8 2ZM4 7.75a4 4 0 0 0 8 0M8 11.75V14M6 14h4',
+  sparkle: 'M8 2l1.2 3.8L13 7l-3.8 1.2L8 12l-1.2-3.8L3 7l3.8-1.2L8 2Z',
 };
 
 export function Icon({ name, className = '' }) {

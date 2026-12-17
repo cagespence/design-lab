@@ -46,3 +46,37 @@ export function feedbackEvents(gate, { onFeedback, onOpen, onError }) {
   es.addEventListener('error', () => onError?.());
   return es;
 }
+
+export const getVoiceStatus = async () => (await ask('/api/voice/status')).json();
+export const startVoice = async (gate) => (await ask(`/api/gates/${gate}/voice/start`, { method: 'POST' })).json();
+export const stopVoice = async (gate) => (await ask(`/api/gates/${gate}/voice/stop`, { method: 'POST' })).json();
+export async function sendVoiceAudio(gate, t, samples) {
+  await fetch(`/api/gates/${gate}/voice/audio`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream', 'x-voice-time': String(t) },
+    body: samples.buffer.slice(samples.byteOffset, samples.byteOffset + samples.byteLength),
+    cache: 'no-store',
+  });
+}
+export function logVoiceNote(gate, entry) {
+  fetch(`/api/gates/${gate}/voice/log`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(entry),
+    cache: 'no-store',
+  }).catch(() => {});
+}
+export async function cleanVoice(gate, body) {
+  return (await ask(`/api/gates/${gate}/voice/clean`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })).json();
+}
+export function voiceEvents(gate, { onEvent, onOpen, onError }) {
+  const es = new EventSource(`/api/gates/${gate}/voice/events`);
+  es.addEventListener('voice', (e) => { try { onEvent(JSON.parse(e.data)); } catch { /* skip */ } });
+  es.addEventListener('open', () => onOpen?.());
+  es.addEventListener('error', () => onError?.());
+  return es;
+}

@@ -32,7 +32,7 @@ export function Grid({ g, view, set, doc, tw, inert }) {
           const pick = doc.picks.find((x) => x.pair === p.id)?.pick;
           const last = view.last === `pair:${p.id}`;
           return (
-            <div key={p.id} className="tile pair-tile" data-last={last ? '' : undefined}>
+            <div key={p.id} className="tile pair-tile" data-pair={p.id} data-last={last ? '' : undefined}>
               <button className="th" onClick={() => openCard({ t: 'pair', pair: p.id })} aria-label={`Open pair ${i + 1}: ${p.question}${pick ? `, picked ${pick.toUpperCase()}` : ''}`}>
                 {['a', 'b'].map((s) => (
                   <span key={s} className="half" data-won={pick === s ? '' : undefined}>
@@ -56,7 +56,7 @@ export function Grid({ g, view, set, doc, tw, inert }) {
           const last = view.last === d.id;
           const n = notesOn((a) => a.direction === d.id);
           return (
-            <div key={d.id} className="tile" data-last={last ? '' : undefined}>
+            <div key={d.id} className="tile" data-dir={d.id} data-last={last ? '' : undefined}>
               <button className="th" onClick={() => openCard({ t: 'sketch', dir: d.id })} aria-label={`Open ${d.name}`}>
                 <FrameImage frame={d.frames[0]} fit="cover" />
                 {n > 0 && <span className="cnt" title={`${n} ${n === 1 ? 'note' : 'notes'}`}>{n}</span>}
@@ -72,7 +72,7 @@ export function Grid({ g, view, set, doc, tw, inert }) {
     );
   } else {
     body = g.dirs.filter(dirOk).map((d) => (
-      <section key={d.id} className="dsec" aria-label={d.name} id={`dir-${d.id}`}>
+      <section key={d.id} className="dsec" aria-label={d.name} id={`dir-${d.id}`} data-dir={d.id}>
         <div className="colh" title={`${d.name}${d.pitch ? `: ${d.pitch}` : ''}`}>
           <h2 className="cn">{d.name}</h2>
           {d.pick && <Pick />}
@@ -86,7 +86,7 @@ export function Grid({ g, view, set, doc, tw, inert }) {
             const name = g.scenarioName(gr.scn);
             const n = notesOn((a) => a.direction === d.id && a.scenario === gr.scn);
             return (
-              <div key={gr.scn} className="tile" data-last={last ? '' : undefined} data-scn={gr.scn}>
+              <div key={gr.scn} className="tile" data-dir={d.id} data-last={last ? '' : undefined} data-scn={gr.scn}>
                 <button className="th" onClick={() => openCard(card)} aria-label={`Open ${d.name}: ${name}`}>
                   <GroupPicture group={gr} />
                   {gr.start && <span className="play-mark" aria-hidden="true"><Icon name="play" /></span>}

@@ -16,6 +16,10 @@
 // Writes (live gate only):
 //   PUT /api/gates/<gate>/feedback          the whole feedback document → stages/gates/<gate>.feedback.json
 //   PUT /api/gates/<gate>/crops/<id>.png    a PNG → stages/gates/<gate>.crops/<id>.png
+// Voice review (optional, local MLX Whisper + Silero VAD via tools/voice.mjs):
+//   GET  /api/voice/status
+//   GET  /api/gates/<gate>/voice/events     Server-Sent Events: ready, speech_start, speech_end, line, flushed
+//   POST /api/gates/<gate>/voice/start|audio|stop|log|clean
 //
 // The live gate is the gate whose gate.json has "status": "live" (the newest published_at if more
 // than one does). Every other gate is read-only. With none live, the board says nothing waits.
@@ -24,6 +28,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rea
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
+import { createVoice } from './voice.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
@@ -37,6 +42,8 @@ const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const SERVED = ['stages', 'board', 'taste/img', 'calibration'];
 const MAX_FEEDBACK = 20 * 1024 * 1024;
 const MAX_CROP = 15 * 1024 * 1024;
+const MAX_AUDIO = 2 * 1024 * 1024;
+const voice = createVoice({ lab: LAB, toolsDir: HERE });
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -221,6 +228,9 @@ async function handle(req, res) {
   const parts = path.split('/').filter(Boolean);
 
   if (parts[0] === 'api') {
+    if (parts[1] === 'voice' && parts[2] === 'status' && parts.length === 3 && req.method === 'GET') {
+      return json(res, 200, voice.status());
+    }
     if (parts[1] !== 'gates') return fail(res, 404, 'no such endpoint');
     if (parts.length === 2 && req.method === 'GET') return json(res, 200, listGates());
     const gate = parts[2];
@@ -272,6 +282,55 @@ async function handle(req, res) {
       writeWhole(join(feedbackDir, `${gate}.crops`, `${m[1]}.png`), body);
       return json(res, 200, { ok: true, crop: `stages/gates/${gate}.crops/${m[1]}.png` });
     }
+
+    if (parts[3] === 'voice' && parts.length === 5) {
+      const action = parts[4];
+      if (action === 'events' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+        res.write('retry: 2000\n\n');
+        const unsub = voice.subscribe(gate, res);
+        const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+        req.on('close', () => { clearInterval(ping); unsub(); });
+        return;
+      }
+      if (req.method !== 'POST') return fail(res, 405, 'POST');
+      if (liveGate() !== gate) return fail(res, 409, `${gate} is not the live gate; earlier gates are read-only`);
+      if (action === 'start') {
+        const r = voice.start(gate);
+        return json(res, r.ok ? 200 : 503, r);
+      }
+      if (action === 'audio') {
+        let body;
+        try { body = await readBody(req, MAX_AUDIO); } catch (e) { return fail(res, e.status ?? 400, 'too large'); }
+        const t = Number(req.headers['x-voice-time'] ?? '0');
+        voice.feedAudio(gate, t, body);
+        res.writeHead(204);
+        return res.end();
+      }
+      if (action === 'stop') return json(res, 200, await voice.stop(gate));
+      if (action === 'log') {
+        let body;
+        try { body = JSON.parse((await readBody(req, MAX_FEEDBACK)).toString('utf8')); } catch { return fail(res, 400, 'not JSON'); }
+        voice.recordClientLog(gate, body);
+        return json(res, 200, { ok: true });
+      }
+      if (action === 'clean') {
+        let body;
+        try { body = JSON.parse((await readBody(req, MAX_FEEDBACK)).toString('utf8')); } catch { return fail(res, 400, 'not JSON'); }
+        try {
+          const r = await voice.clean(gate, body, data);
+          return json(res, r.ok ? 200 : 503, r);
+        } catch (e) {
+          return fail(res, 500, e.message);
+        }
+      }
+      if (action === 'mock' && process.env.DESIGN_LAB_VOICE_MOCK === '1') {
+        let body;
+        try { body = JSON.parse((await readBody(req, MAX_FEEDBACK)).toString('utf8')); } catch { return fail(res, 400, 'not JSON'); }
+        return json(res, 200, voice.injectMock(gate, body));
+      }
+      return fail(res, 404, 'no such voice endpoint');
+    }
     return fail(res, 404, 'no such endpoint');
   }
 
@@ -315,5 +374,8 @@ function listen(port, tries = 20) {
     console.error(`board: serving ${LAB}${live ? `, live gate ${live}` : ', no gate live'}`);
   });
 }
+
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { voice.shutdown(); process.exit(0); });
+process.on('exit', () => voice.shutdown());
 
 listen(START_PORT);

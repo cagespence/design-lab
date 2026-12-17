@@ -18,10 +18,11 @@ import { IconButton } from './IconButton.jsx';
 import { InfoPopover } from './InfoPopover.jsx';
 import { NoteText } from './NoteText.jsx';
 import { FrameImage, StandIn } from './Thumb.jsx';
+import { VoiceControls } from './VoiceBar.jsx';
 
 // The fullscreen view over the dimmed grid, like Mobbin's flow view (C2, D34). It covers the header
 // too (chair defect 4). One slim bar: Back, what this is, the switch, one stepper, the notes.
-export function Card({ g, view, set, state, store, panel, act, draft }) {
+export function Card({ g, view, set, state, store, panel, act, draft, voice }) {
   const c = view.card;
   const d = c.dir ? dirById(g, c.dir) : null;
   const L = navList(g, view);
@@ -71,6 +72,7 @@ export function Card({ g, view, set, state, store, panel, act, draft }) {
               <Icon name="addcomment" /><span>Comment</span>
             </Button>
           )}
+          {!act.readOnly && <VoiceControls voice={voice} prefix="card" />}
           <Button className="count-b" aria-pressed={view.panelCard} data-testid="card-count"
             aria-label={`${view.panelCard ? 'Hide' : 'Show'} your notes (${n.notes})${qs.length ? `, ${qOpen} questions to answer` : ''}`} title={`${view.panelCard ? 'Hide' : 'Show'} your notes`}
             onClick={() => set((v) => ({ ...v, panelCard: !v.panelCard }))}>
@@ -81,7 +83,7 @@ export function Card({ g, view, set, state, store, panel, act, draft }) {
         </div>
         <div className="cbody">
           {c.t === 'across' ? <Across g={g} view={view} set={set} doc={state.doc} />
-            : c.t === 'pair' ? <PairBody g={g} view={view} set={set} state={state} store={store} />
+            : c.t === 'pair' ? <PairBody g={g} view={view} set={set} state={state} store={store} voice={voice} />
             : <ItemBody g={g} view={view} set={set} doc={state.doc} mk={mk} />}
         </div>
       </section>
@@ -337,7 +339,7 @@ function LiveStage({ g, d, gr, view, set, mk }) {
 // Calibration: both screens of a pair at a size the owner can judge, "This one" above each (F1).
 // A pick moves straight on to the next pair, with an Undo toast that takes it back and returns to
 // that pair (m13); the same pick clicked again also takes it back. The reason field sits under the pair, so it's always in reach.
-function PairBody({ g, view, set, state, store }) {
+function PairBody({ g, view, set, state, store, voice }) {
   const i = g.pairs.findIndex((x) => x.id === view.card.pair);
   const p = g.pairs[i];
   const pick = state.doc.picks.find((x) => x.pair === p.id)?.pick;
@@ -345,6 +347,7 @@ function PairBody({ g, view, set, state, store }) {
   const ro = state.readOnly;
   const choose = (s) => {
     if (pick === s) { store.removePick(p.id); return; }
+    voice?.recordPick(p.id, s);
     store.putPick(p.id, s);
     if (reason) store.putNote(reason.id, { about: { ...reason.about, side: s } });
     if (i < g.pairs.length - 1) {
@@ -356,7 +359,7 @@ function PairBody({ g, view, set, state, store }) {
     <div className="pairw">
       <div className="pair2">
         {['a', 'b'].map((s) => (
-          <div key={s} className="pside" data-picked={pick === s || undefined}>
+          <div key={s} className="pside" data-side={s} data-picked={pick === s || undefined}>
             <div className="phd">
               <b>{s.toUpperCase()}</b><span className="lbl" title={p[s].caption}>{p[s].caption}</span><span className="spacer" />
               {ro ? (pick === s ? <b>Picked</b> : null) : (

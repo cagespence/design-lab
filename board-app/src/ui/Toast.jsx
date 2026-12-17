@@ -19,9 +19,12 @@ export function Toast({ toast, store, set }) {
       const { pair, was } = toast.unpick;
       if (was) store.putPick(pair, was); else store.removePick(pair);
       set((v) => ({ ...v, toast: null, card: { t: 'pair', pair } }));
+    } else if (toast.restoreNotes) {
+      store.batchNotes(toast.restoreNotes);
+      set((v) => ({ ...v, toast: null }));
     }
   };
-  const label = toast.undo || toast.unpick ? 'Undo' : null;
+  const label = toast.undo || toast.unpick || toast.restoreNotes ? 'Undo' : null;
   return (
     <div className="btoast" role="status" data-testid="toast">
       <span>{toast.text}</span>

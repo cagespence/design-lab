@@ -57,6 +57,10 @@ export function putNote(doc, id, patch, now = new Date().toISOString()) {
     if (note.about?.region && note.number == null) note.number = nextNumber(doc);
   } else {
     note = { ...old, ...patch, updated_at: now };
+    // A manual edit on a voice note protects it from later voice cleanup.
+    if (old.voice && patch.voice === undefined && patch.text != null && patch.text !== old.text) {
+      note.voice = { ...old.voice, edited: true };
+    }
     const wasSent = doc.submitted_at && !later(old.written_at, doc.submitted_at);
     if (wasSent && old.text_at_submit == null && patch.text != null && patch.text !== old.text) note.text_at_submit = old.text;
   }

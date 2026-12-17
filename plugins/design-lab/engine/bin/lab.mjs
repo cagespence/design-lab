@@ -119,6 +119,27 @@ function doctor(dir) {
     detail = chromium ? `Chromium builds in ${cache}: ${builds.join(', ')} (the lab's check confirms the build its Playwright wants)` : `No Chromium in ${cache}`;
   }
   add('chromium', chromium, detail, dir ? 'Run `npx playwright install chromium` in the lab.' : 'After creating the lab, run `npx playwright install chromium` in it.');
+  const voiceWorker = join(TEMPLATE, 'tools/voice-worker.py');
+  const voicePythons = [
+    process.env.DESIGN_LAB_VOICE_PYTHON,
+    join(homedir(), '.design-lab/voice/.venv/bin/python'),
+    join(homedir(), 'Repositories/scribe/.venv/bin/python'),
+  ].filter(Boolean);
+  const foundPy = voicePythons.find((p) => existsSync(p));
+  let voiceOk = false;
+  let voiceDetail = 'Not configured (optional — enables point-and-talk review on the gate board)';
+  if (foundPy) {
+    try {
+      execFileSync(foundPy, ['-B', voiceWorker, '--check'], { stdio: 'pipe', timeout: 10000 });
+      voiceOk = true;
+      voiceDetail = `Local MLX Whisper + Silero VAD via ${foundPy}`;
+    } catch {
+      voiceDetail = `Found ${foundPy}, but mlx-whisper or silero-vad failed to import`;
+    }
+  }
+  add('voice', voiceOk, voiceDetail,
+    'Optional (macOS Apple Silicon): python3 -m venv ~/.design-lab/voice/.venv && ~/.design-lab/voice/.venv/bin/pip install mlx-whisper silero-vad numpy (or set DESIGN_LAB_VOICE_PYTHON).',
+    false);
   return checks;
 }
 
@@ -145,7 +166,7 @@ if (cmd === 'version') {
   cpSync(join(LIBRARY, 'seats'), join(lab, 'seats'), { recursive: true, force: true });
   cpSync(join(LIBRARY, 'lenses.json'), join(lab, 'lenses.json'), { force: true });
   for (const d of ['stages/gates', 'stages/runs', 'calibration', 'board/gates']) mkdirSync(join(lab, d), { recursive: true });
-  for (const f of ['tools/shoot.mjs', 'tools/check.mjs', 'tools/guard.mjs', '.agents/agy-guard.mjs']) if (existsSync(join(lab, f))) execFileSync('chmod', ['+x', join(lab, f)]);
+  for (const f of ['tools/shoot.mjs', 'tools/check.mjs', 'tools/guard.mjs', 'tools/voice-worker.py', '.agents/agy-guard.mjs']) if (existsSync(join(lab, f))) execFileSync('chmod', ['+x', join(lab, f)]);
   if (name) {
     const p = join(lab, 'lab.json');
     const cfg = JSON.parse(readFileSync(p, 'utf8'));

@@ -30,7 +30,7 @@ frame (assume → confirm) → brief → scout references → calibrate judges �
 
 **Empirical reference scouting.** Scouts research decision-first across direct products, cross-domain tools, open-source UI primitives and WAI-ARIA patterns—measuring live pages with `shoot.mjs --measure` and synthesizing conventions, splits, outliers and gaps instead of browsing aimlessly.
 
-**Gates are where you decide.** The board shows your hero scenarios first, keeps defects apart from design problems, and only asks questions that need you. You keep, drop or nudge directions, keep or drop their parts, and write notes in your own words. Those notes and picks steer every build that follows.
+**Gates are where you decide.** The board shows your hero scenarios first, keeps defects apart from design problems, and only asks questions that need you. You keep, drop or nudge directions, keep or drop their parts, and write notes in your own words—either silently by drawing marks and typing, or hands-free with the optional local **Talk** toggle (point and narrate using local MLX Whisper + Silero VAD, with an explicit **Clean up** button to merge pauses and fix mishearings). Those notes and picks steer every build that follows.
 
 **Councils are blind and mixed.** Judges score artifacts labeled A, B, C… with no idea who made them. They're calibrated against your picks before the run. With several model families on, each council has seats from every family, and the board shows where they split and how much each family favors its own work.
 

@@ -162,6 +162,25 @@ export function createStore(gate, { readOnly = false, io = api } = {}) {
       dirty.delete(id); removed.add(id);
       set({ doc: removeNote(state.doc, id), save: 'pending' }); stash(); schedule(DEBOUNCE);
     },
+    // Batch multiple note updates and removals into one state update and save (used by voice cleanup & Undo).
+    batchNotes({ puts = [], deletes = [] }) {
+      if (state.readOnly) return;
+      const now = new Date().toISOString();
+      let doc = state.doc;
+      for (const id of deletes) {
+        doc = removeNote(doc, id);
+        dirty.delete(id);
+        removed.add(id);
+      }
+      for (const { id, patch } of puts) {
+        doc = putNote(doc, id, patch, now);
+        dirty.add(id);
+        removed.delete(id);
+      }
+      set({ doc, save: 'pending' });
+      stash();
+      schedule(DEBOUNCE);
+    },
     // A mark's crop: saved as a PNG next to the feedback, then named on the note (data-contract.md).
     async putCrop(id, blob) {
       if (state.readOnly || !blob) return;

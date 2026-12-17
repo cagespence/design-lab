@@ -14,8 +14,10 @@ import { Grid } from './ui/Grid.jsx';
 import { Header } from './ui/Header.jsx';
 import { CardPanel, HomePanel } from './ui/NotesPanel.jsx';
 import { Toast } from './ui/Toast.jsx';
+import { VoiceOverlay } from './ui/VoiceBar.jsx';
 import { nextNoteId } from './data/feedback.js';
 import { PickCheck } from './ui/PickCheck.jsx';
+import { useVoice } from './voice/useVoice.js';
 
 const params = new URLSearchParams(location.search);
 // A named state (#s02-monday…) opens the board as the reference did, on a fixture lab only.
@@ -64,6 +66,7 @@ function Board({ g, state, store, list, readOnly, demo }) {
   const fitTw = useFitWidth(g, view.panelHome);
   const draft = useRef(null);
   const act = makeActions({ view, set, state, store, draft });
+  const voice = useVoice({ g, view, set, state, store, readOnly, demo, act, draft });
   // The note card belongs to what's in view: moving on (next, previous, the switch, Back, close)
   // saves what it holds and closes it, and drops a box's selection.
   const tkey = targetOf(g, view)?.key ?? null;
@@ -127,14 +130,15 @@ function Board({ g, state, store, list, readOnly, demo }) {
   return (
     <div className="board" data-card={view.card ? '' : undefined}>
       <div className="page" inert={view.card ? true : undefined}>
-        <Header g={g} view={view} set={set} state={state} store={store} list={demo ? null : list} readOnly={readOnly} fitTw={fitTw} />
+        <Header g={g} view={view} set={set} state={state} store={store} list={demo ? null : list} readOnly={readOnly} fitTw={fitTw} voice={voice} />
         <Banners state={state} store={store} />
         <div className="body" data-panel={view.panelHome ? '' : undefined}>
           {proto ? <PickCheck gate={{ items: [] }} state={state} store={store} /> : <Grid g={g} view={view} set={set} doc={state.doc} tw={view.tw ?? fitTw} />}
           {view.panelHome && <aside className="side" aria-label="Your notes" data-testid="home-panel">{home}</aside>}
         </div>
       </div>
-      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} />}
+      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} voice={voice} />}
+      <VoiceOverlay voice={voice} marking={view.marking} />
       {view.toast && <Toast toast={view.toast} store={store} set={set} />}
     </div>
   );

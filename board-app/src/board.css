@@ -167,7 +167,7 @@
   .ctitle > :not(.t-main):not(.t-sub) { flex-shrink: 0; }
   .ctitle .pick { flex-shrink: 1; min-width: 0; overflow: hidden; }
   @container (max-width: 1000px) {
-    .backb > span, .cmb > span, .count-q { display: none; }
+    .backb > span, .cmb > span, .talkb > span, .count-q { display: none; }
   }
   @container (max-width: 820px) {
     .ctitle .pick, .t-sub { display: none; }
@@ -483,4 +483,37 @@
   .pside[data-picked] .pstage { box-shadow: 0 0 0 2px var(--ui-foreground); }
   .btoast { border-radius: 999px; padding-left: 1.25rem; }
   .btoast [data-slot="button"] { border-radius: 999px; }
+
+  /* ---- voice review (Talk toggle, live status pill, passive hover highlight) ---- */
+  :root {
+    --gb-voice: light-dark(oklch(0.56 0.22 25), oklch(0.68 0.19 25));
+    --gb-voice-soft: color-mix(in oklab, var(--gb-voice) 12%, transparent);
+  }
+  .talkb, .cleanb { gap: 0.375rem; }
+  .talkb[aria-pressed="true"] { background: var(--gb-voice); border-color: var(--gb-voice); color: var(--ui-background); }
+  .vdot { width: 8px; height: 8px; border-radius: 999px; background: currentColor; flex: none; animation: gb-pulse 1.4s ease-in-out infinite; }
+  .voice-pill .vdot { background: var(--gb-voice); }
+  .voice-pill .vdot.hot { scale: 1.25; }
+  @keyframes gb-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+  .voice-hov { position: fixed; z-index: 45; pointer-events: none; outline: 2px dashed var(--gb-voice); background: var(--gb-voice-soft); border-radius: 3px; transition: left 60ms, top 60ms, width 60ms, height 60ms; }
+  .voice-pill {
+    position: fixed; z-index: 55; left: 50%; bottom: 1.25rem; translate: -50% 0;
+    display: flex; align-items: center; gap: 0.625rem; max-width: min(46rem, calc(100vw - 2rem));
+    padding: 0.375rem 0.5rem 0.375rem 0.875rem; border-radius: 999px;
+    background: var(--ui-foreground); color: var(--ui-background); box-shadow: var(--ui-shadow);
+    font-size: 0.8125rem;
+  }
+  .voice-pill.voice-err { background: var(--gb-error); }
+  .voice-pill .vstop { height: calc(var(--ui-spacing) * 6); border-radius: 999px; background: transparent; color: inherit; border-color: color-mix(in oklab, var(--ui-background) 40%, transparent); flex: none; }
+  .voice-pill .ib { color: inherit; }
+  .vmeter { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; flex: none; }
+  .vmeter span { width: 3px; height: 3px; border-radius: 999px; background: color-mix(in oklab, var(--ui-background) 30%, transparent); transition: height 70ms, background 70ms; }
+  .vmeter span:nth-child(2) { height: 5px; }
+  .vmeter span:nth-child(3) { height: 7px; }
+  .vmeter span:nth-child(4) { height: 9px; }
+  .vmeter span:nth-child(5) { height: 12px; }
+  .vmeter span.on { background: oklch(0.78 0.16 145); }
+  .vtarget { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 16rem; color: oklch(0.84 0.13 320); }
+  .vline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; opacity: 0.9; }
+  .vmsg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
