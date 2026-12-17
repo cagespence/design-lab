@@ -48,12 +48,17 @@ export const SAMPLE_DATA = join(LAB, 'data/sample-data.json');
 //   command      the executable
 //   judge, work  arguments for a read-only judge job, and for a worker that writes in {dir}
 //   model_args   how to pass the model
+//   effort_args  how to pass reasoning effort, or null
+//   effort       default effort when a job doesn't override it (and the model id has no suffix)
+//   strip_model_effort_suffix  strip a trailing -low|-medium|-high|-xhigh|-max from {model} when
+//                a job passes an explicit effort override (so upgraded labs work seamlessly)
 //   image_args   how to attach one image, or null: the prompt then lists the image paths and the
 //                agent opens them with its own file tool
 //   output       "file" (the tool writes {out}), "stdout", or "json:<field>" (stdout is JSON)
 //   cwd          the folder the tool runs in
 //   version      arguments that print the version, to check the tool is installed
-//   concurrency  jobs at a time for this family (default 4)
+//   concurrency  worker jobs at a time for this family (default 4)
+//   judge_concurrency  read-only judge jobs at a time (default: concurrency)
 //   timeout_minutes  a job is stopped after this long (default 30)
 //   guard_hook   a file in the lab that must exist: the CLI's own hook that runs the lab's guard
 //   model_prefix the model id must start with this, so the family really is that model family
@@ -78,15 +83,19 @@ export const ADAPTERS = {
     // can answer with a plan instead of the answer. agy also serves Claude and GPT models, so the
     // model is pinned to a Gemini one: an unpinned family could quietly run Claude.
     command: 'agy',
-    judge: ['-p', '{prompt}', '--output-format', 'json', '{model_args}'],
-    work: ['-p', '{prompt}', '--mode', 'auto', '--sandbox', '--dangerously-skip-permissions', '--output-format', 'json', '{model_args}'],
+    judge: ['-p', '{prompt}', '--output-format', 'json', '{model_args}', '{effort_args}'],
+    work: ['-p', '{prompt}', '--mode', 'auto', '--sandbox', '--dangerously-skip-permissions', '--output-format', 'json', '{model_args}', '{effort_args}'],
     model_args: ['--model', '{model}'],
+    effort_args: ['--effort', '{effort}'],
+    strip_model_effort_suffix: true,
     image_args: null,
     output: 'json:response',
     cwd: '{lab}',
     version: ['--version'],
-    model: 'gemini-4-neon-high',
-    concurrency: 3,
+    model: 'gemini-4-neon',
+    effort: 'high',
+    concurrency: 4,
+    judge_concurrency: 8,
     guard_hook: '.agents/hooks.json',
     model_prefix: 'gemini-',
   },
@@ -103,7 +112,9 @@ function normalizeFamilies(raw = {}) {
     const base = ADAPTERS[name] ?? {};
     // lab.json "codex_model" is the older way to set the Codex model.
     const model = own.model !== undefined ? own.model : name === 'codex' && CONFIG.codex_model ? CONFIG.codex_model : base.model ?? null;
-    out[name] = { name, runner: 'cli', browser: false, concurrency: 4, timeout_minutes: 30, ...base, ...own, model };
+    const concurrency = own.concurrency ?? base.concurrency ?? 4;
+    const judge_concurrency = own.judge_concurrency ?? (own.concurrency != null ? own.concurrency : base.judge_concurrency ?? concurrency);
+    out[name] = { name, runner: 'cli', browser: false, timeout_minutes: 30, ...base, ...own, model, concurrency, judge_concurrency };
   }
   return out;
 }
@@ -149,14 +160,14 @@ export function heroScenarios() {
 // Tracks scale the loop to the bet (lab.json "track"). The intake picks one from where the idea came
 // from and how hard it is to reverse; lab.json "stages" still overrides any number here.
 //   full:     a new product or a hard-to-reverse change. Every stage, 16 lenses.
-//   standard: a new feature in a known area. 8 lenses (one per kind), no noise council, walks on
-//             the hero scenarios only.
+//   standard: a new feature in a known area. 8 lenses (one per kind), short calibration,
+//             single-round F0 council, no noise council, walks on the hero scenarios only.
 //   quick:    a focused change or a single insight. 4 lenses, no F1 (F2 builds straight from F0),
-//             a short calibration (or none when the taste library already holds picks).
+//             a short calibration (or none when the taste library already holds picks), single-round F0 council.
 export const TRACKS = {
-  full: { lenses: 16, f1: true, noise: true, calibration: 'full', walks: 'all', keep: { F0: 6, F1: 3, F2: 1 } },
-  standard: { lenses: 8, f1: true, noise: false, calibration: 'full', walks: 'hero', keep: { F0: 4, F1: 2, F2: 1 } },
-  quick: { lenses: 4, f1: false, noise: false, calibration: 'short', walks: 'hero', keep: { F0: 2, F2: 1 } },
+  full: { lenses: 16, f1: true, noise: true, calibration: 'full', deliberate_F0: true, walks: 'all', keep: { F0: 6, F1: 3, F2: 1 } },
+  standard: { lenses: 8, f1: true, noise: false, calibration: 'short', deliberate_F0: false, walks: 'hero', keep: { F0: 4, F1: 2, F2: 1 } },
+  quick: { lenses: 4, f1: false, noise: false, calibration: 'short', deliberate_F0: false, walks: 'hero', keep: { F0: 2, F2: 1 } },
 };
 // Claude tasks run as the plugin's agent types, which fix their tools and model in frontmatter
 // (plugins/design-lab/agents/). lab.json "claude_agents" is the plugin name that provides them;

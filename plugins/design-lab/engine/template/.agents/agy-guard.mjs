@@ -39,8 +39,10 @@ if (mode === 'judge' && (isWrite || command != null)) {
 }
 let reason = null;
 if (command != null) reason = decide({ agent_id: 'agy', tool_name: 'Bash', tool_input: { command: String(command) }, cwd: args.Cwd || cwd });
+const isWriteFile = /^write_file$/i.test(name);
 for (const p of paths) {
   if (reason) break;
-  reason = decide({ agent_id: 'agy', tool_name: isWrite ? 'Write' : 'Read', tool_input: { file_path: p }, cwd });
+  const content = isWriteFile && typeof args.Content === 'string' ? args.Content : undefined;
+  reason = decide({ agent_id: 'agy', tool_name: isWrite ? 'Write' : 'Read', tool_input: { file_path: p, ...(content !== undefined ? { content } : {}) }, cwd });
 }
 say(reason ? 'deny' : 'allow', reason);

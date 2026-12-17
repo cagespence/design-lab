@@ -63,7 +63,8 @@ flowchart LR
 ```
 
 The quick track skips F1 and builds F2 from the F0 theses. The standard track runs half the F0
-lenses and no noise council. The Tracks row below says why.
+lenses, a short calibration, a single-round F0 council, and no noise council. The Tracks row below
+says why.
 
 Every stage follows the same pattern:
 

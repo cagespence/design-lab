@@ -75,5 +75,6 @@ Rules:
   "evidence": ["shots/SESSION/start.png"], "notes": "…" }
 ```
 
-`scenario` is a number. Write `OUT_FILE` if you can. Either way, return the same JSON as your
-final message: the bare object, with no markdown fence and no commentary.
+`scenario` is a number. Write valid JSON to `OUT_FILE`, then finish with a one-line confirmation
+naming `completed`, `met_success_condition` and `actions` (do not repeat the JSON in your final
+message).

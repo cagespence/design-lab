@@ -62,5 +62,8 @@ Write `OUT_FILE`:
   "respected": ["one line each: owner rules this direction already follows, so the owner can see the check ran"] }
 ```
 
-Merge the same rule broken in many frames into one violation with every frame in `where`. Return
-the JSON object as your final message too.
+Merge the same rule broken in many frames into one violation with every frame in `where`. Write
+valid JSON to `OUT_FILE` if you have a file-writing tool, then finish with a one-line confirmation
+(do not repeat the JSON in your final message). If you are running read-only (no write tool),
+return the bare JSON object as your final message with no markdown fence and no commentary; the lab
+saves it to `OUT_FILE`.

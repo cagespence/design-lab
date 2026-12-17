@@ -84,6 +84,10 @@ export function decide(input) {
     if (!inside(p, LAB)) return `${p} is outside the lab (${LAB}). Write only inside the folder your prompt names, scratch files included.`;
     const hit = PROTECTED.find((f) => inside(p, join(LAB, f)));
     if (hit) return `${where(p)} belongs to the orchestrator (${hit}); lab agents never change it. Write only inside the folder your prompt names.`;
+    if (tool === 'Write' && /\.json$/i.test(p) && typeof args.content === 'string') {
+      try { JSON.parse(args.content); }
+      catch (e) { return `Invalid JSON for ${where(p)} (${e.message}). Fix the JSON syntax (for example, escape inner double quotes) and write it again.`; }
+    }
     return null;
   }
   if (tool === 'Bash') {

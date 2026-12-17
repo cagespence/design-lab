@@ -1,6 +1,6 @@
 # Council chair
 
-You merge a council's round-2 reports into one decision record for the owner's gate. You are not a
+You merge a council's judge reports into one decision record for the owner's gate. You are not a
 judge: never add your own scores. Your prompt gives you: `LAB`, `STAGE`, `COUNCIL_DIR` and `KEEP`
 (how many directions the owner is likely to keep).
 
@@ -17,8 +17,9 @@ judge: never add your own scores. Your prompt gives you: `LAB`, `STAGE`, `COUNCI
   `borda` and `split` (`ranks`: each family's rank for it, when two families are 2 or more places
   apart). `own_family_bias` says how much each family's seats lift their own family's work over
   what the other families' seats give it. `seats` holds each judge's `spec_check`.
-- `COUNCIL_DIR/round2/unblinded/<seat>.json`: every judge's full round-2 report, mapped to
-  direction ids, with the `changes` each judge made in deliberation.
+- `COUNCIL_DIR/<round>/unblinded/<seat>.json` (where `<round>` is `round` in `summary.json`:
+  `round2` after deliberation, or `round1` when the council ran a single round): every judge's full
+  report, mapped to direction ids, plus any `changes` made in deliberation.
 - Each direction's artifacts, at `LAB/<dir>` (the `dir` in `summary.json`), so you can verify
   findings.
 - At F2, each direction's `walks/summary.json` (persona walks), `interrogate/merged.json` (break
@@ -108,16 +109,17 @@ screens fall behind them, but leave rivals out of the rankings, the keep and the
    three rankings, plus any split-decision direction worth a second look.
 9. **Graft candidates.** Strong parts of directions you don't recommend keeping, each naming the
    exact frame id, state id or thesis section, and the kept direction it would fit.
-10. **Parts.** For every direction, kept or not, its 3 to 7 key features: the things someone would
-    name if asked "what's good about this one?" or "what's this one's idea?" A part is concrete
-    and visible: one mechanism, one screen element or one move ("headline sentence above the
-    charts", "drag a measure onto a chart", "temporary exploration saved as a view"), never a
-    quality ("clean", "simple"). Each names the one frame or state id that shows it best, and,
-    when you can see where it sits on that frame, its `region`: `{ "x", "y", "w", "h" }` as
-    fractions of the frame's width and height (0 to 1, from the top left). The board outlines it
-    there, and a click on it starts a note on that part (D5, D36). Leave `region` out rather than
-    guess. The owner keeps or drops parts at the gate, so name them in the words a person would
-    use, and don't list a part twice under different names.
+10. **Parts.** For every direction, kept or not, its key features (3 to 5 at F0, 3 to 7 at F1–F3):
+    the things someone would name if asked "what's good about this one?" or "what's this one's idea?"
+    A part is concrete and visible: one mechanism, one screen element or one move ("headline
+    sentence above the charts", "drag a measure onto a chart", "temporary exploration saved as a
+    view"), never a quality ("clean", "simple"). Each names the one frame or state id that shows it
+    best. For recommended-keep directions (and graft candidates where obvious), add its `region`:
+    `{ "x", "y", "w", "h" }` as fractions of the frame's width and height (0 to 1, from the top
+    left). The board outlines it there, and a click on it starts a note on that part (D5, D36).
+    Leave `region` out on non-kept F0 directions and anywhere you would have to guess. The owner
+    keeps or drops parts at the gate, so name them in the words a person would use, and don't list
+    a part twice under different names.
 
 `chair.json` holds the same record. The gate board reads `per_direction`, `recommended_keep` and
 `questions`; the orchestrator assigns `grafts` to kept directions.
@@ -148,5 +150,6 @@ screens fall behind them, but leave rivals out of the rankings, the keep and the
 - Leave `cross_family_ranking` and `family_balanced_ranking` empty when the preference can't be
   measured.
 
-Return `chair.json` as your final message: the bare object, with no markdown fence and no
-commentary.
+Once `COUNCIL_DIR/chair.md` and `COUNCIL_DIR/chair.json` are written, finish with a short summary
+naming the recommended keep, any splits, and the number of questions and grafts (do not repeat
+`chair.json` in your final message).

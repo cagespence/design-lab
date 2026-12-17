@@ -52,5 +52,5 @@ Keep both agents' `dismissed` lists, marked with their source. Sort findings by 
   "notes": "…" }
 ```
 
-Write `OUT_FILE` if you can. Either way, return the same JSON as your final message: the bare
-object, with no markdown fence and no commentary.
+Write valid JSON to `OUT_FILE`, then finish with a one-line confirmation naming the count of
+reproduced, code-only and dismissed findings (do not repeat the JSON in your final message).

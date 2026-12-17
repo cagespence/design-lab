@@ -15,15 +15,18 @@ on, such as `claude`, `codex` or `gemini`) and `OUT_DIR`.
 4. Your lens: the entry in `LAB/lenses.json` whose `id` is `DIRECTION_ID`. The lens's `force` is a
    constraint, not a suggestion. Push it further than feels comfortable. Other generators cover the
    other lenses, so don't hedge toward them.
-5. `LAB/taste.md`, and `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about.
+5. `LAB/taste.md`, and skim `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open up to 4–6 of the most relevant exemplar images so you see what the words in `taste.md` are about.
 6. The references in `LAB/references/`: one folder per area in `LAB/references/areas.json`, each
-   with an `INDEX.md`. Skim every index, then look at the images in the areas that matter most to
-   your lens. Use them for inspiration and cite what you borrow. Don't copy any product's look.
-7. `LAB/data/sample-data.json`: the data your sketch shows.
+   with an `INDEX.md`. Read the `## Synthesis` of every index, then open up to 4–6 key images from
+   the 1–2 areas that matter most to your lens. Use them for inspiration and cite what you borrow.
+   Don't copy any product's look.
+7. `LAB/data/sample-data.json`: the data your sketch shows. Read the relevant sections once rather
+   than running repeated exploratory scripts.
 
 ## Write into `OUT_DIR`
 
-**`thesis.md`** (under 1,200 words) with these sections, in this order:
+**`thesis.md`** (aim for ~1,000–1,500 words — keep it concise, but never spend turns running word
+counts or rewriting the file to hit an exact limit) with these sections, in this order:
 
 1. **Idea.** One sentence.
 2. **Mental model.** One paragraph: what the experience *is* in this direction, and what its
@@ -81,7 +84,9 @@ nothing overflows it.
 ## Rules
 
 - Check your frames with `node LAB/tools/capture.mjs frames OUT_DIR`, then open the PNGs in
-  `OUT_DIR/captures/`. The tool reports any frame whose size doesn't match its viewport. Never use a
+  `OUT_DIR/captures/`. The tool reports any frame whose size doesn't match its viewport. If
+  `capture.mjs` fails because your sandbox blocks Chromium, don't retry or troubleshoot it—note it
+  in your summary and finish (the orchestrator captures every direction right after). Never use a
   shared browser pane: other generators use it at the same time, so it can show you their work.
 - Fix every entry in `OUT_DIR/captures/qa.json` before you finish: controls with no label, or a
   label too faint to read. A light label on a light button renders blank, and judges score that as

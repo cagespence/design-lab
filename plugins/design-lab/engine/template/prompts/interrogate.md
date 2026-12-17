@@ -82,5 +82,5 @@ Stop each session before you start the next one. Cover, in this order:
   "dismissed": [{ "suspicion": "…", "why_not_a_problem": "…" }] }
 ```
 
-Write `OUT_FILE` if you can. Either way, return the same JSON as your final message: the bare
-object, with no markdown fence and no commentary.
+Write valid JSON to `OUT_FILE`, then finish with a one-line confirmation naming the count of
+findings by severity (do not repeat the JSON in your final message).

@@ -36,8 +36,8 @@ frame (assume → confirm) → brief → scout references → calibrate judges �
 
 **Tracks size the loop to the bet.** The intake picks one from where the idea came from and what's at stake:
 - **full:** the whole loop;
-- **standard:** 8 lenses, no noise council;
-- **quick:** 4 lenses, no F1.
+- **standard:** 8 lenses, short calibration, single-round F0 council, no noise council;
+- **quick:** 4 lenses, short calibration, single-round F0 council, no F1.
 
 **Agents are isolated.** A guard hook in each lab stops every lab agent from reading or writing outside the lab and from using a shared browser. Judges, walkers and builders run as agent types with fixed tools. See [Isolation](#isolation).
 

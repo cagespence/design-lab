@@ -92,7 +92,7 @@ try {
   for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab/.claude-plugin/plugin.json']) {
     let j = null; try { j = JSON.parse(readFileSync(join(REPO, f), 'utf8')); } catch { /* fails below */ }
     const ver = j?.version ?? j?.plugins?.[0]?.version;
-    ok(j?.name === 'design-lab' && ver === '0.6.0', `${f} is valid JSON at 0.6.0`);
+    ok(j?.name === 'design-lab' && ver === '0.6.1', `${f} is valid JSON at 0.6.1`);
   }
   for (const s of ['new', 'run', 'report']) {
     const md = readFileSync(join(REPO, `plugins/design-lab/skills/${s}/SKILL.md`), 'utf8');
@@ -528,9 +528,25 @@ try {
       cli: files.filter((f) => f.endsWith('.families.json')).flatMap((f) => R(`stages/runs/${f}`)),
     };
   };
+  const calDefault = jobsOf('calibrate');
+  const calSeats = jobsOf('calibrate', '--seats', 'interface-designer,ai-native');
+  const calAll = jobsOf('calibrate', '--all-seats');
+  ok(calDefault.claude.length === 6 && calAll.claude.length > calDefault.claude.length && calSeats.claude.length === 2 && calSeats.cli.length === 4,
+    `calibrate defaults to active council seats (${calDefault.claude.length} vs ${calAll.claude.length} all), and --seats filters (${calSeats.claude.length})`);
+  ok(calDefault.claude.every((t) => t.effort === 'low' && !t.schema) && calDefault.cli.every((j) => j.effort === 'low'),
+    'calibrate runs at low effort on both Claude and CLI families without duplicate schema output');
   const gen = jobsOf('generate-F0');
   const genCount = (f) => (f === 'claude' ? gen.claude.length : gen.cli.filter((j) => j.family === f).length);
-  ok(genCount('claude') === 6 && genCount('codex') === 5 && genCount('gemini') === 5 && gen.cli.every((j) => j.mode === 'work'), `F0 lenses take turns across three families (${FAMS.map(genCount).join('/')})`);
+  ok(genCount('claude') === 6 && genCount('codex') === 5 && genCount('gemini') === 5 && gen.cli.every((j) => j.mode === 'work' && j.effort === 'medium') && gen.claude.every((t) => t.effort === 'medium'), `F0 lenses take turns across three families at medium effort (${FAMS.map(genCount).join('/')})`);
+  const f0Judge = jobsOf('judge', 'stages/F0/council');
+  const f2Judge = jobsOf('judge', 'stages/F2/council');
+  const f0Delib = jobsOf('deliberate', 'stages/F0/council');
+  const f0Chair = jobsOf('chair', 'stages/F0/council', '--keep', '2');
+  ok(f0Judge.claude.every((t) => t.effort === 'medium' && !t.schema) && f0Judge.cli.every((j) => j.effort === 'medium')
+    && f2Judge.claude.every((t) => t.effort === 'high') && f2Judge.cli.every((j) => j.effort === 'high')
+    && f0Delib.cli.every((j) => j.effort === 'medium' && /disagreed/.test(j.image_note ?? ''))
+    && f0Chair.claude.every((t) => t.effort === 'medium' && !t.schema),
+    'F0 judges/deliberation/chair run at medium effort without duplicate schema, F2 judges stay high, and deliberation scopes image re-reads');
   const intr = jobsOf('interrogate', 'F2');
   ok(intr.claude.every((t) => t.prompt_file === 'interrogate.md') && intr.cli.map((j) => j.family).join() === 'codex,gemini' && intr.cli.every((j) => j.mode === 'judge' && j.out.endsWith('interrogate/static.json')), 'static interrogation takes turns across the non-Claude families');
   readdirSync(join(LAB, 'stages/runs')).forEach((f) => rmSync(join(LAB, 'stages/runs', f)));
@@ -565,7 +581,22 @@ try {
   const gcAll = calls('agy').filter((c) => c.prompt.includes(`packs/${geminiSeat}/`));
   const [cc, gc] = [ccAll.at(-1), gcAll.at(-1)];
   ok(cc && cc.argv.includes('read-only') && cc.argv.filter((a) => a === '-i').length === packImages(codexSeat) && packImages(codexSeat) > 0 && cc.argv.includes('gpt-6.2-astra'), `codex judges run read-only with every pack image attached (${packImages(codexSeat)}) and the default model`);
-  ok(gc && !gc.argv.includes('--dangerously-skip-permissions') && !gc.argv.includes('plan') && gc.argv.join(' ').includes('--model gemini-4-neon-high') && gc.prompt.includes('The images for this task') && (gc.prompt.match(/\.png/g) ?? []).length === packImages(geminiSeat) && realpathSync(gc.cwd) === realpathSync(LAB), 'gemini judges run through agy from the lab without write permission, list the images in the prompt, and pin a Gemini model');
+  ok(gc && !gc.argv.includes('--dangerously-skip-permissions') && !gc.argv.includes('plan') && gc.argv.join(' ').includes('--model gemini-4-neon') && gc.argv.join(' ').includes('--effort medium') && gc.prompt.includes('The images for this task') && (gc.prompt.match(/\.png/g) ?? []).length === packImages(geminiSeat) && realpathSync(gc.cwd) === realpathSync(LAB), 'gemini judges run through agy from the lab without write permission, pass --effort, list the images in the prompt, and pin a Gemini model');
+  // Upgraded-lab compatibility: lab.json pinning "gemini-4-neon-high" strips the suffix when a job overrides effort, and keeps it otherwise.
+  const prevFams = R('lab.json');
+  W('lab.json', { ...prevFams, families: { ...prevFams.families, gemini: { model: 'gemini-4-neon-high' } } });
+  const compatJobs = [
+    { family: 'gemini', mode: 'judge', effort: 'low', dir: 'stages/tmp', out: 'stages/tmp/compat-low.json', prompt: 'return {}', label: 'compat low' },
+    { family: 'gemini', mode: 'judge', dir: 'stages/tmp', out: 'stages/tmp/compat-default.json', prompt: 'return {}', label: 'compat default' },
+  ];
+  W('stages/tmp/compat-jobs.json', compatJobs);
+  node('tools/family-batch.mjs', 'stages/tmp/compat-jobs.json');
+  const recentAgy = calls('agy').slice(-2);
+  const lowCall = recentAgy.find((c) => c.argv.includes('--effort'));
+  const defCall = recentAgy.find((c) => !c.argv.includes('--effort'));
+  ok(lowCall?.argv.join(' ').includes('--model gemini-4-neon --effort low') && defCall?.argv.join(' ').includes('--model gemini-4-neon-high'),
+    'upgraded labs with gemini-4-neon-high strip the effort suffix when a job overrides effort and keep it otherwise');
+  W('lab.json', prevFams);
   const again = node('tools/family-batch.mjs', 'stages/runs/judge-F0-council-cli.families.json').stdout;
   ok((again.match(/skipped/g) ?? []).length === 4, 'running the batch again skips finished jobs');
   for (const fam of ['codex', 'gemini']) {
@@ -623,6 +654,9 @@ try {
   ok(!denied({ tool_name: 'Read', tool_input: { file_path: REPO + '/README.md' } }) && !denied({ tool_name: 'mcp__Claude_Browser__navigate', tool_input: {} }), 'the guard leaves the orchestrator alone');
   ok(denied(agentCall('Read', { file_path: REPO + '/README.md' })) && denied(agentCall('Glob', { pattern: REPO + '/**/*.md' })) && denied(agentCall('Grep', { pattern: 'x', path: '..' })), 'the guard refuses a lab agent\'s reads outside the lab');
   ok(!denied(agentCall('Read', { file_path: 'brief/spec.md' })) && !denied(agentCall('Grep', { pattern: 'x' })) && !denied(agentCall('Write', { file_path: REAL + '/stages/F0/x/thesis.md' })), 'the guard allows reads and writes inside the lab');
+  ok(denied(agentCall('Write', { file_path: REAL + '/stages/F0/council/round1/digger.json', content: '{"a": "bad "quote""}' }))
+    && !denied(agentCall('Write', { file_path: REAL + '/stages/F0/council/round1/digger.json', content: '{"a": "good \\"quote\\""}' })),
+    'the guard blocks malformed JSON writes (e.g. unescaped quotes) before they hit disk and allows valid JSON');
   ok(denied(agentCall('Write', { file_path: join(tmpdir(), 'scratch.js') })) && denied(agentCall('Edit', { file_path: REAL + '/taste.md' })) && denied(agentCall('Write', { file_path: REAL + '/brief/spec.md' })) && denied(agentCall('Write', { file_path: REAL + '/board/app/index.html' })) && denied(agentCall('Write', { file_path: REAL + '/board/gates/gate-1/gate.json' })), 'the guard refuses writes outside the lab, to orchestrator files and anywhere under board/');
   ok(denied(agentCall('mcp__Claude_Browser__navigate', {})) && denied(agentCall('mcp__claude-in-chrome__computer', {})) && !denied(agentCall('mcp__3689852d__search_screens', {})), 'the guard refuses shared browser tools, not other MCP tools');
   ok(denied(agentCall('Bash', { command: 'cat > /tmp/x.js <<EOF' })) && denied(agentCall('Bash', { command: 'ls ../../' })) && !denied(agentCall('Bash', { command: `node ${REAL}/tools/walker.mjs start s1 "file://${REAL}/stages/F2/x/app/index.html#s01-start" desktop stages/F2/x/walks/shots/s1` })), 'the guard reads Bash commands for paths outside the lab');
@@ -639,6 +673,8 @@ try {
   ok(R('.agents/hooks.json')['lab-isolation-guard']?.PreToolUse?.[0]?.hooks?.[0]?.command === 'node ./agy-guard.mjs'
     && agy('work', 'write_file', { Path: join(tmpdir(), 'x.txt'), Content: 'x' }) === 'deny'
     && agy('work', 'write_file', { Path: REAL + '/stages/F0/x/a.md', Content: 'x' }) === 'allow'
+    && agy('work', 'write_file', { Path: REAL + '/stages/F0/x/meta.json', Content: '{bad json' }) === 'deny'
+    && agy('work', 'write_file', { Path: REAL + '/stages/F0/x/meta.json', Content: '{"ok":true}' }) === 'allow'
     && agy('work', 'run_command', { CommandLine: 'ls ../../' }) === 'deny'
     && agy('judge', 'read_file', { Path: REAL + '/brief/spec.md' }) === 'allow'
     && agy('judge', 'write_file', { Path: REAL + '/stages/F0/x/a.md', Content: 'x' }) === 'deny'

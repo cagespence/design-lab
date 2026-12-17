@@ -291,26 +291,28 @@ supplies, a constraint a builder trips over. That's normal. Absorb it the same w
 
 ## 3. Calibrate the judges
 
-1. `node tools/calibration.mjs pairs 2` (1 on the quick track): pairs per area, plus a judge pack
+1. `node tools/calibration.mjs pairs 2` (1 on the `standard` and `quick` tracks): pairs per area, plus a judge pack
    in `calibration/pack/`. Each pair holds two different products.
    **If `taste/library/picks.json` exists** (the owner calibrated in an earlier lab), you can
    instead run `node tools/taste.mjs calibration`. It reuses the owner's earlier picks and records
-   them as the calibration gate, so the owner isn't asked again. Do this on the quick track. On
-   the others, ask the owner which they prefer: new pairs from this lab's references are closer
-   to the subject.
+   them as the calibration gate, so the owner isn't asked again. Do this on the quick track (and
+   offer it on standard). On the full track, ask the owner which they prefer: new pairs from this
+   lab's references are closer to the subject.
 2. `node tools/gate.mjs pairs calibration calibration/pairs.json`, then publish and ping as in
    "Gate steps". The owner picks the better screen in each pair and says why. (Skip this step
    after `taste.mjs calibration`: the picks are already recorded.)
 3. Record the gate as `calibration`. Start `taste.md` from the owner's reasons, verbatim, plus the
    patterns you see.
-4. `node tools/jobs.mjs calibrate`: every seat once per enabled family.
+4. `node tools/jobs.mjs calibrate`: every active council seat in `lab.json` once per enabled family
+   (at `low` effort; pass `--all-seats` to include unused seat files).
 5. `node tools/calibration.mjs score` writes `calibration/agreement.md` and
    `calibration/seat-families.json` (the family each seat agrees with the owner on most).
 6. **If most seats agree under 60%,** look for the pattern in the misses (for example, every seat
    prefers the sparser screen and the owner prefers visible controls). Rewrite the seat files once,
    so they state the owner's reasons as principles in each seat's own voice. Keep the old seats in
    `calibration/seats-v1/` and the old results in `calibration/judges-v1/`, then run steps 4 and 5
-   again into `calibration/judges-r2/`.
+   again into `calibration/judges-r2/` — pass `--seats <comma list>` to `jobs.mjs calibrate` to
+   re-run only the seats you rewrote.
    **Rewrite at most once.** With a dozen binary pairs, one seat can't be told apart from chance
    (8 of 12 happens about 19% of the time by luck), and more rewrites overfit the same pairs.
    `score` pools every `judges*` folder.
@@ -328,8 +330,11 @@ supplies, a constraint a builder trips over. That's normal. Absorb it the same w
 2. Capture every direction: `for d in stages/F0/f0-*/; do node tools/capture.mjs frames "$d"; done`.
    Each needs `thesis.md`, `meta.json` and one capture per viewport. Run the missing ones again.
 3. Send an FYI ping.
-4. Council: `node tools/pack.mjs F0 stages/F0/council stages/F0/f0-*`, then the council steps
-   with `--keep` from `lab.json` (`stages.F0.keep`, about 6).
+4. Council: `node tools/pack.mjs F0 stages/F0/council stages/F0/f0-*`, then run the council steps
+   with `--keep` from `lab.json` (`stages.F0.keep`, about 6 on `full`, 4 on `standard`, 2 on `quick`).
+   On the `standard` and `quick` tracks (`TRACK.deliberate_F0: false`), skip round-2 deliberation at
+   F0: run `judge`, `score.mjs --round round1`, and `chair` directly (the owner reviews all F0
+   sketches at Gate 1 anyway).
 5. **Noise floor (once, here; full track only).** Other tracks use `noise_floor` from `lab.json`,
    or 0.3. Pack the same directions again into `stages/F0/council-noise/`
    (new shuffles). Run only round 1 there, then
@@ -496,7 +501,7 @@ When the owner wants every flow side by side, or one prototype that takes the be
 | `first_class` | `[{ id, name, definition }]`: surfaces every direction designs for from the start. Each becomes a rubric category at F1–F3. |
 | `edge_cases`, `constraints` | Fill the edge-case and soundness rubric lines, and every builder's checklist. |
 | `viewports` | `{ name: { width, height, mobile? } }`. The first is the default. Every frame and capture exists at each one. |
-| `families` | The model families that work in the lab. Claude is always on. `true` turns on a family with its built-in adapter (`codex`, `gemini`); an object overrides adapter fields, for example `"gemini": { "model": "<model id>" }` or `"codex": { "concurrency": 2 }`; `false` turns it off. Any other command-line tool can be a family: give it `command`, `judge` and `work` arguments (see the adapter notes at the top of `tools/lib.mjs`), then run `node tools/families.mjs test <name>`. The `gemini` family runs through Google's Antigravity CLI (`agy`, signed in once by running `agy`), pinned to a `gemini-…` model because agy also serves other families' models; `antigravity` is another name for it. agy's sandbox only limits shell commands, so the lab's `.agents/hooks.json` runs `.agents/agy-guard.mjs` before every agy tool call: the same rules as `tools/guard.mjs`, and judges write nothing. `families.mjs test` checks that every worker can't write outside the lab. |
+| `families` | The model families that work in the lab. Claude is always on. `true` turns on a family with its built-in adapter (`codex`, `gemini`); an object overrides adapter fields, for example `"gemini": { "model": "<model id>", "concurrency": 4, "judge_concurrency": 8 }` or `"codex": { "concurrency": 2 }`; `false` turns it off. Any other command-line tool can be a family: give it `command`, `judge` and `work` arguments (see the adapter notes at the top of `tools/lib.mjs`), then run `node tools/families.mjs test <name>`. The `gemini` family runs through Google's Antigravity CLI (`agy`, signed in once by running `agy`), pinned to `gemini-4-neon` (passing per-task `--effort low|medium|high`; if an existing lab pins a suffixed id like `gemini-4-neon-high`, the suffix is stripped when a job overrides effort); `antigravity` is another name for it. agy's sandbox only limits shell commands, so the lab's `.agents/hooks.json` runs `.agents/agy-guard.mjs` before every agy tool call: the same rules as `tools/guard.mjs`, and judges write nothing. `families.mjs test` checks that every worker can't write outside the lab. |
 | `references` | `source`: `mobbin`, `web` or `folder`; `collection_id` for Mobbin; `intent`. |
 | `design_system` | `source`: a path the F3 copy step reads, or `null` to have the port build one. |
 | `councils` | Seats per stage. `tools/rubrics.mjs` assigns families. |

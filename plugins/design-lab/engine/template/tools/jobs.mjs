@@ -3,7 +3,7 @@
 // the background, then run the Claude files one at a time.
 //
 //   node tools/jobs.mjs scout [--collection <id>]
-//   node tools/jobs.mjs calibrate
+//   node tools/jobs.mjs calibrate [--seats a,b] [--all-seats]
 //   node tools/jobs.mjs generate-F0
 //   node tools/jobs.mjs judge <councilDir>
 //   node tools/jobs.mjs deliberate <councilDir>
@@ -50,10 +50,12 @@ const baseFlag = flag('--base');
 const roundFlag = flag('--round');
 const councilFlag = flag('--council');
 const only = flag('--only');
+const seatsFlag = flag('--seats');
 const severitiesFlag = flag('--severities');
 const bool = (name) => { const i = argv.indexOf(name); if (i < 0) return false; argv.splice(i, 1); return true; };
 const forceFlag = bool('--force');
 const forceFunnel = bool('--funnel');
+const allSeatsFlag = bool('--all-seats');
 const [task, a1, a2, a3] = argv;
 const L = (p) => join(LAB, p);
 const RUNS = ensureDir(L('stages/runs'));
@@ -75,11 +77,11 @@ let name = task;
 
 // A worker on another family writes only inside its folder; a judge there is read-only and returns
 // its output, which tools/family-batch.mjs saves to `out`.
-function push({ family, label, promptFile, values, schema, effort, dir, out, images, mode }) {
+function push({ family, label, promptFile, values, schema, effort, dir, out, images, imageNote, mode }) {
   if (family !== 'claude') {
     const m = mode ?? 'judge';
     const extra = m === 'judge' ? (out.endsWith('.md') ? NO_WRITE_MD : NO_WRITE) : '';
-    cli.push({ family, mode: m, dir, out, images, label: `${label} (${family})`, prompt: cliPrompt(promptFile, values, extra) });
+    cli.push({ family, mode: m, dir, out, images, ...(imageNote ? { image_note: imageNote } : {}), ...(effort ? { effort } : {}), label: `${label} (${family})`, prompt: cliPrompt(promptFile, values, extra) });
   } else {
     const agent = roleFor(promptFile);
     claude.push({ label, prompt_file: promptFile, values, ...(agent ? { agent } : {}), ...(schema ? { schema } : {}), ...(effort ? { effort } : {}) });
@@ -112,12 +114,24 @@ if (task === 'scout') {
     push({ family: 'claude', label: `scout ${area.id}`, promptFile: 'scout.md', values: { AREA: area.id, QUESTION: area.question, SOURCE: source, COLLECTION_ID: collection ?? 'none', INTENT: CONFIG.references?.intent ?? `Collect reference UI for designing ${NAME}.`, OUT_DIR: ensureDir(L(`references/${area.id}`)) } });
   }
 } else if (task === 'calibrate') {
-  const seats = readdirSync(L('seats')).filter((f) => f.endsWith('.md') && !f.startsWith('_')).map((f) => f.replace('.md', ''));
+  const allSeatFiles = readdirSync(L('seats')).filter((f) => f.endsWith('.md') && !f.startsWith('_')).map((f) => f.replace('.md', ''));
+  const councilSeats = [...new Set(Object.values(CONFIG.councils ?? {}).flat())];
+  let seats;
+  if (seatsFlag) {
+    const want = seatsFlag.split(',').map((s) => s.trim()).filter(Boolean);
+    seats = allSeatFiles.filter((s) => want.includes(s));
+    const missing = want.filter((s) => !allSeatFiles.includes(s));
+    if (missing.length) throw new Error(`unknown seat(s) in --seats: ${missing.join(', ')}`);
+  } else if (allSeatsFlag || !councilSeats.length) {
+    seats = allSeatFiles;
+  } else {
+    seats = allSeatFiles.filter((s) => councilSeats.includes(s));
+  }
   ensureDir(L('calibration/judges'));
   for (const seat of seats) {
     for (const family of Object.keys(FAMILIES)) {
       const out = L(`calibration/judges/${seat}-${family}.json`);
-      push({ family, label: `calibrate ${seat}`, promptFile: 'calibrate.md', schema: 'json', values: { SEAT: seat, PAIRS_FILE: L('calibration/pack/pairs.json'), OUT_FILE: out }, dir: L('calibration/pack'), out });
+      push({ family, label: `calibrate ${seat}`, promptFile: 'calibrate.md', effort: 'low', values: { SEAT: seat, PAIRS_FILE: L('calibration/pack/pairs.json'), OUT_FILE: out }, dir: L('calibration/pack'), out });
     }
   }
 } else if (task === 'generate-F0') {
@@ -125,12 +139,14 @@ if (task === 'scout') {
   activeLenses().forEach((lens, i) => {
     const out = ensureDir(L(`stages/F0/${lens.id}`));
     const family = pick(FAMILIES[lens.family] ? lens.family : nthFamily(i));
-    push({ family, label: `generate ${lens.id}`, promptFile: 'generate-F0.md', values: { DIRECTION_ID: lens.id, FAMILY: family, OUT_DIR: out }, mode: 'work', dir: out, out: join(out, '.cli-final.md') });
+    push({ family, label: `generate ${lens.id}`, promptFile: 'generate-F0.md', effort: 'medium', values: { DIRECTION_ID: lens.id, FAMILY: family, OUT_DIR: out }, mode: 'work', dir: out, out: join(out, '.cli-final.md') });
   });
 } else if (task === 'judge' || task === 'deliberate') {
   const councilDir = resolve(a1);
   const council = readJson(join(councilDir, 'council.json'));
   const round = task === 'judge' ? 'round1' : 'round2';
+  const effort = council.stage === 'F0' ? 'medium' : 'high';
+  const imageNote = task === 'deliberate' ? 'Reference images in the pack (open only the ones where seats disagreed):' : null;
   ensureDir(join(councilDir, round));
   name = `${task}-${councilSlug(councilDir)}`;
   for (const { seat, family } of council.seats) {
@@ -139,20 +155,20 @@ if (task === 'scout') {
     const values = task === 'judge'
       ? { STAGE: council.stage, SEAT: seat, PACK_DIR: pack, OUT_FILE: out }
       : { STAGE: council.stage, SEAT: seat, PACK_DIR: pack, MINE: join(councilDir, 'round1', `${seat}.json`), OTHERS_DIR: join(pack, 'others'), OUT_FILE: out };
-    push({ family: pick(family), label: `${task} ${seat}`, promptFile: `${task}.md`, values, schema: 'json', effort: 'high', dir: pack, out });
+    push({ family: pick(family), label: `${task} ${seat}`, promptFile: `${task}.md`, values, effort, dir: pack, out, imageNote });
   }
 } else if (task === 'chair') {
   const councilDir = resolve(a1);
   const council = readJson(join(councilDir, 'council.json'));
   name = `chair-${councilSlug(councilDir)}`;
   // On another family the chair runs as a worker in the council folder, so it can write chair.md and chair.json.
-  push({ family: pick('claude'), label: `chair ${council.stage}`, promptFile: 'chair.md', values: { STAGE: council.stage, COUNCIL_DIR: councilDir, KEEP: keep }, schema: 'json', effort: 'high', mode: 'work', dir: councilDir, out: join(councilDir, '.cli-chair.json') });
+  push({ family: pick('claude'), label: `chair ${council.stage}`, promptFile: 'chair.md', values: { STAGE: council.stage, COUNCIL_DIR: councilDir, KEEP: keep }, effort: 'medium', mode: 'work', dir: councilDir, out: join(councilDir, '.cli-chair.md') });
 } else if (task === 'subtract') {
   const [stage, gateId] = [a1, a2];
   name = `subtract-${stage}`;
   for (const id of kept(gateRecord(gateId))) {
     const dir = L(`stages/${stage}/${id}`);
-    push({ family: pick('claude'), label: `subtract ${id}`, promptFile: 'subtract.md', values: { DIRECTION_ID: id, DIR: dir, GATE_FILE: L(`stages/gates/${gateId}.json`) }, mode: 'work', dir, out: join(dir, '.cli-subtract.md') });
+    push({ family: pick('claude'), label: `subtract ${id}`, promptFile: 'subtract.md', effort: 'medium', values: { DIRECTION_ID: id, DIR: dir, GATE_FILE: L(`stages/gates/${gateId}.json`) }, mode: 'work', dir, out: join(dir, '.cli-subtract.md') });
   }
 } else if (task === 'build') {
   const [stage, gateId] = [a1, a2];
@@ -258,7 +274,7 @@ if (task === 'scout') {
       }
       for (const n of list) {
         const nn = String(n).padStart(2, '0');
-        push({ family: 'claude', label: `walk ${id} s${nn} ${vp}`, promptFile: 'walker.md', effort: 'medium', schema: 'json', values: { DIRECTION_ID: id, URL: fileUrl(dir), SCENARIO: n, VIEWPORT: vp, SESSION: `${id}-s${nn}-${vp}`, OUT_FILE: join(dir, `walks/s${nn}-${vp}.json`) } });
+        push({ family: 'claude', label: `walk ${id} s${nn} ${vp}`, promptFile: 'walker.md', effort: 'medium', values: { DIRECTION_ID: id, URL: fileUrl(dir), SCENARIO: n, VIEWPORT: vp, SESSION: `${id}-s${nn}-${vp}`, OUT_FILE: join(dir, `walks/s${nn}-${vp}.json`) } });
       }
     }
   }
@@ -282,7 +298,7 @@ if (task === 'scout') {
     if (task === 'taste-check') {
       const out = join(dir, 'taste-check.json');
       // Reading captures needs no browser, so the check can run on any family.
-      push({ family: pick(nthFamily(i)), label: `taste-check ${id}`, promptFile: 'taste-check.md', schema: 'json', effort: 'high', values: { STAGE: stage, DIRECTION_ID: id, DIR: dir, OUT_FILE: out }, dir, out, images: keyImages(dir) });
+      push({ family: pick(nthFamily(i)), label: `taste-check ${id}`, promptFile: 'taste-check.md', effort: 'high', values: { STAGE: stage, DIRECTION_ID: id, DIR: dir, OUT_FILE: out }, dir, out, images: keyImages(dir) });
     } else {
       const check = join(dir, 'taste-check.json');
       if (!existsSync(check) || !(readJson(check).violations ?? []).length) return;
@@ -296,18 +312,18 @@ if (task === 'scout') {
   prototypes(stage).forEach((id, i) => {
     const dir = L(`stages/${stage}/${id}`);
     ensureDir(join(dir, 'interrogate'));
-    push({ family: 'claude', label: `interrogate ${id}`, promptFile: 'interrogate.md', schema: 'json', effort: 'high', values: { DIRECTION_ID: id, URL: fileUrl(dir), SESSION: `${id}-interrogate`, OUT_FILE: join(dir, 'interrogate/browser.json') } });
+    push({ family: 'claude', label: `interrogate ${id}`, promptFile: 'interrogate.md', effort: 'high', values: { DIRECTION_ID: id, URL: fileUrl(dir), SESSION: `${id}-interrogate`, OUT_FILE: join(dir, 'interrogate/browser.json') } });
     // The second, independent attempt reads the source, on a family other than Claude when one is
     // on (they take turns across prototypes), else on a second Claude agent.
     const out = join(dir, 'interrogate/static.json');
-    push({ family: pick(nthOther(i)), label: `interrogate-static ${id}`, promptFile: 'interrogate-static.md', schema: 'json', values: { DIRECTION_ID: id, DIR: dir, OUT_FILE: out }, dir, out, images: keyImages(dir) });
+    push({ family: pick(nthOther(i)), label: `interrogate-static ${id}`, promptFile: 'interrogate-static.md', effort: 'high', values: { DIRECTION_ID: id, DIR: dir, OUT_FILE: out }, dir, out, images: keyImages(dir) });
   });
 } else if (task === 'reproduce') {
   const stage = a1;
   name = `reproduce-${stage}`;
   for (const id of prototypes(stage)) {
     const dir = L(`stages/${stage}/${id}`);
-    push({ family: 'claude', label: `reproduce ${id}`, promptFile: 'reproduce.md', schema: 'json', effort: 'medium', values: { DIRECTION_ID: id, DIR: dir, URL: fileUrl(dir), SESSION: `${id}-reproduce`, OUT_FILE: join(dir, 'interrogate/merged.json') } });
+    push({ family: 'claude', label: `reproduce ${id}`, promptFile: 'reproduce.md', effort: 'medium', values: { DIRECTION_ID: id, DIR: dir, URL: fileUrl(dir), SESSION: `${id}-reproduce`, OUT_FILE: join(dir, 'interrogate/merged.json') } });
   }
 } else if (task === 'fix-defects') {
   // The owner reviews inside these prototypes at the next gate, so the defects that would break

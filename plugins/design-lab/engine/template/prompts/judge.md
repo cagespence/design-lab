@@ -50,9 +50,10 @@ artifact or which one anyone favors, and there is no target score. Don't guess w
 
 ## Output
 
-Write exactly this JSON to `OUT_FILE` if you can. Either way, return the same JSON as your final
-message: the bare object, with no markdown fence and no commentary. Judges on a command-line model
-family run read-only, and the lab saves their final message to `OUT_FILE`.
+Write valid JSON to `OUT_FILE` if you have a file-writing tool, then finish with a one-line
+confirmation naming your top-ranked label (do not repeat the JSON in your final message). If you
+are running read-only (no write tool), return the bare JSON object as your final message with no
+markdown fence and no commentary; the lab saves it to `OUT_FILE`.
 
 ```json
 { "seat": "SEAT", "stage": "STAGE", "spec_check": "…",

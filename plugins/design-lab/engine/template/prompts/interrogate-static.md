@@ -73,6 +73,7 @@ severe first.
   "dismissed": [{ "suspicion": "…", "why_not_a_problem": "…" }] }
 ```
 
-Write `OUT_FILE` if you can. Either way, return the same JSON as your final message: the bare
-object, with no markdown fence and no commentary. A read-only run can't write files, and the lab
-saves your final message to `OUT_FILE`.
+Write valid JSON to `OUT_FILE` if you have a file-writing tool, then finish with a one-line
+confirmation naming the count of findings by severity (do not repeat the JSON in your final
+message). If you are running read-only (no write tool), return the bare JSON object as your final
+message with no markdown fence and no commentary; the lab saves it to `OUT_FILE`.

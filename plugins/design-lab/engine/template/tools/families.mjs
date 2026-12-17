@@ -32,9 +32,10 @@ if (cmd === 'list') {
     console.log(`${familyLabel(fam.name)}${fam.runner === 'cli' ? '' : ' (orchestrator)'}`);
     console.log(`  runs through  ${fam.runner === 'cli' ? `${fam.command} (${inst.ok ? inst.version : `MISSING: ${inst.version}`})` : 'the Workflow tool'}`);
     if (fam.runner === 'cli') {
-      console.log(`  model         ${fam.model ?? 'the CLI default'}${fam.model_prefix && !String(fam.model ?? '').startsWith(fam.model_prefix) ? `  WARNING: not a ${fam.model_prefix}… model, so this family may not be what its name says` : ''}`);
+      console.log(`  model         ${fam.model ?? 'the CLI default'}${fam.effort ? ` (default effort ${fam.effort})` : ''}${fam.model_prefix && !String(fam.model ?? '').startsWith(fam.model_prefix) ? `  WARNING: not a ${fam.model_prefix}… model, so this family may not be what its name says` : ''}`);
       console.log(`  images        ${fam.image_args ? 'attached with ' + fam.image_args.join(' ') : 'listed in the prompt; the agent opens them'}`);
-      console.log(`  jobs at once  ${fam.concurrency}, stopped after ${fam.timeout_minutes} min`);
+      const conc = fam.judge_concurrency && fam.judge_concurrency !== fam.concurrency ? `${fam.concurrency} workers / ${fam.judge_concurrency} judges` : `${fam.concurrency}`;
+      console.log(`  jobs at once  ${conc}, stopped after ${fam.timeout_minutes} min`);
     }
     console.log(`  browser       ${fam.browser ? 'yes: walks, browser interrogation, reproduce, F2 builds' : 'no'}`);
   }

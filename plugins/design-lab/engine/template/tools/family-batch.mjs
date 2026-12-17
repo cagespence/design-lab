@@ -22,10 +22,25 @@ const IMAGE = /\.(png|webp|jpe?g)$/i;
 const abs = (p) => resolve(LAB, p);
 const fill = (s, vars) => String(s).replace(/\{(\w+)\}/g, (m, k) => (vars[k] ?? m));
 
+const EFFORT_SUFFIX = /-(none|low|medium|high|xhigh|max)$/;
+
+function resolveModelAndEffort(fam, jobEffort) {
+  const rawModel = fam.model ?? '';
+  const suffix = fam.strip_model_effort_suffix ? rawModel.match(EFFORT_SUFFIX) : null;
+  if (jobEffort && fam.effort_args?.length) {
+    return { model: suffix ? rawModel.slice(0, -suffix[0].length) : rawModel, effort: jobEffort };
+  }
+  if (!suffix && fam.effort && fam.effort_args?.length) {
+    return { model: rawModel, effort: fam.effort };
+  }
+  return { model: rawModel, effort: '' };
+}
+
 function argsFor(fam, mode, vars, images) {
   const out = [];
   for (const a of fam[mode] ?? []) {
     if (a === '{model_args}') { if (vars.model) out.push(...(fam.model_args ?? []).map((x) => fill(x, vars))); }
+    else if (a === '{effort_args}') { if (vars.effort) out.push(...(fam.effort_args ?? []).map((x) => fill(x, vars))); }
     else if (a === '{image_args}') { for (const image of images) out.push(...(fam.image_args ?? []).map((x) => fill(x, { ...vars, image }))); }
     else out.push(fill(a, vars));
   }
@@ -56,9 +71,11 @@ async function runJob(job) {
   }
   let prompt = job.prompt;
   if (images.length && !fam.image_args) {
-    prompt += `\n\nThe images for this task. Open and look at every one with your file-reading tool:\n${images.map((i) => `- ${i}`).join('\n')}`;
+    const note = job.image_note ?? 'The images for this task. Open and look at every one with your file-reading tool:';
+    prompt += `\n\n${note}\n${images.map((i) => `- ${i}`).join('\n')}`;
   }
-  const vars = { dir, out, lab: LAB, prompt, model: fam.model ?? '' };
+  const { model, effort } = resolveModelAndEffort(fam, job.effort ?? null);
+  const vars = { dir, out, lab: LAB, prompt, model, effort };
   const argv = argsFor(fam, mode, vars, images);
   const cwd = fill(fam.cwd ?? '{dir}', vars);
   log(`$ ${fam.command} ${argv.map((a) => (a === prompt ? '"<prompt>"' : JSON.stringify(a))).join(' ')}\n  (cwd ${cwd}, ${images.length} image(s))\n\n`);
@@ -123,7 +140,10 @@ await Promise.all(Object.entries(byFamily).map(async ([family, list]) => {
       console.log(`${label}: ${status}`);
     }
   };
-  const n = Math.max(1, Math.min(FAMILIES[family]?.concurrency ?? 4, list.length));
+  const famCfg = FAMILIES[family];
+  const allJudge = list.every((j) => (j.mode ?? 'judge') === 'judge');
+  const limit = allJudge ? (famCfg?.judge_concurrency ?? famCfg?.concurrency ?? 4) : (famCfg?.concurrency ?? 4);
+  const n = Math.max(1, Math.min(limit, list.length));
   await Promise.all(Array.from({ length: n }, worker));
 }));
 

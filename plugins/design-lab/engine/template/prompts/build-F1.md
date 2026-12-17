@@ -65,7 +65,9 @@ to bring in, as a JSON list of `{ "from", "part", "where" }`, possibly empty) an
 ## Check your work
 
 - Capture with `node LAB/tools/capture.mjs frames OUT_DIR`, then open the PNGs in
-  `OUT_DIR/captures/`. The tool reports any frame whose size doesn't match its viewport. Never use a
+  `OUT_DIR/captures/`. The tool reports any frame whose size doesn't match its viewport. If
+  `capture.mjs` fails because your sandbox blocks Chromium, don't retry or troubleshoot it—note it
+  in your summary and finish (the orchestrator captures every direction right after). Never use a
   shared browser pane: other builders use it at the same time, so it can show you their work.
 - Fix every entry in `OUT_DIR/captures/qa.json` before you finish: controls with no label, or a
   label too faint to read. Text that inherits a light color onto a light button (for example inside

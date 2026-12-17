@@ -107,7 +107,7 @@ const steps = [
   { id: 'calibration judges', section: '3', done: has('calibration/seat-families.json'), next: 'node tools/jobs.mjs calibrate, then node tools/calibration.mjs score and node tools/rubrics.mjs' },
   { id: 'F0 theses', section: '4', done: lenses.length > 0 && lenses.every((l) => has(`stages/F0/${l.id}/thesis.md`) && has(`stages/F0/${l.id}/meta.json`)), next: 'node tools/jobs.mjs generate-F0' },
   { id: 'F0 captures', section: '4', done: lenses.length > 0 && lenses.every((l) => has(`stages/F0/${l.id}/captures/manifest.json`)), next: 'for d in stages/F0/*/; do node tools/capture.mjs frames "$d"; done' },
-  { id: 'F0 council', section: '4', done: councilDone('F0'), next: 'pack, judge, score, deliberate, score, chair (RUNBOOK "Council steps")' },
+  { id: 'F0 council', section: '4', done: councilDone('F0'), next: TRACK.deliberate_F0 ? 'pack, judge, score, deliberate, score, chair (RUNBOOK "Council steps")' : 'pack, judge, score --round round1, chair (single-round F0 on this track; RUNBOOK section 4)' },
   { id: 'noise floor', section: '4', skip: !TRACK.noise, done: has('stages/noise.json'), next: 'pack stages/F0/council-noise, judge round 1, score --compare' },
   { id: 'gate 1', section: '4', done: !!g1, next: 'node tools/gate.mjs build gate-1 stages/F0/council --keep N, open the board, ping, wait, record' },
   { id: 'F1 subtract', section: '5', skip: !TRACK.f1, done: built('F0', f1, 'cuts.md'), next: 'node tools/jobs.mjs subtract F0 gate-1' },
