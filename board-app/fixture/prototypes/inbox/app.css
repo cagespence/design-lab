@@ -1,0 +1,23 @@
+/* Approval inbox: two panes. Stacks under 720px. */
+.split { flex: 1; display: flex; min-height: 0; }
+aside.list { width: 38%; min-width: 280px; max-width: 460px; border-right: 1px solid var(--line); background: var(--surface); overflow: auto; }
+.list-head { padding: 12px 16px; font-weight: 600; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); }
+.list-sub { font-size: 13px; color: var(--muted); padding: 14px 16px 6px; }
+button.rw { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; font: inherit; color: inherit; background: none; border: none; border-bottom: 1px solid var(--line); padding: 11px 16px; cursor: pointer; }
+button.rw:hover { background: var(--bg); }
+button.rw.sel { background: var(--sel); box-shadow: inset 3px 0 0 var(--accent); }
+li.rw.done { display: flex; gap: 10px; padding: 8px 16px; color: var(--muted); }
+.ini { width: 28px; height: 28px; border-radius: 50%; background: var(--sunken); display: grid; place-items: center; font-size: 13px; font-weight: 600; flex: none; }
+.fl { font-size: 12px; color: var(--flag); background: var(--flag-bg); padding: 1px 6px; border-radius: 4px; }
+.pane { flex: 1; min-width: 0; padding: 32px 44px; overflow: auto; position: relative; display: flex; flex-direction: column; }
+.detail { max-width: 720px; }
+.sum { color: var(--muted); margin: 0 0 8px; }
+.flag { color: var(--flag); background: var(--flag-bg); padding: 8px 12px; border-radius: 6px; }
+.receipt { margin-top: 18px; height: 220px; max-width: 360px; background: var(--sunken); border-radius: 8px; display: grid; place-items: center; color: var(--muted); }
+.toast { margin-top: auto; align-self: flex-start; position: sticky; bottom: 0; background: var(--ink); color: #fff; border-radius: 8px; padding: 10px 14px; display: flex; gap: 8px; align-items: center; }
+.toast .btn { background: transparent; color: #fff; border-color: #888; }
+@media (max-width: 720px) {
+  .split { flex-direction: column; }
+  aside.list { width: 100%; max-width: none; min-width: 0; border-right: none; border-bottom: 1px solid var(--line); max-height: 50vh; }
+  .pane { padding: 20px 16px; }
+}

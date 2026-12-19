@@ -1,0 +1,6 @@
+{
+  "note": "Pattern areas for the scout. Frame each question as a concrete design decision to settle (not a topic or moodboard). Each area becomes references/<id>/ with images named <product>-<nn>.<ext>, optional .measure.json files, and an INDEX.md with a synthesis.",
+  "areas": [
+    { "id": "TODO-area", "question": "TODO: should <surface/flow> do X or Y, and how do shipped products handle its edge cases?" }
+  ]
+}

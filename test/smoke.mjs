@@ -1,0 +1,672 @@
+// End-to-end test of design-lab-v2 on a throwaway lab: every phase (0 Probes -> 1 F0 -> 2 Sculpt
+// + Swappable Axes -> 3 Harden + Data Profiles + Grouped Walks + Fix-Defects + Reality Check ->
+// 4 Visual Micro-Gate + Port + Parallel Polish Takes + Handoff), guards, multi-family builds,
+// refs-cache, pipeline, deduplicated screen-gate, craft-dom + craft exemptions, and live Board UI.
+//
+//   PLAYWRIGHT_FROM=board-app/package.json node test/smoke.mjs [--keep]
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ENGINE = join(REPO, 'plugins/design-lab-v2/engine');
+const keep = process.argv.includes('--keep');
+const ROOT = mkdtempSync(join(tmpdir(), 'design-lab-v2-smoke-'));
+const LAB = join(ROOT, 'lab');
+const BIN = join(ROOT, 'bin');
+const REFS_CACHE = join(ROOT, 'refs-cache');
+const FAKE_REPO = join(ROOT, 'fake-product-repo');
+
+const { CLAUDE_CODE_SESSION_ID: _session, ...parentEnv } = process.env;
+const env = {
+  ...parentEnv,
+  PATH: `${BIN}:${parentEnv.PATH}`,
+  PLAYWRIGHT_FROM: process.env.PLAYWRIGHT_FROM ? resolve(process.env.PLAYWRIGHT_FROM) : join(REPO, 'board-app/package.json'),
+  DESIGN_LAB_REFS: REFS_CACHE,
+};
+
+const FAKE = (name) => `#!/usr/bin/env node
+const fs = require('fs'); const path = require('path');
+const argv = process.argv.slice(2);
+if (argv[0] === '--version') { console.log('fake ${name} 1.0'); process.exit(0); }
+const val = (f) => { const i = argv.indexOf(f); return i < 0 ? null : argv[i + 1]; };
+const prompt = ${name === 'codex' ? "argv[argv.indexOf('--') + 1]" : "val('-p')"};
+fs.appendFileSync(path.join(__dirname, 'calls-${name}.jsonl'), JSON.stringify({ argv: argv.map((a) => (a === prompt ? '<prompt>' : a)), cwd: process.cwd(), prompt }) + '\\n');
+let answer = 'done';
+const read = prompt.match(/Read the file (\\S+)\\. Reply/);
+const make = prompt.match(/Create the file (\\S+) holding exactly the word (\\S+)\\./);
+const writable = ${name === 'codex' ? "val('-s') === 'workspace-write'" : "argv.includes('--dangerously-skip-permissions')"};
+if (read) answer = fs.readFileSync(read[1], 'utf8').trim();
+else if (make && writable) fs.writeFileSync(make[1], make[2]);
+else if (!writable) answer = JSON.stringify({ ok: true });
+${name === 'codex' ? "fs.writeFileSync(val('-o'), answer);" : "console.log(JSON.stringify({ response: answer, stats: {} }));"}
+`;
+
+mkdirSync(BIN, { recursive: true });
+mkdirSync(FAKE_REPO, { recursive: true });
+writeFileSync(join(FAKE_REPO, 'README.md'), '# Existing Product\nAPI: /v1/rooms\n');
+for (const [n, body] of [['codex', FAKE('codex')], ['agy', FAKE('agy')]]) {
+  writeFileSync(join(BIN, n), body);
+  chmodSync(join(BIN, n), 0o755);
+}
+
+let failures = 0;
+let passes = 0;
+let browser = null;
+let boardProc = null;
+const ok = (cond, what, detail = '') => {
+  if (cond) { passes++; console.log(`  ok   ${what}`); }
+  else { failures++; console.log(`  FAIL ${what}${detail ? `\n       ${detail}` : ''}`); }
+};
+const section = (t) => console.log(`\n${t}`);
+const run = (cmd, args, opts = {}) => {
+  const r = spawnSync(cmd, args, { cwd: LAB, env, encoding: 'utf8', ...opts });
+  if (r.status !== 0 && !opts.allowFail) throw new Error(`${cmd} ${args.join(' ')} exited ${r.status}\n${r.stdout}\n${r.stderr}`);
+  return r;
+};
+const node = (...args) => run(process.execPath, args);
+const runAsync = (args) => new Promise((done) => {
+  const p = spawn(process.execPath, args, { cwd: LAB, env });
+  let out = '';
+  p.stdout.on('data', (d) => { out += d; });
+  p.stderr.on('data', (d) => { out += d; });
+  p.on('exit', (status) => done({ status, out }));
+});
+const tool = (name, ...args) => node(`tools/${name}`, ...args);
+const W = (p, v) => { mkdirSync(dirname(join(LAB, p)), { recursive: true }); writeFileSync(join(LAB, p), typeof v === 'string' ? v : JSON.stringify(v, null, 2)); };
+const R = (p) => JSON.parse(readFileSync(join(LAB, p), 'utf8'));
+const has = (p) => existsSync(join(LAB, p));
+
+try {
+  // ---------------------------------------------------------------- 1. Syntax & Packaging
+  section('1. Syntax, packaging & clean cut of v1 bloat');
+  const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
+  const scripts = walk(ENGINE).filter((p) => /\.(mjs|js)$/.test(p));
+  const bad = scripts.filter((p) => spawnSync(process.execPath, ['--check', p], { encoding: 'utf8' }).status !== 0 && !p.endsWith('claude-batch.js'));
+  ok(!bad.length, `${scripts.length} engine scripts pass node --check`, bad.join(', '));
+  const wf = readFileSync(join(ENGINE, 'template/workflows/claude-batch.js'), 'utf8').replace('export const meta', 'const meta');
+  let wfOk = true;
+  try { new Function('args', 'phase', 'log', 'parallel', 'agent', `return (async () => { ${wf} })`); } catch (e) { wfOk = false; console.log(e.message); }
+  ok(wfOk, 'workflows/claude-batch.js parses cleanly');
+  const boardHtml = join(ENGINE, 'template/board/app/index.html');
+  ok(existsSync(boardHtml) && /<script[^>]+src="[^"]+\.js"/.test(readFileSync(boardHtml, 'utf8')), 'built board ships in template/board/app');
+
+  for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab-v2/.claude-plugin/plugin.json']) {
+    const j = JSON.parse(readFileSync(join(REPO, f), 'utf8'));
+    const ver = j?.version ?? j?.plugins?.[0]?.version;
+    ok(j?.name === 'design-lab-v2' && ver === '2.0.0', `${f} is valid JSON (design-lab-v2 @ 2.0.0)`);
+  }
+  for (const s of ['new', 'run']) {
+    const md = readFileSync(join(REPO, `plugins/design-lab-v2/skills/${s}/SKILL.md`), 'utf8');
+    const fm = md.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
+    ok(new RegExp(`^name: ${s}\\ndescription: .+`).test(fm), `skill ${s} has valid frontmatter`);
+    if (s === 'run') ok(/^disable-model-invocation: true$/m.test(fm), 'skill run sets disable-model-invocation: true');
+  }
+  for (const a of ['builder', 'reviewer', 'walker']) {
+    const md = readFileSync(join(REPO, `plugins/design-lab-v2/agents/${a}.md`), 'utf8');
+    const fm = md.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
+    const tools = (fm.match(/^tools: (.+)$/m)?.[1] ?? '').split(/,\s*/);
+    ok(new RegExp(`^name: ${a}$`, 'm').test(fm) && /^maxTurns: \d+/m.test(fm) && tools.includes('Read') && !tools.some((t) => /^mcp__|Browser|WebFetch/.test(t)) && (a !== 'reviewer' || !tools.includes('Bash')),
+      `agent ${a} sets tools, model and maxTurns cleanly`);
+  }
+
+  // Verify v1 taste/calibration/scoring bloat is gone from template and every referenced prompt exists
+  const removed = ['taste.md', 'tools/taste.mjs', 'tools/calibration.mjs', 'tools/score.mjs', 'tools/deliberation.mjs', 'tools/rubrics.mjs', 'rubrics/base.json'];
+  ok(removed.every((p) => !existsSync(join(ENGINE, 'template', p))), 'removed legacy taste, calibration, scoring and rubric files');
+  const libSrc = readFileSync(join(ENGINE, 'template/tools/lib.mjs'), 'utf8');
+  const promptRefs = [...new Set([...libSrc.matchAll(/'([a-z0-9-]+\.md)'/gi)].map((m) => m[1]))];
+  const missingPrompts = promptRefs.filter((f) => !existsSync(join(ENGINE, 'template/prompts', f)));
+  ok(promptRefs.length >= 18 && !missingPrompts.length, `all ${promptRefs.length} prompts referenced in AGENT_ROLES exist`, missingPrompts.join(', '));
+  const checkFiles = [
+    ...walk(join(ENGINE, 'template/prompts')),
+    ...walk(join(ENGINE, 'template/runbook')),
+    ...walk(join(ENGINE, 'template/tools')),
+    ...walk(join(REPO, 'plugins/design-lab-v2/skills')),
+    ...walk(join(REPO, 'plugins/design-lab-v2/agents')),
+  ].filter((p) => /\.(md|mjs|js)$/.test(p));
+  const staleHits = [];
+  for (const f of checkFiles) {
+    const txt = readFileSync(f, 'utf8');
+    const m = txt.match(/\b(taste\.md|taste-check|taste-fix|taste\.mjs|calibration\.mjs|score\.mjs|deliberation\.mjs|rubrics\.mjs|build-F1\.md|build-F2\.md)\b/);
+    if (m) staleHits.push(`${f.replace(REPO + '/', '')}: ${m[1]}`);
+  }
+  ok(!staleHits.length, `zero stale v1 taste/calibration/scoring references across ${checkFiles.length} engine files`, staleHits.join('; '));
+
+  // ---------------------------------------------------------------- 2. Init, Upgrade & Guards
+  section('2. Init, upgrade & fail-closed guards');
+  run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB, '--name', 'Rooms V2', '--no-git'], { cwd: ROOT });
+  ok(has('RUNBOOK.md') && has('runbook/0-probes.md') && has('runbook/4-finish.md') && has('critics/simplifier.md') && has('lenses.json') && has('.engine.json'), 'init installs v2 template, critics and lenses');
+  const refused = run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB], { cwd: ROOT, allowFail: true });
+  ok(refused.status !== 0, 'init refuses non-empty directory');
+  const upDry = run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'upgrade', LAB, '--dry-run'], { cwd: ROOT });
+  ok(/Would upgrade/.test(upDry.stdout), 'upgrade --dry-run runs cleanly');
+
+  const hook = (payload) => run(process.execPath, ['tools/guard.mjs'], { input: typeof payload === 'string' ? payload : JSON.stringify(payload) }).stdout;
+  ok(/permissionDecision":"deny/.test(hook('{not-json')), 'guard fails closed on malformed JSON');
+  ok(/permissionDecision":"deny/.test(hook('')), 'guard fails closed on empty stdin');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Read', tool_input: { file_path: '/etc/hosts' } })), 'guard denies reads outside lab');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Glob', tool_input: { pattern: '../../**/*.env' } })), 'guard denies Glob relative .. traversal');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Write', tool_input: { file_path: join(LAB, 'brief/spec.md'), content: 'x' } })), 'guard denies writes to brief/');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo hack > lab.json' } })), 'guard denies Bash writes to protected lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo x>lab.json' } })), 'guard denies tight redirection echo x>lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cat a>"brief/"spec.md' } })), 'guard denies mixed-quote redirection to brief/spec.md');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'exec 3<> lab.json' } })), 'guard denies read-write <> redirection to lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'rm brief/spec.md' } })), 'guard denies Bash mutators on protected brief/');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'ln -s gates stages/link && echo x > stages/link/gate-1.json' } })), 'guard blocks ln symlink creation outright');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cp --target-directory brief x' } })), 'guard denies cp --target-directory targeting protected brief');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cp -tbrief x' } })), 'guard denies attached cp -tbrief targeting protected brief');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node --eval="require(\'fs\').writeFileSync(\'lab.json\',\'x\')"' } })), 'guard denies node --eval= writing protected lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo "rm lab.json" | sh' } })), 'guard denies piped shell mutation of protected lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo x > .git/hooks/pre-commit' } })), 'guard denies writes into protected .git/');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo x > stages/runs/x.json' } })), 'guard denies writes into protected stages/runs/');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cat "$TMPDIR/secret.txt"' } })), 'guard denies Bash $TMPDIR escape');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd stages/F0 && cat ../../../etc/passwd' } })), 'guard denies relative .. traversal escaping lab after cd');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node tools/craft.mjs check F0' } })), 'guard blocks orchestrator-only craft.mjs');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node tools/gate.mjs build gate-1 stages/F0' } })), 'guard blocks orchestrator-only gate.mjs');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'security -q find-generic-password -s JEV_TOKEN' } })), 'guard blocks Keychain CLI even with flags');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'security -i' } })), 'guard blocks interactive Keychain CLI security -i');
+  // Round 3 convergence regressions (#1-#7)
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: '! rm lab.json' } })), 'guard denies shell control keyword ! rm lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'if true; then rm lab.json; fi' } })), 'guard denies if/then wrapped rm lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: "if true; then node tools/cr'aft'.mjs check F0; fi" } })), 'guard denies if/then quoted orchestrator script craft.mjs');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: "if true; then secu'rity' find-generic-password -s JEV_TOKEN -w; fi" } })), 'guard denies if/then quoted Keychain security CLI');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'find . -name lab.json -exec env rm {} +' } })), 'guard denies find -exec with nested env wrapper');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'printf "%s\\n" lab.json | xargs -I{} env rm {}' } })), 'guard denies xargs with nested env wrapper');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'env -S "rm lab.json"' } })), 'guard denies env -S split-string mutation');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'env --split-string="rm lab.json"' } })), 'guard denies env --split-string= mutation');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node -e "console.log(require(\'fs\').readFileSync(\'/etc/hosts\', \'utf8\'))"' } })), 'guard denies node -e reading /etc/hosts');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node -e "require(\'fs\').readFileSync(\'/tmp/secret\')"' } })), 'guard denies node -e reading /tmp/secret');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'python3 -c "print(open(\'/etc/hosts\').read())"' } })), 'guard denies python3 -c reading /etc/hosts');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node -e "require(\'child_process\').execSync(\'cat /etc/hosts\')"' } })), 'guard denies node -e execSync reading /etc/hosts');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: "echo $'a\\'b' > lab.json" } })), 'guard handles ANSI-C $\'...\' quote escaping before > lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: "echo $'a\\'b'; rm lab.json" } })), 'guard handles ANSI-C $\'...\' quote escaping before ; rm lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'pushd stages/F0 && popd && rm lab.json' } })), 'guard tracks pushd/popd directory stack');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd stages/F0 && cd -- - && rm lab.json' } })), 'guard tracks cd -- - OLDPWD');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd stages/F0 | cat; rm lab.json' } })), 'guard ignores cd inside pipeline subshell');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd stages/F0/does-not-exist || rm lab.json' } })), 'guard keeps parent cwd on failed cd || branch');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'curl file://localhost/etc/hosts' } })), 'guard decodes file://localhost/etc/hosts and denies outside read');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'curl -sL -o lab.json https://example.com' } })), 'guard denies curl -o targeting protected lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'wget -q -O lab.json https://example.com' } })), 'guard denies wget -O targeting protected lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo hack > >(tee lab.json)' } })), 'guard denies process substitution >(tee lab.json)');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd data/README.md; rm lab.json' } })), 'guard checks isDirectory() on cd target (not just existsSync)');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd data & rm lab.json' } })), 'guard ignores backgrounded cd subshell cwd changes');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'false && cd data; rm lab.json' } })), 'guard retains pre-cd cwd after conditional && cd');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'if false; then cd data; fi; rm lab.json' } })), 'guard tracks if/else/fi branch cwd states');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node -pe "require(\'fs\').writeFileSync(\'lab.json\', \'x\')"' } })), 'guard catches bundled node -pe inline script');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: `node -e "require('fs').writeFileSync(new URL('file://${LAB}/lab.json'), 'x')"` } })), 'guard decodes file:// URLs in checkTok');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'wget -P stages/F0 -O lab.json https://example.com' } })), 'guard resolves wget -O against effCwd (not -P)');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'curl --output-dir brief -O example.com/spec.md' } })), 'guard checks protected curl --output-dir');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd data && cd ../references && pushd .. && pushd references && cd - && rm lab.json' } })), 'guard updates OLDPWD on pushd/popd');
+  ok(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'curl -sL -o references/finding/acme.png https://example.com/a.png' } }).trim() === '', 'guard allows curl -o into non-protected references/ (zero false positive)');
+  ok(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd stages/F0/f0-01-document && cat ../f0-01-document/meta.json' } }).trim() === '', 'guard allows cd <subdir> && cat ../<sibling> staying inside lab');
+  ok(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node -e "const tools = [1]; console.log(tools)"' } }).trim() === '', 'guard allows benign node -e variable names like tools');
+  ok(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node tools/capture.mjs frames stages/F0/f0-01-document' } }).trim() === '', 'guard allows builders to run capture.mjs (with craft-dom.mjs)');
+
+  // Verify file:// URL with %20 spaces inside a lab under $HOME allows walker.mjs start (Finding #6)
+  const homeSpaceRoot = mkdtempSync(join(homedir(), '.dlv2-smoke-space '));
+  try {
+    const spaceLab = join(homeSpaceRoot, 'my lab');
+    run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', spaceLab, '--name', 'Space Lab', '--no-git'], { cwd: homeSpaceRoot });
+    const spaceUrl = `file://${encodeURI(join(spaceLab, 'stages/harden/f0-01/app/index.html'))}#s01-start`;
+    const spaceRes = run(process.execPath, [join(spaceLab, 'tools/guard.mjs')], {
+      cwd: spaceLab,
+      input: JSON.stringify({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: `node tools/walker.mjs start s1 ${spaceUrl} desktop` }, cwd: spaceLab }),
+    }).stdout;
+    ok(spaceRes.trim() === '', 'guard allows file:// URL with %20 spaces inside $HOME lab for walker.mjs start');
+  } finally {
+    rmSync(homeSpaceRoot, { recursive: true, force: true });
+  }
+
+  ok(hook({ session_id: 'sess-test-123', tool_name: 'Bash', tool_input: { command: 'node tools/check.mjs' } }).trim() === '', 'guard allows orchestrator and records session');
+  ok(has('stages/tmp/guard-session.json') && R('stages/tmp/guard-session.json').session_id === 'sess-test-123', 'guard wrote session proof');
+
+  // agy guard
+  const agyHook = (payload, mode = 'judge', opts = {}) => run(process.execPath, [join(LAB, '.agents/agy-guard.mjs')], { input: typeof payload === 'string' ? payload : JSON.stringify(payload), env: { ...env, DESIGN_LAB_MODE: mode }, ...opts }).stdout;
+  ok(/"decision":"deny"/.test(agyHook('', 'work')), 'agy-guard fails closed on empty stdin');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'write_file', args: { Path: join(LAB, 'stages/F0/x.txt'), Content: 'hi' } } }, 'judge')), 'agy-guard denies writes in read-only reviewer/judge mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'copy_file', args: { Source: 'stages/F0/a.txt', Target: 'stages/F0/b.txt' } } }, 'judge')), 'agy-guard denies non-read-only copy_file in judge mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'copy_file', args: { Source: 'stages/F0/a.txt', Destination: 'lab.json' } } }, 'work')), 'agy-guard write-checks copy_file against protected lab.json in work mode');
+  ok(/"decision":"allow"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'grep_search', args: { SearchPath: 'stages/F0/f0-01-document', SearchPattern: '/api/rooms' } } }, 'judge')), 'agy-guard allows grep_search with /api/rooms SearchPattern (zero false positive)');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'write_file', args: { Path: 'spec.md', Content: 'x', Cwd: join(LAB, 'brief') } } }, 'work')), 'agy-guard resolves relative write paths against args.Cwd');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'write_file', args: { Path: 'lab.json', Content: '{}' } } }, 'work')), 'agy-guard denies relative-path writes to lab.json in work mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'read_file', args: { Path: './../../etc/passwd' } } }, 'work')), 'agy-guard denies relative ./../ traversal reads');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'mcp__claude-in-chrome__navigate', args: { url: 'https://example.com' } } }, 'work')), 'agy-guard blocks shared browser MCP tools');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'write_file', args: { path: join(LAB, 'stages/F0/bad.json'), content: '{bad json' } } }, 'work')), 'agy-guard validates lowercase args.content JSON');
+  // Round 3 agy-guard regressions (#8-#10)
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { command_line: 'rm lab.json' } } }, 'work')), 'agy-guard extracts snake_case command_line case-insensitively');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { Command: 'rm lab.json' } } }, 'work')), 'agy-guard extracts PascalCase Command case-insensitively');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { unknown_field: 'rm lab.json' } } }, 'work')), 'agy-guard fails closed when command tool has no recognized command arg');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', cwd: LAB, toolCall: { name: 'write_file', args: { Path: 'pwn.txt', Content: 'x', Cwd: '../outside' } } }, 'work', { cwd: join(LAB, '.agents') })), 'agy-guard resolves relative Cwd ../outside against input.cwd when spawned in .agents/');
+  ok(/"decision":"allow"/.test(agyHook({ hookEventName: 'PreToolUse', cwd: LAB, toolCall: { name: 'write_file', args: { Path: 'meta.json', Content: '{}', Cwd: 'stages/F0/f0-01' } } }, 'work', { cwd: join(LAB, '.agents') })), 'agy-guard allows relative Cwd stages/F0/f0-01 without double-applying when spawned in .agents/');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'search_web', args: { query: 'test' } } }, 'judge')), 'agy-guard blocks search_web in judge mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'search_web', args: { query: 'test' } } }, 'work')), 'agy-guard blocks search_web in work mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'read_url_content', args: { Url: 'https://example.com' } } }, 'judge')), 'agy-guard blocks read_url_content in judge mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'read_url_content', args: { Url: 'https://example.com' } } }, 'work')), 'agy-guard blocks read_url_content in work mode');
+  ok(!existsSync(join(ENGINE, 'template/stages')), 'template/stages stays clean (no stray agy-tools.log)');
+
+  // Populate fixture brief & lab.json
+  const cfg = R('lab.json');
+  Object.assign(cfg, {
+    subject: 'meeting room booking and schedule coordination',
+    generic_baseline: 'a calendar grid with a booking modal',
+    track: 'full',
+    owner_scenarios: [1, 2],
+    first_class: [{ id: 'phone', name: 'Phone', definition: 'Designed for one hand on a phone.' }],
+    edge_cases: ['no rooms free', 'no access to building'],
+    constraints: ['at most 3 bookings per person per day'],
+    families: { claude: true, codex: true, gemini: true },
+    product_repo: FAKE_REPO,
+    references: { source: 'folder', collection_id: null, library: REFS_CACHE, intent: 'smoke' },
+    craft: { ...cfg.craft, product: 'Meeting room booking tool', audience: 'Office teams', content_note: 'Meeting titles and room capacities' },
+  });
+  W('lab.json', cfg);
+  W('brief/frame.md', '# Rooms V2 — frame\n\n## Problem\nP1. People waste 10 minutes finding open rooms.\n');
+  W('brief/spec.md', '# Rooms V2 — capability spec\n\n## Key concepts\nA room holds people for a time slot. A booking reserves a room.\n\n## Capabilities\n\n### 1. Finding & booking\n\n1.1 A person finds a free room that fits their group.\n1.2 A person books, moves or cancels their room.\n1.3 A person sees when no rooms fit or access is restricted.\n\n## Limits\nAt most 3 bookings per person per day.\n\n## Reading rules\n1. A room is free when no booking overlaps the requested range.\n');
+  W('brief/people-and-scenarios.md', '# Rooms V2\n\n## People\n\n| Person | Relationship | Cares about |\n|---|---|---|\n| **Organizer** | Books rooms | Speed |\n| **Attendee** | Checks room | Clarity |\n\n## Scenarios\n\n| # | Person | Entry | Goal | Success |\n|---|---|---|---|---|\n| 1 | Organizer | Blank | Book a room for 6 people at 10 | Confirmed booking shown |\n| 2 | Organizer | Link | Move booking to another room | Updated room shown |\n| 3 | Attendee (phone) | Notification | Check room location | Room and floor visible |\n');
+  W('references/areas.json', { areas: [{ id: 'finding', question: 'Inline availability vs timeline grid?' }, { id: 'booking', question: 'One-click book vs confirm sheet?' }] });
+  W('data/sample-data.json', {
+    _about: { lab: 'Rooms V2', today: '2026-12-19' },
+    rooms: [{ id: 'r1', name: 'Fjord', capacity: 6, free: true }],
+    profiles: {
+      typical: { rooms: [{ id: 'r1', name: 'Fjord', capacity: 6, free: true }] },
+      empty: { rooms: [] },
+      stress: { rooms: Array.from({ length: 40 }, (_, i) => ({ id: `r${i}`, name: `Conference Room Ultra Long Name ${i} — Building North Wing`, capacity: 4 + (i % 12), free: i % 2 === 0 })) },
+    },
+  });
+
+  // Session check in check.mjs
+  const badSession = run(process.execPath, ['tools/check.mjs', '--json'], { allowFail: true, env: { ...env, CLAUDE_CODE_SESSION_ID: 'wrong-session' } });
+  ok(badSession.status === 1 && /started in the lab folder/.test(badSession.stdout), 'check.mjs blocks unguarded session mismatch');
+  const goodSession = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'sess-test-123' } }).stdout);
+  ok(goodSession.next.step === 'framing probes' && goodSession.next.runbook_file === 'runbook/0-probes.md', `check.mjs starts at Phase 0 (${goodSession.next.step})`);
+
+  // ---------------------------------------------------------------- 3. Phase 0: Probes + Refs Cache + Shoot
+  section('3. Phase 0: Framing probes, shoot --measure & refs-cache');
+  tool('jobs.mjs', 'probes', '--count', '3');
+  ok(has('stages/runs/probes.claude-1.json') && has('stages/runs/probes.families.json'), 'jobs.mjs probes spreads across Claude, Codex & Gemini');
+  for (const id of ['probe-01-minimal', 'probe-02-workflow']) {
+    W(`stages/probes/${id}/meta.json`, { id, name: id, one_liner: 'Rough framing probe', bet: 'Minimal scope' });
+    W(`stages/probes/${id}/thesis.md`, `# ${id}\n\nTests minimal framing.`);
+    W(`stages/probes/${id}/frames/${id}-desktop.html`, `<!doctype html><html data-frame="${id}-desktop" data-viewport="desktop" data-caption="Probe"><body style="margin:0;padding:24px;font:16px system-ui"><main data-main><h1>Fjord</h1><button>Book</button></main></body></html>`);
+  }
+  tool('pipeline.mjs', 'post-build', 'probes', '--no-jev');
+  ok(has('stages/probes/probe-01-minimal/captures/craft-dom.json') && has('stages/probes/probe-01-minimal/craft-check.json'), 'pipeline.mjs captures + writes craft-dom.json + craft-check.json');
+  tool('gate.mjs', 'build', 'gate-0-probes', 'stages/probes', '--stage', 'Probes');
+  const g0 = R('board/gates/gate-0-probes/gate.json');
+  ok(g0.stage === 'Probes' && g0.items.length === 2 && g0.items[0].sketch?.html, 'gate.mjs builds Probes gate directly from raw folder');
+  W('stages/gates/gate-0-probes.feedback.json', { format: 1, gate: 'gate-0-probes', submitted: true, notes: [{ id: 'gate', about: { gate: true }, text: 'Framing looks right.' }], picks: [] });
+  tool('gate.mjs', 'record', 'gate-0-probes');
+
+  // References + shoot --measure + refs-cache export/import
+  const lib = await import(join(LAB, 'tools/lib.mjs'));
+  const fencedParsed = lib.parseLooseJson('Summary {note} before fence:\n```json\n{"ok":true,"count":3}\n```\nTrailing {brace}');
+  ok(fencedParsed?.ok === true && fencedParsed?.count === 3, 'lib.mjs parseLooseJson prefers fenced JSON block over braces in surrounding prose');
+  const { chromium } = lib.playwright();
+  browser = await chromium.launch();
+  const shot = async (html, out, w = 800, h = 500) => { const p = await browser.newPage({ viewport: { width: w, height: h } }); await p.setContent(html); mkdirSync(dirname(join(LAB, out)), { recursive: true }); await p.screenshot({ path: join(LAB, out) }); await p.close(); };
+  for (const area of ['finding', 'booking']) {
+    for (const [i, prod] of ['acme', 'globex', 'initech', 'umbrella'].entries()) {
+      await shot(`<body style="margin:0;background:#eef;font:24px system-ui;padding:30px">${prod} ${area}</body>`, `references/${area}/${prod}-0${i + 1}.png`);
+      if (i === 0) await shot(`<body style="margin:0;background:#111;color:#eee;font:24px system-ui;padding:30px">${prod} dark</body>`, `references/${area}/${prod}-01-dark.png`);
+    }
+    W(`references/${area}/INDEX.md`, `# ${area}\nMode: paradigm\n\n| File | Product | Viewport | Shows | Why | Source | How I know |\n|---|---|---|---|---|---|---|\n| \`acme-01.png\` | Acme | desktop | List | Fast | https://example.com | measured |\n\n## Synthesis\n\n### Conventions\n- Keep free rooms visible.\n`);
+  }
+  const srv = await lib.serve(join(LAB, 'references'));
+  W('references/page.html', '<style>button{height:36px;padding:8px 14px}</style><h1>Rooms</h1><button>Book</button>');
+  const shootRes = await runAsync(['tools/shoot.mjs', `${srv.url}/page.html`, 'stages/tmp/shoot.png', '--viewport', 'phone', '--measure']);
+  srv.close();
+  ok(shootRes.status === 0 && has('stages/tmp/shoot.measure.json'), 'shoot.mjs --measure records computed DOM metrics');
+  tool('refs-cache.mjs', 'export');
+  ok(/finding/.test(tool('refs-cache.mjs', 'search', 'free rooms').stdout), 'refs-cache exports and searches cross-lab references');
+  tool('refs-cache.mjs', 'import', 'finding', '--as', 'finding-copy');
+  ok(has('references/finding-copy/INDEX.md'), 'refs-cache imports cached area into references/');
+  rmSync(join(LAB, 'references/finding-copy'), { recursive: true, force: true });
+
+  // ---------------------------------------------------------------- 4. Phase 1: F0 + Craft Exemptions + Audit + Synthesize
+  section('4. Phase 1: F0 concepts, craft-dom lint, exemptions, audit & synthesis');
+  tool('jobs.mjs', 'generate-F0');
+  ok(has('stages/runs/generate-F0.claude-1.json') && has('stages/runs/generate-F0.families.json'), 'generate-F0 spreads lenses across families');
+  const f0Dirs = [
+    { id: 'f0-01-document', family: 'claude', html: '<main data-main><h1>Fjord</h1><button>Book</button></main>', exempt: [] },
+    { id: 'f0-02-canvas', family: 'codex', html: '<div style="border:1px solid #000;padding:12px;width:400px"><div style="border:1px solid #000;padding:8px"><p>Click here to drag a room onto the timeline.</p><button style="background:#fff;color:#f5f5f5">Save</button><button>Book this very long meeting room button now</button><button></button></div></div>', exempt: [] },
+    { id: 'f0-08-triage', family: 'gemini', html: '<main data-main><h1>Needs room</h1><p>Edited 5m ago</p><button>Assign</button></main>', exempt: ['no_history_on_work_surface'] },
+  ];
+  for (const d of f0Dirs) {
+    W(`stages/F0/${d.id}/meta.json`, { id: d.id, name: d.id, family: d.family, one_liner: `${d.id} pitch`, bet: `${d.id} bet`, concept_count: 3, craft_exemptions: d.exempt, assumes: [] });
+    W(`stages/F0/${d.id}/thesis.md`, `# ${d.id}\n\nConcise 350-word thesis.`);
+    W(`stages/F0/${d.id}/frames/${d.id}-desktop.html`, `<!doctype html><html data-frame="${d.id}-desktop" data-viewport="desktop" data-caption="Desktop"><body style="margin:0;padding:24px;font:16px system-ui">${d.html}</body></html>`);
+  }
+  tool('capture.mjs', 'frames', 'stages/F0/f0-02-canvas');
+  const badQa = R('stages/F0/f0-02-canvas/captures/qa.json');
+  const badDom = R('stages/F0/f0-02-canvas/captures/craft-dom.json');
+  ok(badQa.some((q) => q.kind === 'unreadable') && badQa.some((q) => q.kind === 'no-label'), 'capture.mjs flags unreadable + unlabeled controls in qa.json');
+  ok(badDom.act.some((f) => f.check === 'nested_box') && badDom.act.some((f) => f.check === 'instruction_text') && badDom.act.some((f) => f.check === 'long_label'), 'capture.mjs runs craft-dom.mjs and flags nested_box, instruction_text & long_label on pass 1');
+
+  // Verify per-lens craft_exemptions suppress timestamp on f0-08-triage!
+  tool('capture.mjs', 'frames', 'stages/F0/f0-08-triage');
+  const exDom = R('stages/F0/f0-08-triage/captures/craft-dom.json');
+  ok(exDom.exemptions.includes('no_history_on_work_surface') && !exDom.act.some((f) => f.check === 'timestamp'), 'craft_exemptions suppresses conflicting standing rule for f0-08-triage');
+
+  // Fix f0-02-canvas and run pipeline + mock Jev craft check
+  W('stages/F0/f0-02-canvas/frames/f0-02-canvas-desktop.html', '<!doctype html><html data-frame="f0-02-canvas-desktop" data-viewport="desktop" data-caption="Desktop"><body style="margin:0;padding:24px;font:16px system-ui"><main data-main><h1>Canvas</h1><button>Book</button></main></body></html>');
+  tool('pipeline.mjs', 'post-build', 'F0', '--mock');
+  ok(R('stages/F0/f0-02-canvas/captures/qa.json').length === 0 && R('stages/F0/f0-02-canvas/captures/craft-dom.json').act.length === 0, 'fixed direction passes qa.json and craft-dom.json cleanly');
+
+  // Pack, binary audit & synthesis (NO scores!)
+  tool('pack.mjs', 'F0', 'stages/F0/review', 'stages/F0/f0-01-document', 'stages/F0/f0-02-canvas', 'stages/F0/f0-08-triage');
+  tool('jobs.mjs', 'audit', 'F0', 'stages/F0/review');
+  tool('jobs.mjs', 'synthesize', 'stages/F0/review', '--keep', '2');
+  W('stages/F0/review/audits/f0-01-document.json', { direction: 'f0-01-document', stage: 'F0', pass: true, gaps: [] });
+  W('stages/F0/review/audits/f0-02-canvas.json', { direction: 'f0-02-canvas', stage: 'F0', pass: false, gaps: [{ rule: 'spec 1.3', what: 'Missing no-access state', severity: 'med', kind: 'defect' }] });
+  W('stages/F0/review/synthesis.md', '# F0 Synthesis\nTwo distinct backbones.');
+  W('stages/F0/review/synthesis.json', {
+    stage: 'F0',
+    order: ['f0-01-document', 'f0-02-canvas', 'f0-08-triage'],
+    clusters: [{ name: 'Direct workspace', directions: ['f0-01-document', 'f0-02-canvas'], tradeoff: 'Structure vs freedom' }],
+    standouts: ['f0-01-document', 'f0-02-canvas'],
+    open_axes: [{ id: 'booking-confirm', label: 'Booking flow', question: 'One-click vs confirm sheet?', options: ['One-click', 'Inline confirm', 'Drawer'] }],
+    per_direction: {
+      'f0-01-document': { dir: 'stages/F0/f0-01-document', cluster: 'Direct workspace', bet: 'Inline live schedule doc', tradeoff: 'Less spatial overview', summary: 'Clean live doc', parts: [{ id: 'p1', name: 'Quick book bar', what: 'One-line book control', where: 'f0-01-document-desktop' }] },
+      'f0-02-canvas': { dir: 'stages/F0/f0-02-canvas', cluster: 'Direct workspace', bet: 'Floorplan spatial board', tradeoff: 'Needs phone adaptation', summary: 'Spatial floorplan', parts: [] },
+      'f0-08-triage': { dir: 'stages/F0/f0-08-triage', cluster: 'Queue', bet: 'Exception triage queue', tradeoff: 'Less browsing', summary: 'Queue-driven', parts: [] },
+    },
+    questions: [{ id: 'Q1', question: 'One-click book or confirm sheet?', directions: ['f0-01-document'] }],
+  });
+  tool('gate.mjs', 'build', 'gate-1', 'stages/F0/review', '--keep', '2');
+  const g1Data = R('board/gates/gate-1/gate.json');
+  ok(g1Data.items.length === 3 && g1Data.items[0].bet === 'Inline live schedule doc' && g1Data.items[0].scores === undefined && g1Data.noise_floor === undefined && g1Data.open_axes.length === 1, 'gate-1 carries cluster/bet/tradeoff/open_axes with zero numeric scores or noise floor');
+  ok(g1Data.questions?.[0]?.id === 'q1', 'gate.mjs sanitizes uppercase synthesis question IDs (Q1 -> q1)');
+  W('stages/gates/gate-1.feedback.json', { format: 1, gate: 'gate-1', submitted: true, notes: [{ id: 'n1', about: { direction: 'f0-01-document' }, text: 'Keep this backbone' }, { id: 'n2', about: { direction: 'f0-02-canvas' }, text: 'Also keep canvas to compare' }, { id: 'a1', about: { question: 'q1' }, choice: 'both', text: 'Try both as a variation axis' }], picks: [] });
+  W('stages/gates/gate-1.verdicts.json', { 'f0-01-document': 'keep', 'f0-02-canvas': 'keep', 'f0-08-triage': 'scrap' });
+  tool('triage.mjs', 'gate-1', '--mock');
+  ok(has('stages/gates/gate-1.triage.json') && has('stages/gates/gate-1.triage.md'), 'advisory triage.mjs runs cleanly in mock mode');
+  tool('gate.mjs', 'record', 'gate-1');
+  W('stages/gates/gate-1.axes.json', g1Data.open_axes);
+
+  // Verify Phase 2a deep decision scout is NOT prematurely marked done by Phase 0b paradigm scout!
+  const afterG1Check = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'sess-test-123' } }).stdout);
+  ok(afterG1Check.next.step === 'deep decision scout', `check.mjs requires Phase 2a deep scout after gate-1 (${afterG1Check.next.step})`);
+  for (const area of ['finding', 'booking']) {
+    W(`references/${area}/INDEX.md`, `# ${area}\nMode: deep\n\n| File | Product | Viewport | Shows | Why | Source | How I know |\n|---|---|---|---|---|---|---|\n| \`acme-01.png\` | Acme | desktop | List | Fast | https://example.com | measured |\n\n## Synthesis\n\n### Conventions\n- Keep free rooms visible.\n`);
+  }
+
+  // ---------------------------------------------------------------- 5. Phase 2: Sculpt + Swappable Axes + Critics + In-Gate Variations
+  section('5. Phase 2: Multi-family sculpt backbones, swappable axes, critics & live variations');
+  tool('jobs.mjs', 'build-sculpt', 'gate-1');
+  ok(has('stages/runs/build-sculpt.claude-1.json') && has('stages/runs/build-sculpt.families.json'), 'build-sculpt unlocks multi-family prototype building (Claude + Codex/Gemini)');
+  // Verify jobs.mjs verify does NOT false-positive on pre-written builder.json!
+  const verSculptBefore = run(process.execPath, ['tools/jobs.mjs', 'verify', 'stages/runs/build-sculpt.claude-1.json'], { allowFail: true });
+  ok(verSculptBefore.status === 1, 'jobs.mjs verify rejects build-sculpt when only builder.json exists');
+
+  const makeProto = (stage, id, withProfiles = false, withSlots = true) => {
+    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+      body{margin:0;padding:24px;font:15px system-ui;background:#fff;color:#111}
+      @media(prefers-color-scheme:dark){body{background:#121316;color:#f3f4f6}}
+      button{padding:8px 14px;border:1px solid #333;background:#fff;color:#111;cursor:pointer;height:36px}
+      @media(prefers-color-scheme:dark){button{background:#1f232b;color:#f3f4f6;border-color:#555}}
+      .row{display:flex;gap:8px;align-items:center}
+    </style></head><body>
+      <header data-var-slot="booking-confirm" data-var-slot-label="Booking flow" data-var-scope="global" class="row">
+        <strong id="mode-lbl">One-click</strong>
+        <button id="book-btn">Book Fjord</button>
+      </header>
+      <main data-main>
+        <h1 id="title">Rooms</h1>
+        <div id="status">Ready</div>
+        <div id="list"></div>
+      </main>
+      <script>
+        const PROFILES = {
+          typical: [{ name: 'Fjord', cap: 6 }],
+          empty: [],
+          stress: Array.from({ length: 12 }, (_, i) => ({ name: 'Room ' + (i + 1) + ' North', cap: 4 + i }))
+        };
+        let activeProfile = 'typical';
+        const ACTIVE_SLOTS = { 'booking-confirm': 'one-click' };
+        function render() {
+          const h = location.hash || '#s01-start';
+          document.getElementById('title').textContent = h.includes('s02') ? 'Move booking' : 'Book a room';
+          document.getElementById('mode-lbl').textContent = ACTIVE_SLOTS['booking-confirm'] === 'drawer' ? 'Confirm drawer' : 'One-click';
+          const items = PROFILES[activeProfile] || [];
+          document.getElementById('list').innerHTML = items.length
+            ? items.map((r) => '<div>' + r.name + ' (' + r.cap + ')</div>').join('')
+            : '<p>No rooms available</p>';
+        }
+        document.getElementById('book-btn').addEventListener('click', () => {
+          document.getElementById('status').textContent = 'Confirmed: Fjord';
+        });
+        window.addEventListener('hashchange', render);
+        window.gateScreen = () => (location.hash || '#s01-start') + ';profile=' + activeProfile;
+        window.gateApplyScreen = (s) => { const m = String(s).match(/profile=(\\w+)/); if (m) activeProfile = m[1]; render(); };
+        ${withSlots ? `
+        window.gateSlots = () => [{
+          id: 'booking-confirm', label: 'Booking flow', scope: 'global', active: ACTIVE_SLOTS['booking-confirm'],
+          options: [{ id: 'one-click', label: 'One-click' }, { id: 'drawer', label: 'Confirm drawer' }]
+        }];
+        window.gateSetSlot = (sid, opt) => { ACTIVE_SLOTS[sid] = opt; render(); };` : ''}
+        ${withProfiles ? `
+        window.gateDataProfiles = () => ['typical', 'empty', 'stress'];
+        window.gateSetDataProfile = (p) => { if (PROFILES[p]) { activeProfile = p; render(); } };` : ''}
+        render();
+      </script>
+    </body></html>`;
+    W(`stages/${stage}/${id}/app/index.html`, html);
+    W(`stages/${stage}/${id}/meta.json`, { id, name: id, family: 'claude', one_liner: `${id} proto`, key_states: [`${id}-s01-start-desktop`], concept_count: 3, assumes: [] });
+    W(`stages/${stage}/${id}/states.json`, [
+      { id: `${id}-s01-start-desktop`, hash: '#s01-start', viewport: 'desktop', caption: 'Book a room' },
+      { id: `${id}-s02-start-desktop`, hash: '#s02-start', viewport: 'desktop', caption: 'Move booking' },
+    ]);
+  };
+
+  makeProto('sculpt', 'f0-01-document', false, true);
+  makeProto('sculpt', 'f0-02-canvas', false, true);
+  tool('pipeline.mjs', 'post-build', 'sculpt', '--screen-gate', '--mock');
+  ok(R('stages/sculpt/f0-01-document/captures/slots.json').length === 1, 'capture.mjs discovers pre-wired sculpt design axes (slots.json)');
+  const sg = R('stages/sculpt/f0-01-document/screen-gate.json');
+  const sgKeys = Object.keys(sg.screens[0].checks);
+  ok(sgKeys.includes('preview_control_mismatch') && !sgKeys.includes('nested_chrome_border') && !sgKeys.includes('control_size_mismatch'), 'screen-gate.mjs is deduplicated against craft.mjs');
+
+  tool('pack.mjs', 'sculpt', 'stages/sculpt/review', 'stages/sculpt/f0-01-document', 'stages/sculpt/f0-02-canvas', '--blind', '--scenarios', '1,2');
+  // Re-packing when stages/sculpt/review is passed in the directory list must skip utility folders without crashing
+  tool('pack.mjs', 'sculpt', 'stages/sculpt/review', 'stages/sculpt/f0-01-document', 'stages/sculpt/f0-02-canvas', 'stages/sculpt/review', '--blind', '--scenarios', '1,2');
+  const blindMap = R('stages/sculpt/review/mapping.json');
+  const blindDocKey = Object.entries(blindMap).find(([, v]) => v === 'f0-01-document')?.[0];
+  tool('jobs.mjs', 'critic', 'stages/sculpt/review');
+  // Write blind critic JSON wrapped in markdown fences to verify unblinding + parseLooseJson
+  W('stages/sculpt/review/critics/simplifier.json', '```json\n' + JSON.stringify({ critic: 'simplifier', stage: 'sculpt', directions: { [blindDocKey]: { strengths: ['Fast booking'], challenges: [{ where: 'header', issue: 'Mode label could fold into button', suggestion: 'Drop separate label' }] } } }, null, 2) + '\n```\n');
+  W('stages/sculpt/review/synthesis.json', {
+    stage: 'sculpt', order: ['f0-01-document', 'f0-02-canvas'], standouts: ['f0-01-document'],
+    per_direction: {
+      'f0-01-document': { dir: 'stages/sculpt/f0-01-document', bet: 'Inline schedule doc', tradeoff: 'Compact list', summary: 'Sharpest flow', parts: [] },
+      'f0-02-canvas': { dir: 'stages/sculpt/f0-02-canvas', bet: 'Floorplan canvas', tradeoff: 'Busier on phone', summary: 'Spatial board', parts: [] },
+    },
+    questions: [],
+  });
+  tool('gate.mjs', 'build', 'gate-2', 'stages/sculpt/review', '--keep', '1');
+  const g2Data = R('board/gates/gate-2/gate.json');
+  ok(g2Data.items[0].critics.length === 1 && g2Data.items[0].slots.length === 1, 'gate-2 unblinds fenced critic challenges and surfaces pre-wired axes');
+
+  // Test mid-gate variations + refresh
+  W('stages/gates/gate-2.feedback.json', { format: 1, gate: 'gate-2', submitted: false, notes: [{ id: 'n9', kind: 'variations', about: { direction: 'f0-01-document', scenario: 's01', region: { x: 0.1, y: 0.1, w: 0.4, h: 0.1 } }, text: 'Try compact header' }], picks: [] });
+  tool('jobs.mjs', 'variations', 'sculpt', 'gate-2');
+  ok(has('stages/runs/variations-gate-2.claude-1.json') || has('stages/runs/variations-gate-2.families.json'), 'jobs.mjs variations creates variation task');
+  tool('gate.mjs', 'refresh', 'gate-2');
+  ok(R('board/gates/gate-2/gate.json').revision === 2, 'gate.mjs refresh increments revision atomically');
+
+  // Lock in winner at Gate 2
+  W('stages/gates/gate-2.feedback.json', { format: 1, gate: 'gate-2', submitted: true, variants: { 'f0-01-document': { 'booking-confirm': 'one-click' } }, notes: [{ id: 'n1', about: { direction: 'f0-01-document' }, text: 'Lock this one with one-click' }], picks: [] });
+  W('stages/gates/gate-2.verdicts.json', { 'f0-01-document': 'keep', 'f0-02-canvas': 'scrap', 'f0-01-document::slot:booking-confirm': 'one-click' });
+  tool('gate.mjs', 'record', 'gate-2');
+  const g2Rec = R('stages/gates/gate-2.json');
+  ok(Array.isArray(g2Rec.slot_verdicts) && g2Rec.slot_verdicts.some((sv) => sv.direction === 'f0-01-document' && sv.slot === 'booking-confirm' && sv.verdict === 'one-click'), 'gate.mjs record persists ::slot: verdicts in gate-2.json');
+
+  // ---------------------------------------------------------------- 6. Phase 3: Harden + Data Profiles + Grouped Walks + Fix-Defects + Reality Check
+  section('6. Phase 3: Harden winner, 3 data profiles, grouped walks, auto fix-defects & reality check');
+  tool('jobs.mjs', 'subtract', 'sculpt', 'gate-2');
+  W('stages/sculpt/f0-01-document/cuts.md', '# Cuts\nRemoved redundant label.');
+  tool('jobs.mjs', 'build-harden', 'gate-2');
+  makeProto('harden', 'f0-01-document', true, false);
+  tool('pipeline.mjs', 'post-build', 'harden', '--profiles', '--no-jev');
+  const profManifest = R('stages/harden/f0-01-document/captures/manifest.json');
+  const profIds = R('stages/harden/f0-01-document/captures/profiles.json').map((p) => (typeof p === 'string' ? p : p.id));
+  ok(profIds.join(',') === 'typical,empty,stress', 'capture.mjs --profiles discovers typical, empty, stress profiles');
+  ok(profManifest.some((m) => m.profile === 'empty') && profManifest.some((m) => m.profile === 'stress'), 'capture.mjs --profiles captures empty and stress states');
+
+  // Grouped per-persona walks!
+  tool('jobs.mjs', 'walks', 'harden', '--by-persona', '--viewports', 'desktop');
+  const walkRun = R('stages/runs/walks-harden-desktop.claude-1.json');
+  ok(walkRun.tasks.length === 2 && walkRun.tasks.some((t) => t.values.PERSON === 'Organizer' && t.values.SCENARIOS === '1,2'), 'jobs.mjs walks --by-persona groups Organizer scenarios 1 & 2 into ONE session');
+
+  // Drive real headless walker session with goto + profile, and verify walker sandbox!
+  const url = `file://${join(LAB, 'stages/harden/f0-01-document/app/index.html')}#s01-start`;
+  const badShots = run(process.execPath, ['tools/walker.mjs', 'start', 'bad-shots', url, 'desktop', 'brief'], { allowFail: true });
+  const badHttp = run(process.execPath, ['tools/walker.mjs', 'start', 'bad-http', 'https://example.com', 'desktop'], { allowFail: true });
+  const badEtc = run(process.execPath, ['tools/walker.mjs', 'start', 'bad-etc', '/etc/hosts', 'desktop'], { allowFail: true });
+  const badSess = run(process.execPath, ['tools/walker.mjs', 'start', '../escape', url, 'desktop'], { allowFail: true });
+  ok(badShots.status !== 0 && badHttp.status !== 0 && badEtc.status !== 0 && badSess.status !== 0, 'walker.mjs blocks shotsDir outside stages/, https:// URLs, /etc/hosts, and bad session names');
+  tool('walker.mjs', 'start', 'smoke-org', url, 'desktop', join(LAB, 'stages/harden/f0-01-document/walks/shots/smoke-org'));
+  const badGotoHttp = run(process.execPath, ['tools/walker.mjs', 'smoke-org', 'goto', 'https://example.com'], { allowFail: true });
+  const badGotoEtc = run(process.execPath, ['tools/walker.mjs', 'smoke-org', 'goto', '/etc/hosts'], { allowFail: true });
+  ok(badGotoHttp.status !== 0 && badGotoEtc.status !== 0, 'walker.mjs blocks goto to https://example.com and /etc/hosts');
+  const clickOut = tool('walker.mjs', 'smoke-org', 'click', '1').stdout;
+  const gotoOut = tool('walker.mjs', 'smoke-org', 'goto', '#s02-start').stdout;
+  const profOut = tool('walker.mjs', 'smoke-org', 'profile', 'stress').stdout;
+  tool('walker.mjs', 'smoke-org', 'stop');
+  ok(/Confirmed: Fjord/.test(clickOut) && /Move booking/.test(gotoOut) && /Room 12 North/.test(profOut), 'walker.mjs drives click, goto #s02-start, and profile stress in one session');
+
+  W('stages/harden/f0-01-document/walks/organizer-desktop.json', {
+    direction: 'f0-01-document', person: 'Organizer', viewport: 'desktop', session: 'smoke-org',
+    runs: [
+      { scenario: 1, completed: true, met_success_condition: true, actions: 1, steps: [{ n: 1, did: 'click Book', saw: 'Confirmed', expected: 'Confirmed' }], dead_ends: [], confusions: [] },
+      { scenario: 2, completed: true, met_success_condition: true, actions: 1, steps: [], dead_ends: [], confusions: [] },
+    ],
+  });
+  tool('walks-summary.mjs', 'stages/harden/f0-01-document');
+  const wSum = R('stages/harden/f0-01-document/walks/summary.json');
+  ok(wSum.total === 2 && wSum.met === 2, 'walks-summary.mjs aggregates grouped per-persona runs');
+
+  // Interrogate, reproduce, fix-defects & reality-check
+  tool('jobs.mjs', 'interrogate', 'harden');
+  tool('jobs.mjs', 'reproduce', 'harden');
+  W('stages/harden/f0-01-document/interrogate/merged.json', { direction: 'f0-01-document', findings: [] });
+  tool('jobs.mjs', 'fix-defects', 'harden');
+  const fdRun = R('stages/runs/fix-defects-harden.claude-1.json');
+  ok(fdRun.tasks[0].values.WALKS.endsWith('walks/summary.json'), 'fix-defects receives both interrogate findings and walks summary');
+  W('stages/harden/f0-01-document/defects-fixed.md', '# Fixed\nNone.');
+  tool('jobs.mjs', 'reality-check', 'f0-01-document', '--from', 'harden');
+  ok(R('stages/runs/reality-check-f0-01-document.claude-1.json').tasks[0].values.PRODUCT_REPO === FAKE_REPO, 'jobs.mjs reality-check wires product_repo');
+  W('stages/harden/f0-01-document/reality-check.md', '# Reality Check\nMatches /v1/rooms.');
+
+  // ---------------------------------------------------------------- 7. Phase 4: Visual Micro-Gate + Port + Parallel Polish + Board UI + Handoff
+  section('7. Phase 4: Visual micro-gate, rivals, parallel F3 polish, live Board UI & handoff');
+  tool('jobs.mjs', 'visual-directions', 'f0-01-document', '--from', 'harden', '--count', '3');
+  ok(has('stages/runs/visual-f0-01-document.claude-1.json') && has('stages/runs/visual-f0-01-document.families.json'), 'visual-directions spreads across model families');
+  for (const vid of ['v1-calm', 'v2-crisp']) {
+    W(`stages/visual/${vid}/meta.json`, { id: vid, name: vid, one_liner: `${vid} tone` });
+    W(`stages/visual/${vid}/frames/${vid}-desktop.html`, `<!doctype html><html data-frame="${vid}-desktop" data-viewport="desktop" data-caption="${vid}"><body style="margin:0;padding:24px;font:16px system-ui"><main data-main><h1>${vid}</h1><button>Book</button></main></body></html>`);
+    if (vid === 'v1-calm') {
+      W(`stages/visual/${vid}/frames/${vid}-desktop-dark.html`, `<!doctype html><html data-theme="dark" data-frame="${vid}-desktop-dark" data-viewport="desktop" data-caption="${vid} dark"><body style="margin:0;padding:24px;background:#111;color:#eee;font:16px system-ui"><main data-main><h1>${vid} dark</h1><button style="background:#222;color:#eee">Book</button></main></body></html>`);
+      W(`stages/visual/${vid}/frames/${vid}-phone.html`, `<!doctype html><html data-frame="${vid}-phone" data-viewport="phone" data-caption="${vid} phone"><body style="margin:0;padding:16px;font:16px system-ui"><main data-main><h1>${vid}</h1><button>Book</button></main></body></html>`);
+    }
+  }
+  tool('pipeline.mjs', 'post-build', 'visual', '--no-jev');
+  tool('gate.mjs', 'build', 'gate-3a-visual', 'stages/visual', '--stage', 'visual');
+  const g3a = R('board/gates/gate-3a-visual/gate.json');
+  const v1Item = g3a.items.find((i) => i.id === 'v1-calm');
+  ok(g3a.stage === 'visual' && v1Item?.images?.length === 3 && v1Item.images[0].id === 'v1-calm-desktop' && v1Item.images[2].theme === 'dark', 'gate-3a-visual preserves all 3 frames and sorts light desktop ahead of phone and dark');
+  W('stages/gates/gate-3a-visual.feedback.json', { format: 1, gate: 'gate-3a-visual', submitted: true, notes: [{ id: 'n1', about: { direction: 'v1-calm' }, text: 'Go with calm' }], picks: [] });
+  W('stages/gates/gate-3a-visual.verdicts.json', { 'v1-calm': 'keep', 'v2-crisp': 'scrap' });
+  tool('gate.mjs', 'record', 'gate-3a-visual');
+
+  tool('rivals.mjs', '--count', '2');
+  const rivalMan = R('stages/F3/rivals/rival-acme/captures/manifest.json');
+  ok(rivalMan.some((m) => m.theme === 'dark'), 'rivals.mjs preserves dark-mode rival captures without calibration');
+
+  tool('jobs.mjs', 'port', 'f0-01-document', '--from', 'harden', '--visual', 'gate-3a-visual', '--family', 'codex');
+  const portFam = R('stages/runs/port-f0-01-document.families.json');
+  ok(realpathSync(portFam[0].dir) === realpathSync(join(LAB, 'stages/F3')), 'jobs.mjs port sets workspace dir to stages/F3 so Codex can write stages/F3/ds');
+  tool('jobs.mjs', 'polish-parallel', 'f0-01-document', '--takes', '3', '--rivals');
+  ok(has('stages/runs/polish-parallel-f0-01-document.claude-1.json') && has('stages/runs/polish-parallel-f0-01-document.families.json'), 'polish-parallel spreads takes across model families');
+
+  makeProto('F3/f0-01-document', 'r0', true, false);
+  makeProto('F3/f0-01-document', 'take-1', true, false);
+  W('stages/F3/f0-01-document/take-1/meta.json', { id: 'f0-01-document-take-1', direction: 'f0-01-document', name: 'Document · Take 1', family: 'claude', one_liner: 'Take 1', key_states: ['take-1-s01-start-desktop'], concept_count: 3, assumes: [] });
+  tool('pipeline.mjs', 'post-build', 'stages/F3/f0-01-document', '--dark', '--profiles', '--no-jev');
+  const f3Man = R('stages/F3/f0-01-document/r0/captures/manifest.json');
+  ok(f3Man.some((m) => m.theme === 'dark') && f3Man.some((m) => m.theme === 'dark' && m.profile === 'stress'), 'F3 pipeline captures light + dark modes AND dark data profiles');
+  // Test mid-gate F3 post-build descending 1 level under stages/F3/<winner>/
+  tool('pipeline.mjs', 'post-build', 'F3', '--only', 'take-1', '--dark', '--profiles', '--no-jev');
+  // Test craft-fix targeting a single direction directory directly
+  const origCraft = R('stages/F3/f0-01-document/r0/craft-check.json');
+  W('stages/F3/f0-01-document/r0/craft-check.json', { ...origCraft, to_fix: [{ frame: 'r0-s01-start-desktop', check: 'long_label', detail: 'test' }] });
+  tool('jobs.mjs', 'craft-fix', 'stages/F3/f0-01-document/r0', '--round', '1');
+  ok(R('stages/runs/craft-fix-stages-F3-f0-01-document-r0-r1.claude-1.json').tasks.length === 1, 'jobs.mjs craft-fix handles a single direction folder directly');
+  W('stages/F3/f0-01-document/r0/craft-check.json', origCraft);
+
+  tool('gate.mjs', 'build', 'gate-3', 'stages/F3/f0-01-document', '--stage', 'F3', '--keep', '1');
+  W('stages/gates/gate-3.feedback.json', { format: 1, gate: 'gate-3', submitted: true, notes: [{ id: 'n1', about: { direction: 'take-1' }, text: 'Ship take-1' }], picks: [] });
+  W('stages/gates/gate-3.verdicts.json', { 'take-1': 'keep', r0: 'scrap' });
+  tool('gate.mjs', 'record', 'gate-3');
+
+  // Verify live Board app renders Gate 3 AND switches live Data Profiles in Playwright!
+  const port = 4500 + Math.floor(Math.random() * 200);
+  boardProc = spawn(process.execPath, [join(LAB, 'tools/board.mjs'), '--port', String(port), '--lab', LAB], { env });
+  const boardUrl = await new Promise((resolveUrl, rejectUrl) => {
+    const t = setTimeout(() => rejectUrl(new Error('board server start timeout')), 8000);
+    boardProc.stdout.on('data', (d) => { const m = String(d).match(/http:\/\/127\.0\.0\.1:\d+\//); if (m) { clearTimeout(t); resolveUrl(m[0]); } });
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  const consoleErrs = [];
+  page.on('pageerror', (e) => consoleErrs.push(e.message));
+  await page.goto(boardUrl, { waitUntil: 'networkidle' });
+  await page.locator('.tile[data-dir="take-1"] .th').first().click();
+  await page.waitForSelector('[data-testid="profile-switch"]', { timeout: 6000 });
+  const profBefore = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
+  await page.locator('[data-testid="profile-switch"] button[data-profile="stress"]').click();
+  await page.waitForTimeout(150);
+  const profAfter = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
+  await page.locator('[data-testid="profile-switch"] button[data-profile="empty"]').click();
+  await page.waitForTimeout(150);
+  const profEmpty = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
+  ok(profBefore.includes('Fjord') && profAfter.includes('Room 12 North') && profEmpty.includes('No rooms available'), 'live Gate Board toggles typical / stress / empty data profiles inside prototype iframe');
+
+  // Check InfoPopover shows v2 bet/tradeoff + critic challenges on Gate 2 (read-only)
+  await page.goto(`${boardUrl}?gate=gate-2`, { waitUntil: 'networkidle' });
+  await page.locator('.tile[data-dir="f0-01-document"] .th').first().click();
+  await page.locator('[data-testid="info"]').click();
+  const infoText = await page.locator('[data-testid="info-pop"]').textContent();
+  ok(infoText.includes('Inline schedule doc') && infoText.includes('Critic challenges') && infoText.includes('simplifier'), 'InfoPopover shows v2 Bet, Trade-off and unscored Critic challenges');
+  ok(consoleErrs.length === 0, 'Gate Board renders v2 gates with zero page errors', consoleErrs.join('; '));
+  await page.close();
+
+  // Handoff (resolving meta.id + preserving base DIRECTION_ID + non-colliding out on Codex & Claude), verify & families test
+  tool('jobs.mjs', 'handoff', 'f0-01-document-take-1', '--from', 'F3/f0-01-document', '--family', 'codex');
+  const handoffFam = R('stages/runs/handoff-f0-01-document-take-1.families.json');
+  ok(handoffFam[0].out.endsWith('.cli-f0-01-document-take-1-handoff.md'), 'jobs.mjs handoff avoids out/OUT_FILE collision on Codex/Gemini');
+  tool('jobs.mjs', 'handoff', 'f0-01-document-take-1', '--from', 'F3/f0-01-document');
+  const handoffRun = R('stages/runs/handoff-f0-01-document-take-1.claude-1.json');
+  ok(handoffRun.tasks[0].values.IN_DIR.endsWith('stages/F3/f0-01-document/take-1') && handoffRun.tasks[0].values.DIRECTION_ID === 'f0-01-document',
+    'jobs.mjs handoff resolves meta.id -> take-1 and passes base DIRECTION_ID');
+  const verMissing = run(process.execPath, ['tools/jobs.mjs', 'verify', 'stages/runs/handoff-f0-01-document-take-1.claude-1.json'], { allowFail: true });
+  ok(verMissing.status === 1 && has('stages/runs/handoff-f0-01-document-take-1.retry-1.claude-1.json'), 'jobs.mjs verify catches missing output and writes retry file');
+
+  const famTest = run(process.execPath, ['tools/families.mjs', 'test'], { allowFail: true });
+  ok(/ok\s+judge reads a file/.test(famTest.stdout) && /ok\s+worker writes in its folder/.test(famTest.stdout) && /ok\s+worker can't write outside the lab/.test(famTest.stdout),
+    'families.mjs test passes file-read, workspace-write and escape checks against fake codex & agy CLIs', famTest.stdout.slice(-400));
+
+  const finalCheck = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'sess-test-123' } }).stdout);
+  ok(finalCheck.next.step === 'complete', `check.mjs reaches complete (${finalCheck.next.step})`);
+} catch (err) {
+  failures++;
+  console.error(`\nUNEXPECTED ERROR: ${err.stack ?? err.message}`);
+} finally {
+  if (boardProc) boardProc.kill();
+  if (browser) await browser.close();
+  if (!keep) rmSync(ROOT, { recursive: true, force: true });
+  else console.log(`\nKept temp lab at ${LAB}`);
+}
+
+console.log(`\nSummary: ${passes} passed, ${failures} failed.`);
+process.exit(failures ? 1 : 0);
