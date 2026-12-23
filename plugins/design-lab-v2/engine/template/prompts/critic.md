@@ -31,7 +31,9 @@ Do not read outside `LAB/brief/`, `LAB/critics/CRITIC.md`, `LAB/lab.json`, and `
   state, screen element, or variation slot in `PACK_DIR`.
 - **3 to 5 sharp challenges per direction.** Push hard from your `CRITIC` lens: name exactly
   `where` the problem sits, the `issue` (what breaks, stalls, misleads, leaks, or can be deleted),
-  and a concrete `suggestion` (what replaces it, absorbs its job, or fixes the break).
+  and a concrete `suggestion` (what replaces it, absorbs its job, or fixes the break). The owner reads
+  these beside the design: `issue` opens with what goes wrong, in one or two short sentences (25 words),
+  and names one problem.
 - **1 to 2 standout strengths per direction.** Name the exact concrete mechanism or move that works
   well from your lens and is worth keeping or borrowing.
 - **Match `STAGE` fidelity.**

@@ -79,7 +79,9 @@ before asking questions:
   Zero UI words (no tabs, sidebars, modals, wizards, chips). Delete `capabilities-draft.md` once
   absorbed.
 - **`brief/people-and-scenarios.md`**: First-class surfaces, People table, Entry points, 8–14
-  numbered scenarios (`| # | Person | Entry | Goal | Success |`).
+  numbered scenarios (`| # | Person | Entry | Goal | Success | Title |`). The title is what the owner
+  sees on the board: 2–5 words, the job, starting with a verb. See "Words the owner reads" in
+  `AGENTS.md`.
 - **`lab.json`**: Remove every `TODO`. Set `track`, `owner_scenarios` (3–4 hero scenarios),
   `first_class`, `edge_cases`, `constraints`, `viewports`, `families` (check `codex --version` and
   `agy --version`; pin `gemini` to a `gemini-*` model), `references`, `design_system`,

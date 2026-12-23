@@ -53,7 +53,7 @@ direction's most characteristic screen:
 ```html
 <!doctype html>
 <html lang="en" data-frame="DIRECTION_ID-VIEWPORT" data-viewport="VIEWPORT"
-      data-caption="…what this frame shows…">
+      data-caption="…what this screen shows, up to 7 words…">
 <head>
   <meta charset="utf-8">
   <link rel="stylesheet" href="../styles.css">
@@ -78,8 +78,8 @@ direction's most characteristic screen:
   "id": "DIRECTION_ID",
   "name": "short name (2-4 words)",
   "family": "FAMILY",
-  "one_liner": "one sentence naming the idea",
-  "bet": "one sentence naming the core bet and trade-off",
+  "one_liner": "what the person does, one sentence, up to 20 words",
+  "bet": "one sentence naming the core bet and trade-off, up to 25 words",
   "concept_count": 0,
   "craft_exemptions": [],
   "assumes": []

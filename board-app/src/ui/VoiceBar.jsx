@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@ui-sdk/react/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
@@ -57,7 +57,7 @@ export function Meter() {
   );
 }
 
-// Room in the dock for the voice status, so it never covers the design.
+// Where the voice status floats: right above the microphone.
 export function VoiceSlot({ on = true }) {
   const voice = useVoiceControl();
   const ref = useRef(null);
@@ -84,24 +84,25 @@ export function VoiceStatus() {
     );
   }
   const { dest } = voice;
+  // Words going to an open note show up in it; the rest are shown here as they're heard.
+  const words = dest?.kind === 'view' && m.line;
   const pill = (
-    <div className={`voice-pill${voice.slot ? ' isl' : ''}`} role="status" data-voice-ui="" data-to={dest?.kind} data-testid="voice-pill">
-      <span className="vdot" aria-hidden="true" />
-      <Meter />
-      {voice.loading && !voice.ready ? <span className="vmsg">Getting ready, keep talking…</span> : (
-        <>
-          {dest && <span className="vtarget" title={dest.title} data-testid="voice-target">{dest.kind === 'pin' && <Icon name="pin" />}{dest.label}</span>}
-        </>
-      )}
-      {!voice.slot && <Button className="vstop" onClick={() => voice.stop()} data-testid="voice-stop">Stop</Button>}
+    <div className="voice-pill" role="status" data-voice-ui="" data-to={dest?.kind} data-testid="voice-pill">
+      <span className="vhead">
+        <Meter />
+        {voice.loading && !voice.ready ? <span className="vmsg">Getting ready, keep talking…</span>
+          : dest && <span className="vtarget" title={dest.title} data-testid="voice-target">{dest.kind === 'pin' && <Icon name="pin" />}{dest.label}</span>}
+        {!voice.slot && <Button className="vstop" onClick={() => voice.stop()} data-testid="voice-stop">Stop</Button>}
+      </span>
+      {words && <Heard key={m.line} text={m.line} />}
     </div>
   );
-  // Words going to an open note show up in it; the rest are captioned over the foot of the design.
-  const words = dest?.kind === 'view' && m.line;
-  return (
-    <>
-      {voice.slot ? createPortal(pill, voice.slot) : pill}
-      {words && <p key={m.line} className="vcap" data-testid="voice-last">{m.line}</p>}
-    </>
-  );
+  return voice.slot ? createPortal(pill, voice.slot) : pill;
+}
+
+// The last thing heard, for as long as it takes to check it.
+function Heard({ text }) {
+  const [on, setOn] = useState(true);
+  useEffect(() => { const id = setTimeout(() => setOn(false), 6000); return () => clearTimeout(id); }, []);
+  return on ? <span className="vline" data-testid="voice-last">{text}</span> : null;
 }

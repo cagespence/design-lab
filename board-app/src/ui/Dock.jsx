@@ -14,9 +14,9 @@ import { Icon } from './icons.jsx';
 import { VariationsAction } from './Slots.jsx';
 import { TalkButton, VoiceSlot } from './VoiceBar.jsx';
 
-// The tools float in three places that never move: the ones you hold in the middle (use the design,
-// comment, talk), what this view offers to its left, what's running to its right. Reading the notes
-// and Submit are in the top corner. A view puts its own controls there with <InDock>.
+// One small cluster at the bottom: the two things you do anywhere, comment and talk, always in the
+// middle; what this view offers next to them, a menu at most on either side. Reading the notes and
+// Submit are in the top corner. A view puts its own controls there with <InDock>.
 export const DockContext = createContext({ left: null, right: null, place: null });
 export function InDock({ to = 'left', when = true, children }) {
   const el = useContext(DockContext)[to];
@@ -47,19 +47,15 @@ export function Dock({ g, view, set, state, act, setLeft, setRight }) {
       </div>
       {!ro && (
         <div className="isl tools" role="toolbar" aria-label="Tools">
-          {g.kind !== 'pairs' && (
-            <>
-              <DockButton icon="use" label={c?.t === 'item' ? 'Use the design' : 'Look around'} keys="V" data-testid="use" aria-pressed={!view.marking} onClick={() => { if (view.marking) act.toggle(); }} />
-              <DockButton icon="addcomment" label="Comment" keys="C" className="cmb" data-testid={c ? 'comment' : 'cv-comment'} aria-pressed={view.marking && canComment} disabled={!canComment}
-                tip={canComment ? 'Comment: click anything, or drag a box. Or hold ⌥ and click any time' : 'Open a screen to comment on it'} onClick={() => act.toggle()} />
-            </>
+          {canComment && (
+            <DockButton icon="addcomment" label="Comment" keys="C" className="cmb" data-testid={c ? 'comment' : 'cv-comment'} aria-pressed={view.marking}
+              tip={view.marking ? 'Click anything, or drag a box. Press again to use the design' : 'Comment: click anything, or drag a box. Or hold ⌥ and click any time'} onClick={() => act.toggle()} />
           )}
           <TalkButton prefix={c ? 'card' : ''} />
+          <VoiceSlot />
         </div>
       )}
       <div className="dock-r">
-        {!ro && <VoiceSlot />}
-        <span className="spacer" />
         <div className="dock-s" ref={setRight} />
       </div>
     </footer>

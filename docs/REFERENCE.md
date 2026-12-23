@@ -58,17 +58,20 @@ floors, and subjective exemplar loops. Instead:
 - **Tier 3 — Owner Gates on the Local Gate Board (`tools/board.mjs`):**
   - Renders live HTML sketches (`Probes`, `F0`, `visual`), clickable prototypes (`sculpt`, `harden`,
     `F3`), scenario-by-scenario comparison (`Across`), in-place `data-var-slot` variation flipping
-    (`‹ 1/4 ›`, `[` / `]`) with live SSE mid-gate `Request variations`, live data-profile toggling
+    (`[` / `]`) with live SSE mid-gate `Request variations`, live data-profile toggling
     (`typical` / `empty` / `stress`) on hardened/F3 prototypes, comment mode (or ⌥-click any time)
     with DOM element picking, and optional local voice review (`Talk` via MLX Whisper + Silero VAD).
   - Scenario gates open on a **canvas**: every direction's frames in rows, by scenario or by
     direction. Click a frame to move in, arrows to walk the flow or compare directions, `Enter` to run
     the prototype from there, `Esc` to go back out. The **View** menu holds the ways to look (canvas by scenario, canvas by
     direction, or a grid with one tile per scenario) and which directions and scenarios show.
-  - **Floating groups, in the same places on every view.** Top left says where you are; top right has
-    Agents, Notes and Submit. Bottom centre has the three tools: use, comment and talk. The view's own
-    controls (View and zoom, or variations) are bottom left, and what the prototype runs on (sample
-    data, starting screen, restart, its frames) is bottom right.
+  - **Few controls, in the same places on every view.** Top left says where you are: the design, whose
+    menu has the other designs, the side-by-side view and the idea behind it; then the scenario, which
+    opens to the whole story. Top right has Agents, Notes and Submit. Bottom centre has **Comment** and
+    **Talk**, with this view's own menu on either side: **Variations** and **Screens** (with start over)
+    on a prototype, **View** and zoom on the canvas.
+  - **Told once, then on request.** A gate opens with its ask, and a scenario with what the person wants.
+    Both leave on the first press. The gate's name and the scenario's name open them again.
   - Changing direction, or between prototype and frames, keeps the screen you were on when the other
     side has it, and says so when it doesn't.
   - **Talking never aims itself.** Words go to one running note on the scenario in view, wherever the
@@ -81,8 +84,11 @@ floors, and subjective exemplar loops. Instead:
   - **Agents' notes** (summary, critics, audit) are a list beside the design, the ones about the screen
     in view first and lettered on it (the owner's own notes are numbered). The owner agrees, disagrees or replies; `gate.mjs record` passes
     that on with the note it answers.
-  - **Variations** are flipped at the bottom left. A note can be on the option showing or on
-    all of them (`about.slot_scope: "all"`).
+  - **Variations** are one list with every option a press away; `[` and `]` flip without it. A note can
+    be on the option showing or on all of them (`about.slot_scope: "all"`).
+  - **The words are short because agents are told how to write them**: titles, captions and descriptions
+    have limits in `AGENTS.md` ("Words the owner reads"), and `gate.mjs build` lists what goes over. A
+    scenario has a `Title` of 2–5 words, the last column of its table; labs without one show the person.
   - Keys: `V` use, `C` comment, `T` talk, `N` notes, `[` / `]` options, `←` / `→` previous and next.
 
 ## Key tools (`plugins/design-lab-v2/engine/template/tools/`)
@@ -98,6 +104,7 @@ floors, and subjective exemplar loops. Instead:
 | `pack.mjs` | Builds review packs (contact sheets, key frames, `walks.md`, `slots.json`) for critics/auditors |
 | `rivals.mjs` | Assembles light & dark rival benchmarks from `references/` for F3 visual polish |
 | `gate.mjs` | Builds `gate.json` from `synthesis.json` OR raw stage folders, live-refreshes variations, records feedback |
+| `words.mjs` | Finds titles, captions and descriptions on a gate that are too long, or use lab ids (run by `gate.mjs build`) |
 | `board.mjs` | Local HTTP + SSE server for the Gate Board, prototypes, crops, variations, and local voice |
 | `walker.mjs` | Private headless browser driver with `goto <hash>` and `profile <name>` for grouped persona walks |
 | `walks-summary.mjs` | Aggregates grouped per-persona (and single-scenario) walk logs + dead-click counts |

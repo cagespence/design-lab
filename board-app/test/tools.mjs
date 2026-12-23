@@ -77,7 +77,7 @@ try {
     await page.keyboard.type('Say which day'); await page.keyboard.press('Enter');
     await T('comment').click();
     await waitFor(async () => await T('pin').count() === 1, 'pin shown');
-    await T('slot-next').first().click();
+    await page.keyboard.press(']');
     await waitFor(async () => await T('pin').count() === 1, 'still there with another variation');
     await proto.locator('#share').click();
     await waitFor(async () => /Shared/.test(await proto.locator('h1').textContent()), 'moved on');
@@ -90,7 +90,7 @@ try {
     await run('s01-swap');
     await T('where-dir').click(); await page.getByRole('menuitem', { name: 'Ask first' }).click();
     await waitFor(async () => /s01-swap/.test(await T('proto').evaluate((f) => f.contentWindow.location.hash)), 'the same screen in the other direction');
-    await page.getByTestId('to-frames').click();
+    await T('start').click(); await T('to-frames').click();
     await waitFor(async () => await T('pos').textContent() === '3 of 4', 'the same screen as a frame');
     await T('next').click();
     await page.getByTestId('to-proto').click();
@@ -99,7 +99,7 @@ try {
 
   await check('the place it started from follows the prototype', async () => {
     await run(); await proto.locator('#share').click();
-    await waitFor(async () => /Shared with four/.test(await T('start').textContent()), 'names the screen it is on');
+    await waitFor(async () => /Shared with four/.test(await T('start').getAttribute('data-now')), 'names the screen it is on');
   });
 
   await check('tabbing through the canvas never scrolls the page under it', async () => {
@@ -116,7 +116,7 @@ try {
     await T('card-talk').click(); await T('voice-pill').waitFor();
     assert(await page.locator('.micb[aria-pressed=true]').count() === 0, 'talking to the scenario lights no note');
     assert(/This scenario/.test(await T('voice-target').textContent()), 'says where the words go');
-    await T('slot-note').first().click();
+    await T('slot-label').click(); await T('slot-row-note').first().click();
     await waitFor(async () => await page.locator('.micb[aria-pressed=true]').count() === 1, 'the open note is lit, alone');
     await T('note-close').click(); await T('card-talk').click();
   });
@@ -129,12 +129,14 @@ try {
     await waitFor(() => notes().length === n && notes().some((x) => x.text === 'Say which day'), 'back as it was');
   });
 
-  await check('a variation: next and previous stay put as names change, and its note button always starts a new one', async () => {
-    await run();
-    const xs = new Set();
-    for (let i = 0; i < 3; i++) { xs.add(Math.round((await T('slot-next').first().boundingBox()).x)); xs.add(-Math.round((await T('slot-note').first().boundingBox()).x)); await T('slot-next').first().click(); await sleep(120); }
-    assert(xs.size === 2, `moved: ${[...xs]}`);
-    for (const t of ['One', 'Two']) { await T('slot-note').first().click(); assert(await T('note-text').inputValue() === '', 'starts empty'); await page.keyboard.type(t); await page.keyboard.press('Enter'); }
+  await check('variations: one list with every option a press away; the keys flip and say what shows; its note button always starts a new one', async () => {
+    await run(); await T('slot-label').click();
+    await T('slot-list').locator('[data-slot-row=days] [data-opt=cards]').click();
+    await waitFor(async () => await proto.locator('.cards').isVisible(), 'shows the option');
+    assert(await T('slot-list').isVisible(), 'the list stays open to compare');
+    await page.keyboard.press('Escape'); assert(await T('card').count() === 1, 'Escape puts the list away, not the design');
+    await page.keyboard.press(']'); await waitFor(async () => /3\/3\s*First three/.test(await T('flipped').textContent()), 'says what it landed on');
+    for (const t of ['One', 'Two']) { await T('slot-label').click(); await T('slot-list').locator('[data-slot-row=days]').getByTestId('slot-row-note').click(); assert(await T('note-text').inputValue() === '', 'starts empty'); await page.keyboard.type(t); await page.keyboard.press('Enter'); }
     await waitFor(() => ['One', 'Two'].every((t) => notes().some((n) => n.text === t && n.about.slot === 'days')), 'two notes on it');
     await waitFor(async () => {
       const r = await page.locator('.boxm .pin').evaluateAll((e) => e.map((x) => { const b = x.getBoundingClientRect(); return [b.x, b.y]; }));
@@ -217,10 +219,28 @@ try {
     for (const [w, panel] of [[1180, false], [1180, true], [1024, false]]) {
       await page.setViewportSize({ width: w, height: 760 });
       await run(); if (panel) await T('card-count').click();
-      const bad = await page.evaluate(() => { const o = []; for (const bar of document.querySelectorAll('.top, .dock')) { const kids = [...bar.querySelectorAll('button, a')].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0).sort((a, b) => a[1].x - b[1].x); kids.forEach(([e, r], i) => { const name = e.getAttribute('aria-label') ?? e.textContent; if (r.right > innerWidth + 1) o.push(`off: ${name}`); if (i && r.left < kids[i - 1][1].right - 1) o.push(`over: ${name}`); }); } return o; });
+      const bad = await page.evaluate(() => { const o = []; for (const bar of document.querySelectorAll('.top, .dock')) { const kids = [...bar.querySelectorAll('button:not([aria-hidden]), a')].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0).sort((a, b) => a[1].x - b[1].x); kids.forEach(([e, r], i) => { const name = e.getAttribute('aria-label') ?? e.textContent; if (r.right > innerWidth + 1) o.push(`off: ${name}`); if (i && r.left < kids[i - 1][1].right - 1) o.push(`over: ${name}`); }); } return o; });
       assert(!bad.length, `${w}px${panel ? ' with notes' : ''}: ${bad.join('; ')}`);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  await check('scenarios go by their title; the first time, and on request, it tells the whole story', async () => {
+    await page.evaluate(() => sessionStorage.clear()); await run();
+    assert(/Plan a first trip.*1 of 2 scenarios/.test(await T('where-scn').textContent()), await T('where-scn').textContent());
+    assert(/no idea where to go/.test(await T('arrival').textContent()), 'told on arrival');
+    await sleep(450); await T('where-scn').click();
+    const said = await T('scenario').textContent();
+    assert(/Robin/.test(said) && /no idea where to go/.test(said) && /Return to a plan/.test(said), said);
+  });
+
+  await check('a gate says which words are too long, name no job, or only mean something in the lab', async () => {
+    const { ownerWords, LIMITS } = await import(join(ENGINE, 'template/tools/words.mjs'));
+    const long = 'word '.repeat(LIMITS.caption + 1);
+    const has = (g) => ownerWords(g).map((x) => `${x.kind}: ${x.why}`).join(' | ');
+    assert(has({ ask: 'Pick one to build', scenarios: [{ id: 's01', person: 'Robin', goal: 'Plan six days', title: 'Plan a trip' }], items: [{ name: 'Plan first', frames: [{ caption: 'A first plan' }] }] }) === '', 'short words pass');
+    const bad = has({ ask: 'Pick f0-10 or the other', scenarios: [{ id: 's01', person: 'Robin', goal: 'x', title: 'Robin plans' }, { id: 's02', person: 'Robin', goal: 'y' }], items: [{ frames: [{ caption: long }], prototype_starts: [{ scenario: 's01', caption: 'Same' }, { scenario: 's01', caption: 'Same' }] }] });
+    for (const x of ['ask: uses a lab id', 'scenario title: names the person', 'scenario title: missing', 'caption: used twice', `caption: over ${LIMITS.caption}`]) assert(bad.includes(x), `${x} not in ${bad}`);
   });
 
   await check('no page errors', async () => assert(!errors.length, errors.join(' | ')));

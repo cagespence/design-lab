@@ -133,7 +133,7 @@
         1,
         2
       ],
-      "ask": "These ugly probes test our framing: which interpretation of the problem rings true, and what did we misunderstand?"
+      "ask": "Which of these reads the problem right, and what did we get wrong? The sketches are rough on purpose."
     },
     "F0": {
       "levels": [
@@ -141,7 +141,7 @@
         2,
         3
       ],
-      "ask": "This round is about the mental model: pick 1 or 2 backbones and any parts to pull in. Looks come later."
+      "ask": "Which one or two ideas should we build, and which parts of the others? Looks come later."
     },
     "sculpt": {
       "levels": [
@@ -149,7 +149,7 @@
         4,
         5
       ],
-      "ask": "This round is about flow and feel: click through the hero tasks, flip the variation axes in place, and say what to lock in."
+      "ask": "Which prototype should we carry on with? Use them, flip the variations, and say what to keep."
     },
     "harden": {
       "levels": [
@@ -157,14 +157,14 @@
         4,
         5
       ],
-      "ask": "Confirm the hardened prototype and any brownfield reality-check trade-offs before F3 polish."
+      "ask": "Does the full prototype work for every scenario? This is the last look before the visual design."
     },
     "visual": {
       "levels": [
         4,
         7
       ],
-      "ask": "This round picks the visual direction (tone, density, typography and color) before we port the whole app."
+      "ask": "Which look should the whole product have? Judge the type, color and spacing, not the content."
     },
     "F3": {
       "levels": [
@@ -173,7 +173,7 @@
         6,
         7
       ],
-      "ask": "Final polish: compare the parallel takes, toggle data density if helpful, and pick the prototype to ship."
+      "ask": "Which finished design should we ship, and what is still off?"
     }
   }
 }

@@ -623,13 +623,13 @@ try {
   page.on('pageerror', (e) => consoleErrs.push(e.message));
   await page.goto(boardUrl, { waitUntil: 'networkidle' });
   await page.locator('.tile[data-dir="take-1"] .th').first().click();
-  await page.waitForSelector('[data-testid="profile-switch"]', { timeout: 6000 });
+  await page.waitForSelector('[data-testid="start"][data-profile]', { timeout: 6000 });
   const profBefore = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
-  await page.locator('[data-testid="profile"]').click();
+  await page.locator('[data-testid="start"]').click();
   await page.locator('.prof-b[data-profile="stress"]').click();
   await page.waitForTimeout(150);
   const profAfter = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
-  await page.locator('[data-testid="profile"]').click();
+  await page.locator('[data-testid="start"]').click();
   await page.locator('.prof-b[data-profile="empty"]').click();
   await page.waitForTimeout(150);
   const profEmpty = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
@@ -638,6 +638,7 @@ try {
   // Check InfoPopover shows v2 bet/tradeoff, with the critic notes one click away, on Gate 2 (read-only)
   await page.goto(`${boardUrl}?gate=gate-2`, { waitUntil: 'networkidle' });
   await page.locator('.tile[data-dir="f0-01-document"] .th').first().click();
+  await page.locator('[data-testid="where-dir"]').click();
   await page.locator('[data-testid="info"]').click();
   const infoText = await page.locator('[data-testid="info-pop"]').textContent();
   await page.locator('[data-testid="info-agents"]').click();

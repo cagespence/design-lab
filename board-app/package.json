@@ -12,7 +12,8 @@
     "test:v2": "node test/v2.mjs",
     "test:canvas": "node test/canvas.mjs",
     "test:tools": "node test/tools.mjs",
-    "look": "node look/look.mjs"
+    "look": "node look/look.mjs",
+    "look:find": "node look/find.mjs"
   },
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.7",

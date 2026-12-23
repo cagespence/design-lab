@@ -86,7 +86,8 @@ how many standout directions to highlight).
 
 ## Write `REVIEW_DIR/synthesis.md`
 
-Short and plain—written for the owner:
+Short and plain—written for the owner, within the limits in "Words the owner reads" (`AGENTS.md`),
+with names instead of ids:
 
 1. **Mental-model clusters:** each cluster's name, directions, core bet, and trade-off.
 2. **Standouts:** up to `KEEP` distinct bets and why each earns a closer look.
@@ -118,8 +119,8 @@ Short and plain—written for the owner:
     "dir-id-1": {
       "dir": "stages/...",
       "cluster": "short cluster label",
-      "bet": "the core product/interaction bet in one line",
-      "tradeoff": "what this bet gives up in one line",
+      "bet": "the core product/interaction bet, up to 25 words",
+      "tradeoff": "what this bet gives up, up to 20 words",
       "summary": "one crisp line",
       "strengths": ["..."],
       "top_problems": ["up to 5 design choices/challenges"],

@@ -128,7 +128,8 @@ flip options in real time while clicking through the prototype:
   viewport in `lab.json`:
   `[{ "id": "DIRECTION_ID-s01-start-VIEWPORT", "hash": "#s01-start", "viewport": "VIEWPORT", "caption": "…", "actions": [] }]`
   Keep `sNN` in each id (`DIRECTION_ID-sNN-<state>-VIEWPORT`) so `pack.mjs` and `gate.mjs` group
-  captures by scenario. Captions are plain words shown as starting points on the board. `actions`
+  captures by scenario. Captions are read in order, as the flow: up to 7 words each, saying what is new on this screen, the part that differs first
+  ("Preview, first question open"). See "Words the owner reads" in `AGENTS.md`. `actions`
   is optional: `[{ "click": "sel" } | { "fill": ["sel", "val"] } | { "press": "Enter" } | { "wait": 200 }]`.
 - **`OUT_DIR/meta.json`:**
   ```json

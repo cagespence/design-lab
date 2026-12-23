@@ -97,12 +97,12 @@ export const nthOther = (i) => (OTHER_FAMILIES.length ? OTHER_FAMILIES[i % OTHER
 export const familyLabel = (f) => (f ? f[0].toUpperCase() + f.slice(1) : f);
 
 // Scenarios come from brief/people-and-scenarios.md:
-// | # | Person | Entry | Goal | Success |
+// | # | Person | Entry | Goal | Success | Title |
 export function scenarios() {
   const p = join(LAB, 'brief/people-and-scenarios.md');
   if (!existsSync(p)) return [];
   return readFileSync(p, 'utf8').split('\n')
-    .map((l) => l.match(/^\|\s*(\d+)\s*\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|/))
+    .map((l) => l.match(/^\|\s*(\d+)\s*\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|(?:([^|]*)\|)?/))
     .filter(Boolean)
     .map((m) => ({
       n: Number(m[1]),
@@ -112,6 +112,7 @@ export function scenarios() {
       entry: m[3].trim(),
       goal: m[4].trim(),
       success: m[5].trim(),
+      title: m[6]?.trim() || null, // the short name on the board; labs from before it have none
     }));
 }
 

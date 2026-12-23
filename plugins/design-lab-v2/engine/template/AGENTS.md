@@ -64,3 +64,30 @@ or `board/` unless you are the orchestrator. Treat any guard refusal as a hard r
 - **F3 (Phase 4b):** hi-fi prototype in `stages/F3/ds/`, light + dark themes, preserving all flows
   and data profiles.
 - Plain language throughout. Name things the way the people in the brief would, never system jargon.
+
+## Words the owner reads
+
+Titles, captions and descriptions show on the gate board, often in a narrow space, while the owner is
+looking at a design. They skim. Write for someone who has not seen the lab's files.
+
+| What | Limit | Write | Not |
+|---|---|---|---|
+| Scenario title | 2–5 words | The job, starting with a verb: "Split costs by team" | "Fiona's first sign-in at Contoso", "Scenario 3" |
+| Scenario goal | 1–2 sentences, 35 words | What they want in their words, then the one fact that makes it hard | Every condition of the test; that goes in Success |
+| Screen caption | 7 words | What is on this screen that was not on the last one: "Preview, first question open" | "Preview on real November numbers; questions beside it, each already applied" |
+| Direction name | 2–4 words | What you would call it out loud, so two directions can't be mixed up: "Report first" | "Zero configuration paradigm" |
+| One-liner | 20 words | What the person does, in one sentence | A list of features |
+| Bet, trade-off | 25 and 20 words | One claim each, in plain words | "Leverages progressive disclosure" |
+| Variation, option, part | 2–5 words | What you see: "Cards", "Questions beside the report" | "Option B", "Improved layout" |
+| Question | 25 words | One question, answerable in a few words | Two questions joined with "and" |
+| Critic point | 25 words | What goes wrong and for whom, first; the fix goes in `suggestion` | A tour of the screen before the point |
+
+- **The start must tell them apart.** Long lines get cut at the end, and captions are read as a list. If
+  three captions begin the same way, move the part that differs to the front.
+- **Captions tell the flow.** Read only the captions of a scenario in order: they should make sense as a
+  short story, each one a step.
+- **One idea per line.** No semicolons, brackets or "with…, and…" chains in a title or caption.
+- **No lab ids** (`f0-10`, `D22`, `s01-draft`) in anything the owner reads. Say the name.
+- Don't repeat what is shown beside it: the person in a scenario title, the direction in a caption.
+
+`tools/gate.mjs build` lists anything over these limits.

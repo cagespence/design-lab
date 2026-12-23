@@ -89,11 +89,11 @@ try {
       return [...document.querySelectorAll('.cv-l > *')].filter((l) => { const a = l.getBoundingClientRect(); return f.some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom - 1 && a.bottom - 3 > b.top); }).length;
     });
     assert(await clash() === 0, 'opening size');
-    await T('cv-fit').click(); await sleep(100);
+    await T('cv-zoom').click(); await sleep(100);
     assert(await clash() === 0, 'everything in view');
     const out = await page.evaluate(() => [...document.querySelectorAll('.cv-f')].filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || r.bottom > innerHeight; }).length);
     assert(out === 0, `${out} frames out of view`);
-    await T('cv-fit').click(); await sleep(100);
+    await T('cv-zoom').click(); await sleep(100);
   });
 
   await check('wheel pans; ⌘ or ctrl + wheel zooms at the pointer; the percentage goes back', async () => {
@@ -155,9 +155,9 @@ try {
     await T('where-dir').click();
     await page.getByRole('menuitem', { name: 'Beta' }).click();
     await waitFor(async () => await T('card-dir').textContent() === 'Beta', 'Beta');
-    assert((await T('where-scn').textContent()).includes('Send the report'), 'on the same scenario');
+    assert((await T('where-scn').getAttribute('aria-label')).includes('Send the report'), 'on the same scenario');
     await T('where-scn').click();
-    await page.getByRole('menuitem', { name: /Come back later/ }).click();
+    await T('scenario').getByRole('button', { name: /Come back later/ }).click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('h1').textContent()) === 'Beta #s02-start', 'the other scenario');
     await T('where-dir').click();
     await T('to-across').click();

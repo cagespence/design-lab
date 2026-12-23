@@ -119,10 +119,10 @@ try {
     const frame = page.frameLocator('[data-testid=proto]');
     await frame.locator('.list-head').waitFor({ timeout: 5000 });
     assert((await frame.locator('.list-head').textContent()).includes('9 waiting'), 'the prototype runs from its start');
-    assert(await page.getByTestId('to-frames').count() === 1, 'switch on Prototype');
-    assert((await page.getByTestId('start').textContent()).startsWith('Monday'), 'names its start');
+    assert((await page.getByTestId('start').getAttribute('data-now')).startsWith('Monday'), 'names its start');
     assert(await page.getByTestId('restart').isVisible(), 'restart');
     await page.getByTestId('start').click();
+    assert(await page.getByTestId('to-frames').count() === 1, 'its screens as pictures, from the same menu');
     const items = page.locator('.start-item');
     assert(await items.count() === 6, 'every named start offered');
     assert(await items.first().locator('.start-pic').count() === 1, 'each with a picture');
@@ -213,14 +213,14 @@ try {
 
   await check('row 85 s02-switch: the switch moved to Frames shows only this scenario\'s frames', async () => {
     await at('#s02-monday');
-    await page.getByTestId('to-frames').click();
+    await page.getByTestId('start').click(); await page.getByTestId('to-frames').click();
     assert(await page.locator('.strip .st').count() === 4, 'four frames');
     assert(await page.getByTestId('live-stage').count() === 0, 'no live prototype');
   });
 
   await check('rows 86 + C4: one stepper: next steps the frames, then rolls into the next item; previous lands on the last frame', async () => {
     await at('#s02-frames');
-    const where = () => page.getByTestId('where-scn').textContent();
+    const where = () => page.getByTestId('where-scn').getAttribute('aria-label');
     const pos = () => page.getByTestId('pos').textContent();
     await page.locator('.strip .st').nth(1).click(); // frame 2 of 3
     const here = await where();
@@ -324,8 +324,8 @@ try {
     await page.locator('.grid').waitFor();
     assert(await page.locator('.tag[data-kind=readonly]').isVisible(), 'Read only');
     assert(await page.getByTestId('submit').count() === 0, 'no Submit');
-    await page.getByTestId('gates').click();
-    await page.getByRole('menuitem', { name: /open now/ }).click();
+    await page.getByTestId('gate-info').click();
+    await page.getByTestId('gates').getByRole('link', { name: /open now/ }).click();
     await page.waitForURL(`${BASE}/`);
     await page.waitForFunction(() => document.title === 'Tally · Prototypes', null, { timeout: 5000 });
     assert(await page.locator('.tag[data-kind=readonly]').count() === 0, 'writable');
@@ -339,7 +339,7 @@ try {
     await page.locator('.grid .tile .th').nth(0).click();
     // Its starts and frames share scenarios, so it opens live; the switch shows the frames.
     assert(await page.getByTestId('live-stage').isVisible(), 'the real prototype runs');
-    await page.getByTestId('to-frames').click();
+    await page.getByTestId('start').click(); await page.getByTestId('to-frames').click();
     const img = page.getByTestId('frame-stage').locator('img');
     await img.waitFor();
     await page.waitForFunction(() => document.querySelector('[data-testid=frame-stage] img')?.complete);

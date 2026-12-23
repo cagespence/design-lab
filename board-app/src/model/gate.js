@@ -183,6 +183,17 @@ export function buildGate(gate) {
       const m = /^(.*?)["“]([^"”]+)["”]/.exec(full);
       return m && m[2].length > 8 ? `${m[1]}“${m[2].replace(/[.;,]$/, '')}”` : full.replace(/^(.{24,}?[.])\s.*$/s, '$1').replace(/\.$/, '');
     },
+    // The same in parts: its title, who it is, what they said or want, and the background to it.
+    scenarioText: (sid) => {
+      const s = names.get(sid), full = scenarioLabel(s) ?? (sid ? `Scenario ${num(sid)}` : '');
+      const person = s?.person ? /\(([^)]+)\)/.exec(s.person)?.[1] ?? s.person : null;
+      const cut = /^([^·“"]{2,24}?) · (.+)$/s.exec(full);
+      const title = s?.title && s.goal ? s.title : null;
+      const who = person ?? cut?.[1] ?? (sid ? `Scenario ${num(sid)}` : '');
+      const text = s?.goal ?? cut?.[2] ?? full;
+      const m = /^\s*(["“][^"”]+["”])\s*(.*)$/s.exec(text);
+      return m ? { title, who, lead: `“${m[1].slice(1, -1)}”`, rest: m[2].replace(/^\((.*)\)$/s, '$1') } : { title, who, lead: text, rest: '' };
+    },
     scenarioName: (sid) => scenarioLabel(names.get(sid)) ?? (sid ? `Scenario ${num(sid)}` : ''),
   };
 }

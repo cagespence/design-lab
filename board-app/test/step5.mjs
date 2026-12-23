@@ -141,7 +141,8 @@ try {
   await check('F2 combine round: a mix opens on its live prototype, with Frames beside it', async () => {
     await at('#edge-combine-open');
     await page.locator('.scrim iframe').first().waitFor();
-    assert(await T('to-frames').count() === 1, 'its frames are one press away');
+    await T('start').click();
+    assert(await T('to-frames').count() === 1, 'its frames are in the Screens menu');
   });
   await check('D5 + row 99 (again here): parts on a frame as regions; a tag starts a note on the part', async () => {
     await at('#s03-thread');
@@ -173,7 +174,7 @@ try {
             if (t && after && t.right > after.left + 1) out.push('title runs under the controls');
             const name = bar.querySelector('.t-main')?.getBoundingClientRect();
             if (name && (name.top < bb.top - 1 || name.bottom > bb.bottom + 1)) out.push(`title taller than the bar (${Math.round(name.height)})`);
-            for (const el of bar.querySelectorAll('button, .pos')) {
+            for (const el of bar.querySelectorAll('button:not([aria-hidden]), .pos')) {
               const b = el.getBoundingClientRect();
               if (b.width && (b.right > bb.right + 1 || b.left < bb.left - 1)) out.push(`bar: ${el.textContent || el.getAttribute('aria-label')}`);
               if (b.width && b.width < 24) out.push(`bar squeezed: ${el.textContent || el.getAttribute('aria-label')} ${b.width}`);

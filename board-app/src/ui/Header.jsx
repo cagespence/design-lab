@@ -1,19 +1,18 @@
 import { Button } from '@ui-sdk/react/button';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
-import { countLabel, stageOf, stageWords, when } from '../data/words.js';
+import { cap, countLabel, stageOf, stageWords, when } from '../data/words.js';
 import { Icon } from './icons.jsx';
+import { Arrival } from './Scenario.jsx';
 
 // Where you are (B1, D38): the lab and its stage, and the round's ask on request. Moved in on a frame,
 // the canvas says which one here instead, as an open design does.
 export function Header({ g, view, set, list, readOnly, setPlace }) {
   return (
     <header className="where">
-      <div className="isl" hidden={!!view.cf}>
-        <h1 className="top-title">{g.lab} {g.words.noun}</h1>
-        <GateInfo g={g} view={view} set={set} />
-        {list && <GateMenu g={g} list={list} />}
+      <div className="isl isl-t" hidden={!!view.cf}>
+        <GateInfo g={g} view={view} set={set} list={list} />
+        {g.ask && !readOnly && !view.gateInfo && !view.cf && <Arrival g={g} scn={null} s={{ lead: g.ask }} />}
       </div>
       <div className="place" ref={setPlace} />
       {readOnly && <span className="isl tag" data-kind="readonly"><Icon name="eye" />Read only</span>}
@@ -22,7 +21,7 @@ export function Header({ g, view, set, list, readOnly, setPlace }) {
 }
 
 // The catch-up and this round's ask open on request, never as running text over the work (spec 1.2, 1.6).
-function GateInfo({ g, view, set }) {
+function GateInfo({ g, view, set, list }) {
   const what = g.kind === 'pairs'
     ? countLabel(g.pairs.length, 'pair', 'pairs')
     : g.kind === 'sketches'
@@ -30,19 +29,14 @@ function GateInfo({ g, view, set }) {
       : `${countLabel(g.dirs.length, g.words.singular, g.words.plural)}, ${countLabel(g.scenarios.length, 'scenario', 'scenarios')}`;
   return (
     <Popover open={view.gateInfo} onOpenChange={(o) => set((v) => ({ ...v, gateInfo: o }))}>
-      <Tooltip>
-        <TooltipTrigger render={<PopoverTrigger className="ib" aria-label="What changed, and what this round is for" data-testid="gate-info" />}>
-          <Icon name="info" />
-        </TooltipTrigger>
-        <TooltipContent>What changed, and what this round is for</TooltipContent>
-      </Tooltip>
+      <PopoverTrigger className="wh" aria-label={`${g.lab} ${g.words.noun}: what this round is for`} data-testid="gate-info"><h1 className="t-main top-title">{g.lab} {g.words.noun}</h1><Icon name="down" /></PopoverTrigger>
       <PopoverContent className="pop gate-pop" align="start" sideOffset={6}>
         <PopoverTitle>This round</PopoverTitle>
         {g.ask && <p className="ask">{g.ask}</p>}
-        {g.intro && g.intro.split(/\n\n+/).map((p, i) => <p key={i}>{p}</p>)}
+        {g.intro && <Intro text={g.intro} />}
         {g.openAxes?.length > 0 && (
           <div className="open-axes" data-testid="open-axes">
-            <h3>Open axes</h3>
+            <h3>Still open</h3>
             <ul>
               {g.openAxes.map((ax, i) => {
                 if (typeof ax === 'string') return <li key={i}>{ax}</li>;
@@ -53,28 +47,36 @@ function GateInfo({ g, view, set }) {
           </div>
         )}
         <p className="muted">{what} at this gate.</p>
+        {list?.gates.length > 1 && <Gates g={g} list={list} />}
       </PopoverContent>
     </Popover>
   );
 }
 
+// What changed since the last round: lines starting with "- " are a list. One that runs long waits
+// behind a press, so what's asked and what's open stay in view.
+function Intro({ text }) {
+  const body = text.split(/\n\n+/).map((p, i) => {
+    const lines = p.split('\n').map((l) => l.trim()).filter(Boolean);
+    return lines.every((l) => /^[-•*] /.test(l)) ? <ul key={i}>{lines.map((l) => <li key={l}>{l.slice(2)}</li>)}</ul> : <p key={i}>{p}</p>;
+  });
+  return text.split(/\s+/).length > 70 ? <details data-testid="intro"><summary>What changed</summary>{body}</details> : <div data-testid="intro">{body}</div>;
+}
+
 // Earlier gates open read-only, with the owner's notes as they were (A4).
-function GateMenu({ g, list }) {
-  if (list.gates.length < 2) return null;
+function Gates({ g, list }) {
   return (
-    <Menu onAction={(id) => { location.href = id === list.live ? '/' : `/?gate=${id}`; }}>
-      <Tooltip>
-        <TooltipTrigger render={<MenuTrigger className="ib" aria-label="Every gate" data-testid="gates" />}><Icon name="gates" /></TooltipTrigger>
-        <TooltipContent>Every gate</TooltipContent>
-      </Tooltip>
-      <MenuContent>
+    <section data-testid="gates">
+      <h3>Every gate</h3>
+      <div className="ways">
         {[...list.gates].reverse().map((x) => (
-          <MenuItem key={x.id} value={x.id} disabled={x.id === g.id}>
-            {x.title ?? stageWords(stageOf(x)).noun}{x.live ? ' · open now' : x.submitted_at ? ` · submitted ${when(x.submitted_at)}` : ''}
-          </MenuItem>
+          <a key={x.id} href={x.id === list.live ? '/' : `/?gate=${x.id}`} aria-current={x.id === g.id ? 'page' : undefined}>
+            <span className="way-c">{x.id === g.id && <Icon name="check" />}</span><span>{x.title && !/^Gate: review /.test(x.title) ? x.title : cap(stageWords(stageOf(x)).noun)}</span>
+            <span className="muted">{x.live ? 'open now' : x.submitted_at ? when(x.submitted_at) : ''}</span>
+          </a>
         ))}
-      </MenuContent>
-    </Menu>
+      </div>
+    </section>
   );
 }
 
@@ -84,7 +86,7 @@ export function SaveStatus({ state }) {
     return <span className="status" data-tone="error" role="status" data-testid="save-status">Not saved</span>;
   }
   const text = { idle: '', pending: 'Saving…', saving: 'Saving…', saved: 'Saved' }[state.save] ?? '';
-  return <span className="status" role="status" data-testid="save-status">{text}</span>;
+  return <span className="sr" role="status" data-testid="save-status">{text}</span>; // saving is expected; only a failure is worth a look
 }
 
 export function SubmitControl({ state, onSubmit }) {

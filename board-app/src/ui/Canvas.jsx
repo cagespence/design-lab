@@ -131,6 +131,7 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
     fly.current = requestAnimationFrame(tick);
   };
   const home = () => ({ z: live.current.zl, x: 32, y: 24 });
+  const away = all || (cam.current && Math.abs(cam.current.z - z0) > 0.001); // zoomed from the size it opened at
   const show = (every) => { if (every === all) go(home()); else { setAll(every); cam.current = { ...cam.current, x: 32, y: 24, z: every ? zf : z0 }; } };
   const onto = (n) => {
     const { size: s } = live.current;
@@ -279,12 +280,11 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
         </div>
       )}
       </div>
-      <InDock when={!cur && !view.card}>
+      <InDock to="right" when={!cur && !view.card}>
         <div className="isl" data-testid="cv-tools" role="group" aria-label="Size">
           <IconButton icon="zoomout" label="Zoom out" onClick={() => go(zoomAt(cam.current.z / 1.5, size.w / 2, size.h / 2), 160)} />
-          <Button className="cv-pc" title="Back to the opening size" data-testid="cv-zoom" onClick={() => show(false)}>{pc}%</Button>
+          <Button className="cv-pc" title={away ? 'Back to the opening size' : 'Fit everything'} data-testid="cv-zoom" aria-pressed={all} onClick={() => show(!away)}>{pc}%</Button>
           <IconButton icon="zoomin" label="Zoom in" onClick={() => go(zoomAt(cam.current.z * 1.5, size.w / 2, size.h / 2), 160)} />
-          <IconButton icon="fit" label={all ? 'Back to the opening size' : 'Fit everything'} data-testid="cv-fit" aria-pressed={all} onClick={() => show(!all)} />
         </div>
       </InDock>
       {cur && (

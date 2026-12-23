@@ -18,12 +18,15 @@ prototypes, on one origin at `http://127.0.0.1:4317/`.
   control that is on shows the filled one
 - `src/board.css`: controls sit in floating groups (`.isl`) on a neutral surface, clear of the window's edge, and the
   design lies between them. One group height, one control height, one corner. A choice of view goes in the View menu,
-  not in another switch
+  not in another switch. Something used now and then goes in the menu of the thing it belongs to, not in the bar
 - `scripts/fixture-lab.mjs` makes a throwaway lab from a handoff folder's fixture data
 - `test/step1.mjs`, `step2.mjs`, `step3.mjs`, `step4.mjs`, `step5.mjs`: one per build step. All of them: `GATE_BOARD_LAB=<lab with handoff/> npm test`
 - `test/canvas.mjs`, `tools.mjs`, `variations.mjs`, `voice.mjs`, `v2.mjs`: one per feature, each on its own throwaway lab. `npm run test:canvas` and so on
 - `look/` judges how the board looks, on an invented lab. `npm run look -- shoot <round>` photographs eight states and
   counts the control styles; `npm run look -- judge <round> --vs <round>` has Jev compare two rounds (it sends those
   pictures to TypeSafe). Jev tells a clear mismatch from a match, but not two good versions apart: look at the pictures
+- `npm run look:find -- <round> [--app <build>]` asks whether someone new can find things. Jev gets 20 goals and only
+  sees pictures, and the board really presses what it picks. Compare rounds, not single picks: it can miss what a person
+  would find. Showing two of the pictures to an agent that hasn't seen the code, with the same goals, catches more
 
 Dependencies are pinned to releases at least two weeks old.

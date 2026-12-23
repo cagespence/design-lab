@@ -67,7 +67,7 @@ export async function makeLab(lab, browser) {
   await page.close();
   W('board/gates/gate-2/gate.json', JSON.stringify({
     gate_id: 'gate-2', lab_name: 'Trip planner', stage: 'F2', status: 'live', published_at: '2026-01-05T10:00:00Z', title: 'Prototypes', ask: 'Which way of starting a trip feels right?',
-    scenarios: [{ id: 's01', person: 'Robin', goal: 'Plan six days away' }, { id: 's02', person: 'Robin', goal: 'Pick the plan up again' }], items,
+    scenarios: [{ id: 's01', person: 'Robin', title: 'Plan a first trip', goal: '“Plan six days away for me.” Robin has dates and a budget, but no idea where to go.' }, { id: 's02', person: 'Robin', title: 'Return to a plan', goal: '“Where was I?” Robin comes back a week later, and two prices have changed.' }], items,
   }));
   W('stages/gates/gate-2.feedback.json', JSON.stringify({ gate_id: 'gate-2', notes: [
     { id: 'n1', number: 1, text: 'I like that a plan is there straight away.', kind: 'note', about: { direction: 'f2-plan', scenario: 's01', screen: '#s01-draft' }, written_at: '2026-01-05T11:00:00Z' }] }));

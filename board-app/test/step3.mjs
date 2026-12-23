@@ -343,9 +343,10 @@ try {
     assert(await screenNow() !== s0, 'the prototype reacts again');
   });
 
-  await check('D10: comment mode waits for a screen in the across view', async () => {
+  await check('D10: no Comment in the across view, where there is no one screen to point at', async () => {
     await at('#s02-across');
-    assert(await T('comment').isDisabled(), 'Comment is there, off');
+    await T('across').waitFor();
+    assert(await T('comment').count() === 0, 'no Comment');
   });
 
   await check('read only: no Comment control; numbers still show', async () => {
@@ -358,7 +359,7 @@ try {
   await check('gate 3c on disk: a box on a full-resolution frame saves with its region, kind and a PNG crop', async () => {
     await page.goto(`${BASE}/`); await page.locator('.grid .tile').first().waitFor();
     await page.locator('.grid .tile .th').first().click();
-    await page.getByTestId('to-frames').click();
+    await T('start').click(); await T('to-frames').click();
     await page.waitForFunction(() => document.querySelector('[data-testid=frame-stage] img')?.complete);
     await T('comment').click();
     const img = await T('frame-stage').locator('img').boundingBox();

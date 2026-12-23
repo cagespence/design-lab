@@ -96,10 +96,13 @@ Gate ids: `gate-0-probes` (optional), `gate-1` (F0), `gate-2` (sculpt), `gate-2b
 optional), `gate-3a-visual` (optional), `gate-3` (final hi-fi).
 
 1. **Build the board data:**
-   `node tools/gate.mjs build <gateId> <reviewOrStageDir> [--stage S] [--keep N] --intro "…"`
-   Start the intro with a crisp catch-up: what changed since the last gate, which assumptions in
-   `frame.md` changed, any defects already fixed automatically, and what waits on the owner. Never
-   mention the craft check.
+   `node tools/gate.mjs build <gateId> <reviewOrStageDir> [--stage S] [--keep N] --ask "…" --intro "…"`
+   - `--ask`: the one thing to decide, in a sentence of at most 25 words. It greets the owner.
+   - `--intro`: what changed since the last gate, as 2 to 4 lines each starting with `- `, at most 60
+     words together: what you did with their notes, any assumption in `frame.md` that changed, defects
+     already fixed. Never the craft check, and no lab ids.
+   - The build lists words to tighten. Fix them where they come from (`states.json`, `meta.json`,
+     `synthesis.json`, `brief/people-and-scenarios.md`) and build again before pinging the owner.
 2. **Ensure the local board server is running:** `preview_start` (`board`) or `node tools/board.mjs`
    in the background (`http://127.0.0.1:4317/`). Record the URL in `log.md`.
 3. **Ping the owner:** `PushNotification`: `"Gate <id> is ready: <one-line call>. <address>"`.

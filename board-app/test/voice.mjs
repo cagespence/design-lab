@@ -234,7 +234,7 @@ try {
   });
 
   await check('On a frame: a named part or a spot takes dictation while its note is open', async () => {
-    await page.getByTestId('to-frames').click();
+    await page.getByTestId('start').click(); await page.getByTestId('to-frames').click();
     await page.getByTestId('frame-stage').waitFor();
     await sleep(250);
     const partTag = page.getByTestId('part-tag').first();

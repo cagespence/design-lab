@@ -37,7 +37,7 @@ Don't over-research. Move fast and commit to `ANGLE`.
    ```html
    <!doctype html>
    <html lang="en" data-frame="PROBE_ID-VIEWPORT" data-viewport="VIEWPORT"
-         data-caption="…what this framing probe shows…">
+         data-caption="…what this screen shows, up to 7 words…">
    <head>
      <meta charset="utf-8">
      <link rel="stylesheet" href="../styles.css">
@@ -61,7 +61,7 @@ Don't over-research. Move fast and commit to `ANGLE`.
      "id": "PROBE_ID",
      "name": "short name (2-4 words)",
      "family": "FAMILY",
-     "one_liner": "one sentence naming this framing interpretation",
+     "one_liner": "this reading of the problem, one sentence, up to 20 words",
      "bet": "the core assumption or scope bet this probe tests",
      "assumes": []
    }

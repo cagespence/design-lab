@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync,
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { CONFIG, LAB, ensureDir, heroScenarios, parseLooseJson, readJson, scenarios, writeJson } from './lib.mjs';
+import { wordsReport } from './words.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, dflt = null) => { const i = args.indexOf(name); if (i < 0) return dflt; const v = args[i + 1]; args.splice(i, 2); return v; };
@@ -381,7 +382,7 @@ if (cmd === 'build') {
 
   const levelKey = CONFIG_LEVELS[stage] ? stage : Object.keys(CONFIG_LEVELS).find((k) => k.toLowerCase() === stage.toLowerCase());
   const gateScenarios = withSyntheticScenarios(
-    scenarios().map((sc) => ({ id: sc.id, person: sc.person, goal: sc.goal })),
+    scenarios().map((sc) => ({ id: sc.id, person: sc.person, goal: sc.goal, ...(sc.title ? { title: sc.title } : {}) })),
     items,
   );
   publish({
@@ -403,6 +404,8 @@ if (cmd === 'build') {
     items,
   });
   console.log(`gate ${gateId} (${stage}): ${items.length} direction(s), ${items.reduce((n, i) => n + i.images.length, 0)} image(s), ${items.reduce((n, i) => n + (i.slots?.length ?? 0), 0)} variation slot(s)`);
+  const words = wordsReport(readJson(join(GATES, gateId, 'gate.json')));
+  if (words) console.log(words);
 } else if (cmd === 'refresh') {
   if (!gateId) { console.error('usage: gate.mjs refresh <gateId>'); process.exit(2); }
   const gatePath = join(GATES, gateId, 'gate.json');
@@ -444,7 +447,7 @@ if (cmd === 'build') {
     revision: (gate.revision ?? 1) + 1,
     updated_at: now,
     fulfilled_notes: fulfilled,
-    scenarios: withSyntheticScenarios(gate.scenarios, items),
+    scenarios: withSyntheticScenarios(gate.scenarios?.map((s) => { const now = scenarios().find((x) => x.id === s.id)?.title; return now ? { ...s, title: now } : s; }), items),
     items,
   };
   writeJsonAtomic(gatePath, nextGate);

@@ -1,5 +1,11 @@
 // The board's icons are Microsoft's Fluent set (MIT), only the ones it uses, each drawn for the size it
 // shows at. Icons carry the board's controls; their words live in the tooltip and the accessible name (D23).
+import copy20Regular from '@fluentui/svg-icons/icons/copy_20_regular.svg?raw';
+import copy20Filled from '@fluentui/svg-icons/icons/copy_20_filled.svg?raw';
+import open16Regular from '@fluentui/svg-icons/icons/open_16_regular.svg?raw';
+import grid16Regular from '@fluentui/svg-icons/icons/grid_16_regular.svg?raw';
+import info16Regular from '@fluentui/svg-icons/icons/info_16_regular.svg?raw';
+import tableSimple16Regular from '@fluentui/svg-icons/icons/table_simple_16_regular.svg?raw';
 import arrowLeft20Regular from '@fluentui/svg-icons/icons/arrow_left_20_regular.svg?raw';
 import chevronLeft20Regular from '@fluentui/svg-icons/icons/chevron_left_20_regular.svg?raw';
 import chevronRight20Regular from '@fluentui/svg-icons/icons/chevron_right_20_regular.svg?raw';
@@ -51,6 +57,11 @@ import comment16Filled from '@fluentui/svg-icons/icons/comment_16_filled.svg?raw
 
 // The board's name for it: its size, how it's drawn, and how it's drawn when it's on.
 const ICONS = {
+  across16: [16, tableSimple16Regular],
+  info16: [16, info16Regular],
+  frames16: [16, grid16Regular],
+  external16: [16, open16Regular],
+  variations: [20, copy20Regular, copy20Filled],
   back: [20, arrowLeft20Regular],
   left: [20, chevronLeft20Regular],
   right: [20, chevronRight20Regular],

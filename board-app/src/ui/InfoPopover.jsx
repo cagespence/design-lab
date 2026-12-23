@@ -1,9 +1,7 @@
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
 import { fileUrl } from '../data/api.js';
 import { agentNotes } from '../model/agentNotes.js';
 import { frameById } from '../model/gate.js';
-import { Icon } from './icons.jsx';
 import { StandIn } from './Thumb.jsx';
 
 function inlineMd(text) {
@@ -66,12 +64,7 @@ export function InfoPopover({ g, d, view, set }) {
     : null;
   return (
     <Popover open={view.info} onOpenChange={(o) => set((v) => ({ ...v, info: o }))}>
-      <Tooltip>
-        <TooltipTrigger render={<PopoverTrigger className="ib" aria-label="About this direction: idea, parts and what it assumes" data-testid="info" />}>
-          <Icon name="info" />
-        </TooltipTrigger>
-        <TooltipContent>About this direction: idea, parts and what it assumes</TooltipContent>
-      </Tooltip>
+      <PopoverTrigger className="info-at" tabIndex={-1} aria-hidden="true" />
       <PopoverContent className="pop info-pop" align="start" sideOffset={6} data-testid="info-pop">
         <PopoverTitle>{d.name}</PopoverTitle>
         <div className="info-scroll">

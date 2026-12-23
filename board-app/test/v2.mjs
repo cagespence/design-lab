@@ -439,7 +439,7 @@ try {
 
   await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
   const page = await ctx.newPage();
-  const pickProfile = async (id) => { await page.getByTestId('profile').click(); await page.locator(`.prof-b[data-profile="${id}"]`).click(); };
+  const pickProfile = async (id) => { await page.getByTestId('start').click(); await page.locator(`.prof-b[data-profile="${id}"]`).click(); };
   page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
 
   // ---- 1. Multi-frame visual gate (desktop + phone + dark ordering & Strip navigation) ----
@@ -531,7 +531,7 @@ try {
     assert((await page.getByTestId('foot-note').getAttribute('placeholder')) === 'A note on this concept', 'stage-aware concept note placeholder');
 
     // InfoPopover: bet/tradeoff, PartCrop without ", step 1" + fallback src, all 5 critic points with issue + suggestion, audit pass with 1 note, markdown thesis.
-    await page.getByTestId('info').click();
+    await page.getByTestId('where-dir').click(); await page.getByTestId('info').click();
     const pop = page.getByTestId('info-pop');
     await pop.waitFor();
     assert((await pop.getByTestId('bet-meta').textContent()).includes('email to clear to zero'), 'bet shown');
@@ -579,12 +579,12 @@ try {
 
     await page.goto(`${BASE}/`);
     await page.locator('.grid .dsec').waitFor();
-    assert((await page.title()) === 'V2 Lab · Hardened prototype', `gate-2b title: ${await page.title()}`);
-    assert((await page.locator('.top-title').textContent()) === 'V2 Lab hardened prototype', `top title: ${await page.locator('.top-title').textContent()}`);
+    assert((await page.title()) === 'V2 Lab · Full prototype', `gate-2b title: ${await page.title()}`);
+    assert((await page.locator('.top-title').textContent()) === 'V2 Lab full prototype', `top title: ${await page.locator('.top-title').textContent()}`);
 
-    // GateInfo singular count: "1 hardened prototype, 4 scenarios at this gate."
+    // GateInfo singular count: "1 full prototype, 4 scenarios at this gate."
     await page.getByTestId('gate-info').click();
-    assert((await page.locator('.gate-pop').textContent()).includes('1 hardened prototype, 4 scenarios at this gate.'), 'singular hardened prototype count');
+    assert((await page.locator('.gate-pop').textContent()).includes('1 full prototype, 4 scenarios at this gate.'), 'singular hardened prototype count');
     await page.keyboard.press('Escape');
 
     // Single-direction gate hides Across triggers on Grid and in Card.
@@ -601,7 +601,7 @@ try {
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#edge-empty', 3000, 'edge prototype loaded #edge-empty');
 
     // InfoPopover surfaces summary, topProblems, and stance when thesis is absent.
-    await page.getByTestId('info').click();
+    await page.getByTestId('where-dir').click(); await page.getByTestId('info').click();
     const pop = page.getByTestId('info-pop');
     await pop.waitFor();
     assert((await pop.getByTestId('dir-summary').textContent()).includes('responsive rail'), 'summary rendered');
@@ -609,7 +609,7 @@ try {
     await page.keyboard.press('Escape');
 
     // Profile switcher: 3 valid { id, label } buttons, malformed entries dropped (zero "[object Object]").
-    await page.getByTestId('profile').click();
+    await page.getByTestId('start').click();
     const profBtns = page.locator('.prof-b');
     await profBtns.first().waitFor();
     assert((await profBtns.count()) === 3, `expected 3 profile buttons, got ${await profBtns.count()}`);
@@ -619,7 +619,7 @@ try {
 
     await page.keyboard.press('Escape');
     // :focus-visible keyboard outline check on the menu's button.
-    const trigger = page.getByTestId('profile');
+    const trigger = page.getByTestId('start');
     await trigger.focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
@@ -629,16 +629,16 @@ try {
     // Switch to Stress -> persists across scenario stepping (Prev to s02_review), Frames->Prototype toggle, AND SSE rev++!
     await pickProfile('stress');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 2000, 'switched to stress');
-    assert((await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'stress', 'stress pressed');
+    assert((await page.getByTestId('start').getAttribute('data-profile')) === 'stress', 'stress pressed');
 
     // Step Prev from Edge cases -> Scenario 2 (#s02_review) -> stress persists!
     await page.getByTestId('prev').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#s02_review', 3000, 'stepped to #s02_review');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 3000, 'stress persisted across scenario step');
-    assert((await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'stress', 'stress pill stayed pressed');
+    assert((await page.getByTestId('start').getAttribute('data-profile')) === 'stress', 'stress pill stayed pressed');
 
     // Toggle Frames -> Prototype -> stress persists!
-    await page.getByTestId('to-frames').click();
+    await page.getByTestId('start').click(); await page.getByTestId('to-frames').click();
     await page.getByTestId('frame-stage').waitFor();
     await page.getByTestId('to-proto').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 3000, 'stress persisted across Frames->Prototype toggle');
@@ -669,14 +669,15 @@ try {
 
     // Switch back to Typical, open NotesPanel, click the Empty-state note -> goNote replays gateApplyScreen AND syncs aria-pressed to empty!
     await pickProfile('typical');
-    await waitFor(async () => (await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'typical', 2000, 'back on typical');
+    await waitFor(async () => (await page.getByTestId('start').getAttribute('data-profile')) === 'typical', 2000, 'back on typical');
     await page.getByTestId('card-count').click();
     await page.locator('[data-testid=note] button.lnk').first().click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:empty', 3000, 'goNote replayed empty profile');
-    await waitFor(async () => (await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'empty', 3000, 'profile pill synced to empty after goNote');
+    await waitFor(async () => (await page.getByTestId('start').getAttribute('data-profile')) === 'empty', 3000, 'profile pill synced to empty after goNote');
 
     // Now pick #s02_review from the Start menu while screens[k] was set by goNote -> must NOT yank back to #s01-start!
     await page.getByTestId('start').click();
+    await page.locator('.run-pop summary').click();
     await page.locator('.start-item', { hasText: 'Flagged review' }).click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#s02_review', 3000, 'Start menu cleared stale screen and opened #s02_review');
 
@@ -694,6 +695,7 @@ try {
     await page.getByTestId('proto').waitFor();
     await page.frameLocator('[data-testid=proto]').locator('h1').waitFor();
     await sleep(200);
+    await page.getByTestId('start').click();
     assert((await page.getByTestId('profile-switch').count()) === 0, 'profile-switch hidden when gateSetDataProfile is missing');
   });
 
@@ -734,7 +736,7 @@ try {
     await page.getByTestId('card-count').click();
     await page.locator('[data-testid=note]', { hasText: 'Typical CTA spacing is great' }).locator('button.lnk').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:typical', 3000, 'goNote restored typical without gateDataProfile');
-    await waitFor(async () => (await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'typical', 3000, 'typical pill pressed after goNote');
+    await waitFor(async () => (await page.getByTestId('start').getAttribute('data-profile')) === 'typical', 3000, 'typical pill pressed after goNote');
     await waitFor(async () => (await page.getByTestId('pin').count()) === 1, 3000, 'typical note pin visible after goNote');
 
     // Leave a second note in empty profile on s01 (records screen "#s01-start;profile=empty").
@@ -750,7 +752,7 @@ try {
 
     // Replay the empty note via NotesPanel (sets view.screens['r2-a|s01'] = '#s01-start;profile=empty').
     await pickProfile('typical');
-    await waitFor(async () => (await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'typical', 2000, 'back to typical');
+    await waitFor(async () => (await page.getByTestId('start').getAttribute('data-profile')) === 'typical', 2000, 'back to typical');
     await page.locator('[data-testid=note]', { hasText: 'Empty CTA is clean' }).locator('button.lnk').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:empty', 3000, 'replayed empty note');
 
@@ -762,7 +764,7 @@ try {
     await page.getByTestId('prev').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#s01-start', 3000, 'stepped back to s01');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 3000, 's01 stayed on stress after stepping back');
-    assert((await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'stress', 'stress pill stayed pressed on s01');
+    assert((await page.getByTestId('start').getAttribute('data-profile')) === 'stress', 'stress pill stayed pressed on s01');
 
     // Verify close() + open() also clears stale screens[k]: replay empty note -> close to grid -> open s02 -> switch to stress -> close -> open s01 -> stays stress!
     await page.locator('[data-testid=note]', { hasText: 'Empty CTA is clean' }).locator('button.lnk').click();
@@ -785,12 +787,12 @@ try {
     await page.getByTestId('prev').click();
     await page.getByTestId('frame-stage').waitFor();
     assert((await page.getByTestId('said').count()) === 1, 'Dark mode shows frames fallback banner while mode is proto');
-    const darkCap2 = `${await page.getByTestId('pos').textContent()} ${await page.locator('.cap-t').textContent()}`;
+    const darkCap2 = `${await page.getByTestId('pos').textContent()} ${await page.locator('[data-testid=strip] [aria-current=true]').textContent()}`;
     assert(darkCap2.includes('2 of 2') && darkCap2.includes('Dark detail'), `expected backward step to land on 2 of 2 Dark detail, got: ${darkCap2}`);
     assert((await page.locator('[data-testid=strip] .st').nth(1).getAttribute('aria-current')) === 'true', 'last dark frame active in Strip');
     await page.getByTestId('prev').click();
     await waitFor(async () => (await page.getByTestId('pos').textContent()) === '1 of 2', 2000, 'stepped backward to dark frame 1 of 2');
-    assert((await page.locator('.cap-t').textContent()).includes('Dark queue'), 'dark frame 1 caption');
+    assert((await page.locator('[data-testid=strip] [aria-current=true]').textContent()).includes('Dark queue'), 'dark frame 1 caption');
   });
 
   await check('no uncaught page errors', async () => {

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
 import { pendingVariationNotes } from '../model/notes.js';
+import { onBridge } from '../pick/bridge.js';
 import { activeSlotMap, applySlot, applySlotMap, attachSlotObserver, readSlots } from '../pick/slots.js';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
@@ -12,6 +13,7 @@ export function useIframeSlots({ iframeRef, dirId, viewSlots, onSetSlot, onFlip,
   const [iframeHover, setIframeHover] = useState(null);
   const [pillHover, setPillHover] = useState(null);
   const [last, setLast] = useState(null); // the one flipped last, which [ and ] keep flipping
+  const [flips, setFlips] = useState(0); // by keyboard, so the board can say what it landed on
   const detachRef = useRef(null);
   const leaveTimer = useRef(null);
   const viewSlotsRef = useRef(viewSlots);
@@ -84,63 +86,69 @@ export function useIframeSlots({ iframeRef, dirId, viewSlots, onSetSlot, onFlip,
       const targetId = pillHover ?? iframeHover ?? (mounted.some((m) => m.id === last) ? last : mounted[0].id);
       if (!targetId || !mounted.some((m) => m.id === targetId)) return false;
       stepSlot(targetId, delta);
+      setFlips((n) => n + 1);
       return true;
     };
     return () => { if (slotNavRef) slotNavRef.current = null; };
   }, [slotNavRef, mounted, last, pillHover, iframeHover, stepSlot]);
 
-  return { slots, mounted, activeMap, near: iframeHover, pointed: pillHover, point: setPillHover, setSlot, stepSlot, syncLoad, refresh };
+  return { slots, mounted, activeMap, near: iframeHover, pointed: pillHover, point: setPillHover, last, flips, choose: setLast, setSlot, stepSlot, syncLoad, refresh };
 }
 
 const pct = (r) => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
 
-// The variations on this screen, in the bar under the design, so nothing sits on top of it: what
-// varies, which option shows, and a note on that option or on all of them. Pointing at one outlines
-// the area it changes; the area itself is never tinted.
+// The variations on this screen, in one list: everything that varies here, with every option a press
+// away. It stays open while you flip through them; [ and ] flip without it, and say what now shows.
+// Pointing at one outlines the area it changes; the area itself is never tinted.
 export function SlotDock({ state, notes = [], onNote, readOnly, justReady }) {
-  const { mounted, near, point, setSlot, stepSlot } = state;
-  // When there isn't room for every control, names go first, then the way back, then long options are cut short.
-  const ref = useRef(null);
-  const names = mounted.map((s) => `${s.id}${s.options.length}`).join();
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return undefined;
-    const fit = () => { for (const n of ['0', '1', '2', '3']) { el.dataset.tight = n; if (el.scrollWidth <= el.clientWidth + 1) break; } };
-    const ro = new ResizeObserver(fit); ro.observe(el.parentElement); fit();
-    return () => ro.disconnect();
-  }, [names]);
-  if (!mounted.length) return null;
+  const { mounted, last, flips, point, setSlot, choose } = state;
+  const [open, setOpen] = useState(false);
+  useEffect(() => onBridge((e) => { if (e.type === 'click') setOpen(false); }), []);
+  const s = mounted.find((x) => x.id === last) ?? mounted[0];
+  if (!s) return null;
+  const over = (id) => ({ onPointerEnter: () => point(id), onPointerLeave: () => point(null) });
   return (
-    <div ref={ref} className="isl vdock" role="group" aria-label="Variations on this screen" data-testid="slots-dock" data-ready={justReady ? '' : undefined}>
-      {mounted.map((s) => {
-        const cur = s.options[s.index] ?? s.options[0];
-        const mine = notes.filter((n) => n.about?.slot === s.id);
-        return (
-          <div key={s.id} className="vd" role="group" aria-label={`${s.label}: ${cur.label}, ${s.index + 1} of ${s.options.length}`} data-testid="slot" data-slot-id={s.id} data-variant={s.active}
-            data-near={near === s.id ? '' : undefined} onPointerEnter={() => point(s.id)} onPointerLeave={() => point(null)} onFocus={() => point(s.id)}
-            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) point(null); }}>
-            <IconButton icon="left" label="Previous option ([)" onClick={() => stepSlot(s.id, -1)} data-testid="slot-prev" />
-            <Menu onAction={(id) => setSlot(s.id, id)}>
-              <MenuTrigger className="vd-o" data-testid="slot-label" title={`${s.label}: ${cur.label}`}>
-                <span className="vd-l">{s.label}</span>
-                <span className="vd-v"><b>{s.index + 1}/{s.options.length}</b> {cur.label}</span>
-                {/* Room for the longest option, so nothing beside it moves on a flip. */}
-                <span className="vd-w" aria-hidden="true" data-w={`${s.options.length}/${s.options.length} ${s.options.reduce((a, o) => (o.label.length > a.length ? o.label : a), '')}`} />
-              </MenuTrigger>
-              <MenuContent>
-                {s.options.map((o, i) => {
-                  const n = mine.filter((x) => x.about.variant === o.id).length;
-                  return <MenuItem key={o.id} value={o.id}><span className="vd-i"><span className="muted">{i + 1}</span><span>{o.label}</span>{n > 0 && <span className="muted">{n} {n === 1 ? 'note' : 'notes'}</span>}</span></MenuItem>;
-                })}
-              </MenuContent>
-            </Menu>
-            <IconButton icon="right" label="Next option (])" onClick={() => stepSlot(s.id, 1)} data-testid="slot-next" />
-            {!readOnly && <IconButton icon="addcomment" label={`Note on ${cur.label}`} onClick={() => onNote(s)} data-testid="slot-note" />}
-          </div>
-        );
-      })}
+    <div className="isl vdock" data-testid="slots-dock" data-ready={justReady ? '' : undefined}>
+      <span className="vd" data-testid="slot" data-slot-id={s.id} data-variant={s.active}>
+        <Popover open={open} onOpenChange={(o) => { setOpen(o); point(null); }}>
+          <PopoverTrigger className="dk vd-o" data-testid="slot-label" aria-label={`Variations on this screen: ${mounted.map((x) => `${x.label}, ${(x.options[x.index] ?? x.options[0]).label}`).join('; ')}`}>
+            <Icon name="variations" on={open} /><span>Variations</span><Icon name="down" />
+          </PopoverTrigger>
+          <PopoverContent className="pop slot-pop" align="center" sideOffset={10} data-testid="slot-list">
+            <PopoverTitle className="sr">Variations on this screen</PopoverTitle>
+            {mounted.map((x) => {
+              const now = x.options[x.index] ?? x.options[0];
+              return (
+                <section key={x.id} data-slot-row={x.id} {...over(x.id)}>
+                  <div className="sl-h"><span id={`sl-${x.id}`}>{x.label}</span>
+                    {!readOnly && <IconButton icon="addcomment" className="ib sm" label={`Note on ${now.label}`} onClick={() => { setOpen(false); choose(x.id); onNote(x); }} data-testid="slot-row-note" />}
+                  </div>
+                  <div className="ways" role="radiogroup" aria-labelledby={`sl-${x.id}`}>
+                    {x.options.map((o) => {
+                      const n = notes.filter((y) => y.about?.slot === x.id && y.about.variant === o.id).length;
+                      return (
+                        <button key={o.id} role="radio" aria-checked={o.id === now.id} data-opt={o.id} onClick={() => setSlot(x.id, o.id)}>
+                          <span className="way-c">{o.id === now.id && <Icon name="check" />}</span><span>{o.label}</span>{n > 0 && <span className="muted">{n} {n === 1 ? 'note' : 'notes'}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </PopoverContent>
+        </Popover>
+        {!open && flips > 0 && <Flipped key={flips} s={s} />}
+      </span>
     </div>
   );
+}
+
+// What a flip from the keyboard landed on, for a moment.
+function Flipped({ s }) {
+  const [on, setOn] = useState(true);
+  useEffect(() => { const id = setTimeout(() => setOn(false), 1800); return () => clearTimeout(id); }, []);
+  return on ? <span className="flipped" role="status" data-testid="flipped"><b>{s.index + 1}/{s.options.length}</b> {(s.options[s.index] ?? s.options[0]).label}</span> : null;
 }
 
 // The area a variation changes: a thin outline, only while the owner points at its control.

@@ -4,6 +4,7 @@ import { open, showFrame } from '../model/view.js';
 import { Pick } from './Grid.jsx';
 import { InDock } from './Dock.jsx';
 import { Icon } from './icons.jsx';
+import { Told } from './Scenario.jsx';
 import { SizeControl } from './SizeControl.jsx';
 import { FrameImage, GroupPicture } from './Thumb.jsx';
 
@@ -29,6 +30,7 @@ export function Across({ g, view, set, doc }) {
   return (
     <div className="across" ref={ref} style={{ '--tw': `${tw}px` }} data-testid="across">
       <InDock><SizeControl label="Tile size" target=".across" value={tw} min={120} max={640} onChange={(x) => set((v) => ({ ...v, atw: x }))} /></InDock>
+      <Told s={g.scenarioText(scn)} />
       {here.filter((x) => x.f).length > 1 && (
         <section className="arow" aria-label="The screen you were on" data-testid="across-now">
           <div className="arh"><span className="an">The screen you were on</span></div>

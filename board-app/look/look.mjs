@@ -52,7 +52,7 @@ async function shoot() {
           if (s !== 'frame') { await p.getByTestId('cv-run').click(); await p.getByTestId('slots-dock').waitFor(); }
         }
         if (s === 'agents') await p.getByTestId('card-agents').click();
-        if (s === 'note') await p.getByTestId('slot-note').first().click();
+        if (s === 'note') { await p.getByTestId('slot-label').click(); await p.getByTestId('slot-row-note').first().click(); }
         if (s === 'talk') {
           await p.getByTestId('card-talk').click(); await p.getByTestId('voice-pill').waitFor();
           const say = (ev) => fetch(`${base}/api/gates/gate-2/voice/mock`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ev) });

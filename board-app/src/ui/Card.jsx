@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
-import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
 import { fileUrl, protoUrl } from '../data/api.js';
 import { dirById, groupOf, keyOf } from '../model/gate.js';
 import { canStep, close, currentFrame, currentStart, effMode, navList, navPos, open, momentOf, sameMoment, showFrame, step, ZOOMS } from '../model/view.js';
 import { marksOn, newComp, targetOf } from '../model/marks.js';
 import { says } from '../model/notes.js';
 import { cropLive } from '../pick/crop.js';
-import { attachBridge } from '../pick/bridge.js';
+import { attachBridge, onBridge } from '../pick/bridge.js';
 import { describe, elementAt, labelFor, regionOf, screenOf, scrollAt } from '../pick/picker.js';
 import { holdOn, placeNow } from '../pick/place.js';
 import { slotAboutFields, slotContextForElement, slotContextForRegion } from '../pick/slots.js';
@@ -23,6 +24,7 @@ import { IconButton } from './IconButton.jsx';
 import { InfoPopover } from './InfoPopover.jsx';
 import { NoteText } from './NoteText.jsx';
 import { SlotDock, SlotOutline, useIframeSlots } from './Slots.jsx';
+import { Scenario } from './Scenario.jsx';
 import { FrameImage, StandIn } from './Thumb.jsx';
 
 // One direction and scenario: the design, lying on the board's surface. Where it is and the tools
@@ -48,25 +50,26 @@ export function Card({ g, view, set, state, store, panel, act, draft, voice, var
 export function CardBar({ g, view, set, readOnly }) {
   const c = view.card;
   const d = c.dir ? dirById(g, c.dir) : null;
-  const at = stepAt(g, view);
+  const { at, unit } = stepAt(g, view);
   const backTo = view.back ? (view.back.t === 'across' ? 'every direction' : view.back.t === 'item' ? dirById(g, view.back.dir)?.name : g.words.items) : g.words.items;
   let title;
   if (c.t === 'pair') { const i = g.pairs.findIndex((x) => x.id === c.pair); title = <b className="t-main">{i + 1}. {g.pairs[i].question}</b>; }
-  else if (c.t === 'across') title = <><b className="t-main">{g.scenarioShort(c.scn)}</b><span className="t-sub">in every direction</span></>;
+  else if (c.t === 'across') title = <b className="t-main">Every direction</b>;
   else title = <Where g={g} d={d} c={c} set={set} view={view} />;
+  const go = (card) => set((v) => goTo(g, v, card));
   return (
     <div className="where cbar">
       <div className="isl isl-t">
         <IconButton icon="back" className="ib backb" label={`Back to ${backTo} (Esc)`} onClick={() => set((v) => close(v))} data-testid="back" />
         <div className="ctitle" title={itemLabel(g, c)}>
           {title}
-          {d && <InfoPopover g={g} d={d} view={view} set={set} />}
         </div>
       </div>
       <div className="isl stepper" role="group" aria-label="Previous and next">
         <IconButton icon="left" label={canStep(g, view, -1) ? `Previous: ${stepLabel(g, view, -1)}` : 'Previous'} disabled={!canStep(g, view, -1)}
           onClick={() => set((v) => step(g, v, -1))} data-testid="prev" />
-        {at && <span className="pos" data-testid="pos">{at}</span>}
+        {c.scn ? <Scenario g={g} scn={c.scn} at={at} unit={unit} others={c.t === 'item' ? d.groups.map((x) => x.scn) : g.scenarios} tell={c.t === 'item'} go={(scn) => go({ ...c, scn })} />
+          : at && <span className="pos" data-testid="pos">{at}</span>}
         <IconButton icon="right" label={canStep(g, view, 1) ? `Next: ${stepLabel(g, view, 1)}` : 'Next'} disabled={!canStep(g, view, 1)}
           onClick={() => set((v) => step(g, v, 1))} data-testid="next" />
       </div>
@@ -75,31 +78,29 @@ export function CardBar({ g, view, set, readOnly }) {
   );
 }
 
+// Another direction or scenario, at the same moment where there is one.
+function goTo(g, v, card) {
+  if (card.t === 'across') return open(v, { ...card, moment: null }, v.back);
+  const next = sameMoment(g, v, open(v, card, v.back));
+  return next.lost ? { ...next.view, toast: { text: `${dirById(g, card.dir).name} has no such screen, so it starts at the beginning.` } } : next.view;
+}
+
 function Where({ g, d, c, view, set }) {
   const others = c.t === 'sketch' ? g.dirs : g.dirs.filter((x) => groupOf(g, x.id, c.scn));
-  const scns = c.t === 'item' ? d.groups : [];
-  const to = (card) => set((v) => {
-    const next = sameMoment(g, v, open(v, card, v.back));
-    return next.lost ? { ...next.view, toast: { text: `${dirById(g, card.dir).name} has no such screen, so it starts at the beginning.` } } : next.view;
-  });
+  const to = (card) => set((v) => goTo(g, v, card));
   return (
     <>
-      {others.length > 1 ? (
-        <Menu onAction={(id) => (id === '*' ? set((v) => open(v, { t: 'across', scn: c.scn, moment: momentOf(g, v) }, v.card)) : to({ ...c, dir: id }))}>
-          <MenuTrigger className="wh" data-testid="where-dir" aria-label={`Direction: ${d.name}`}><b className="t-main" data-testid="card-dir">{d.name}</b><Icon name="down" /></MenuTrigger>
-          <MenuContent>
-            {others.map((x) => <MenuItem key={x.id} value={x.id} disabled={x.id === d.id}>{x.name}</MenuItem>)}
-            {c.t === 'item' && <MenuItem value="*" data-testid="to-across">Every direction</MenuItem>}
-          </MenuContent>
-        </Menu>
-      ) : <b className="t-main" data-testid="card-dir">{d.name}</b>}
-      {d.pick && <Pick />}
-      {c.t === 'item' && (scns.length > 1 ? (
-        <Menu onAction={(scn) => to({ ...c, scn })}>
-          <MenuTrigger className="wh wh-s" data-testid="where-scn" aria-label={`Scenario: ${g.scenarioName(c.scn)}`}><span>{g.scenarioShort(c.scn)}</span><Icon name="down" /></MenuTrigger>
-          <MenuContent>{scns.map((x) => <MenuItem key={x.scn} value={x.scn} disabled={x.scn === c.scn}>{g.scenarioShort(x.scn)}</MenuItem>)}</MenuContent>
-        </Menu>
-      ) : <span className="t-sub">{g.scenarioShort(c.scn)}</span>)}
+      <Menu onAction={(id) => (id === '*' ? set((v) => open(v, { t: 'across', scn: c.scn, moment: momentOf(g, v) }, v.card)) : id === '?' ? set((v) => ({ ...v, info: true })) : to({ ...c, dir: id }))}>
+        <MenuTrigger className="wh" data-testid="where-dir" aria-label={`Design: ${d.name}`}>
+          <b className="t-main" data-testid="card-dir">{d.name}</b>{c.t === 'item' && others.length > 1 && <span className="wh-n">{others.indexOf(d) + 1} of {others.length} designs</span>}<Icon name="down" />
+        </MenuTrigger>
+        <MenuContent className="dirs">
+          {others.length > 1 && others.map((x) => <MenuItem key={x.id} value={x.id} aria-current={x.id === d.id ? 'true' : undefined}><span className="way-c">{x.id === d.id && <Icon name="check" />}</span><span>{x.name}</span>{x.pick && <Pick />}</MenuItem>)}
+          {c.t === 'item' && others.length > 1 && <MenuItem value="*" className="after" data-testid="to-across"><span className="way-c"><Icon name="across16" /></span>See them side by side</MenuItem>}
+          <MenuItem value="?" data-testid="info"><span className="way-c"><Icon name="info16" /></span>About this design</MenuItem>
+        </MenuContent>
+      </Menu>
+      <InfoPopover g={g} d={d} view={view} set={set} />
       {c.t === 'sketch' && d.pitch && <span className="t-sub">{d.pitch}</span>}
     </>
   );
@@ -113,15 +114,17 @@ export function itemLabel(g, c) {
   return `${dirById(g, c.dir)?.name} · ${g.scenarioName(c.scn)}`;
 }
 
-// What the arrows count: this scenario's frames, or the prototypes, sketches or pairs.
+// What the arrows count, and what it is they count: this scenario's screens, this design's scenarios
+// (past its last one they go on to the next design), or the sketches or pairs.
 function stepAt(g, v) {
   const c = v.card;
+  const of = (i, n, one) => ({ at: `${i + 1} of ${n}`, unit: one && (n === 1 ? one : `${one}s`) });
   if (c.t === 'item') {
-    if (effMode(g, v) === 'proto') return `${navPos(g, v) + 1} of ${navList(g, v).length}`;
+    if (effMode(g, v) === 'proto') { const { groups } = dirById(g, c.dir); return of(groups.findIndex((x) => x.scn === c.scn), groups.length, 'scenario'); }
     const { frames } = groupOf(g, c.dir, c.scn);
-    return `${frames.indexOf(currentFrame(g, v)) + 1} of ${frames.length}`;
+    return of(frames.indexOf(currentFrame(g, v)), frames.length, 'screen');
   }
-  return `${navPos(g, v) + 1} of ${navList(g, v).length}`;
+  return of(navPos(g, v), navList(g, v).length, c.t === 'across' ? 'scenario' : null);
 }
 
 function stepLabel(g, v, dd) {
@@ -148,7 +151,7 @@ function OtherWay({ g, view, set }) {
   const gr = groupOf(g, view.card.dir, view.card.scn);
   if (!gr?.start || !gr.frames.length) return null;
   const to = (mode) => set((v) => sameMoment(g, v, { ...v, mode }).view);
-  if (effMode(g, view) === 'proto') return <IconButton icon="frames" label={`See its ${gr.frames.length} captured frames`} data-testid="to-frames" onClick={() => to('frames')} />;
+  if (effMode(g, view) === 'proto') return <button data-testid="to-frames" onClick={() => to('frames')}><span className="way-c"><Icon name="frames16" /></span>See the screens as pictures</button>;
   return <Button data-variant="solid" data-testid="to-proto" title="Run the prototype from this moment" onClick={() => to('proto')}><Icon name="play" /><span>Run</span></Button>;
 }
 
@@ -181,7 +184,7 @@ function ItemBody({ g, view, set, doc, mk, varCtrl }) {
     <>
       {said}
       <FrameStage g={g} d={d} frame={f} view={view} set={set} mk={mk} varCtrl={varCtrl}
-        caption={<>{f.key && <span className="key" title="A key frame: the builder says it carries the idea">key</span>}<span className="ct">{f.caption}</span></>} />
+        />
       <Strip g={g} d={d} frames={gr.frames} scn={gr.scn} cur={f} set={set} doc={doc} />
     </>
   );
@@ -291,7 +294,7 @@ function FrameStage({ g, d, frame, view, set, caption, mk, varCtrl }) {
         {isHtml && (slotState.slots.length > 0 || d?.slots?.length > 0) && (
           <SlotDock state={slotState} notes={dirNotes(mk?.doc, dirId)} onNote={placing.slotNote} readOnly={mk?.act.readOnly || !t} justReady={varCtrl?.justReady} />
         )}
-        <span className="cap-t">{caption}</span>
+        {caption && <span className="cap-t">{caption}</span>}
       </InDock>
       <InDock to="right">
         <span className="isl" role="group" aria-label="Frame size">
@@ -579,39 +582,9 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
           )}
       </div>
       <InDock to="right">
-        {profiles.length > 1 && (
-          <div className="isl" data-testid="profile-switch" data-profile={activeProfile}>
-            <Menu onAction={switchProfile}>
-              <MenuTrigger className="wh prof-t" data-testid="profile" title="The sample data it runs on"><span className="muted">Data</span><span>{profiles.find((x) => x.id === activeProfile)?.label}</span><Icon name="down" /></MenuTrigger>
-              <MenuContent>
-                {profiles.map((pr) => <MenuItem key={pr.id} value={pr.id} className="prof-b" data-profile={pr.id} aria-current={activeProfile === pr.id ? 'true' : undefined}>{pr.label}</MenuItem>)}
-              </MenuContent>
-            </Menu>
-          </div>
-        )}
-        <div className="isl" role="group" aria-label="What's running">
-        <Menu onAction={(hash) => set((v) => ({ ...v, starts: { ...v.starts, [k]: hash }, screens: { ...(v.screens ?? {}), [k]: null }, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 } }))}>
-          <MenuTrigger className="wh start-b" data-testid="start" title={`Started from: ${start?.caption ?? 'its start'}. Choose another place to start`}>
-            <span>{onNow ?? (elsewhere ? 'Another screen' : start?.caption ?? 'its start')}</span><Icon name="down" />
-          </MenuTrigger>
-          <MenuContent className="starts">
-            {startGroups.map(([scn, list]) => (
-              <MenuGroup key={scn}>
-                <MenuGroupLabel>{g.scenarioShort(scn)}</MenuGroupLabel>
-                {list.map((s) => (
-                  <MenuItem key={s.hash} value={s.hash} className="start-item" aria-current={s === cur ? 'true' : undefined} ref={s === cur ? bringIn : undefined}>
-                    {picture(s)}<span>{s.caption}</span>
-                  </MenuItem>
-                ))}
-              </MenuGroup>
-            ))}
-          </MenuContent>
-        </Menu>
-        <IconButton icon="restart" label={`Restart from: ${start?.caption ?? 'its start'}`} data-testid="restart"
-          onClick={() => set((v) => ({ ...v, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 }, screens: { ...(v.screens ?? {}), [k]: null } }))} />
-        <IconButton icon="external" label="Open the prototype on its own page" render={<a href={src} target="_blank" rel="noreferrer" />} />
-        <OtherWay g={g} view={view} set={set} />
-        </div>
+        <Running {...{ g, view, set, src, startGroups, cur, picture, profiles, activeProfile, switchProfile }} from={start?.caption ?? 'its start'} now={onNow ?? (elsewhere ? 'Another screen' : start?.caption ?? 'its start')}
+          onStart={(hash) => set((v) => ({ ...v, starts: { ...v.starts, [k]: hash }, screens: { ...(v.screens ?? {}), [k]: null }, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 } }))}
+          onRestart={() => set((v) => ({ ...v, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 }, screens: { ...(v.screens ?? {}), [k]: null } }))} />
       </InDock>
       <InDock>
         {(slotState.slots.length > 0 || d.slots.length > 0) && (
@@ -619,6 +592,50 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
         )}
       </InDock>
     </>
+  );
+}
+
+// The running prototype: start it over, or open its screens. The menu also holds what data it runs on
+// and the other ways to look at it. `now` is the screen it's on.
+function Running({ g, view, set, src, from, now, startGroups, cur, picture, profiles, activeProfile, switchProfile, onStart, onRestart }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => onBridge((e) => { if (e.type === 'click') setOpen(false); }), []);
+  const did = (fn) => () => { setOpen(false); fn(); };
+  const here = startGroups.find(([scn]) => scn === view.card.scn), rest = startGroups.filter((x) => x !== here);
+  const screens = (list) => list.map((s) => (
+    <button key={s.hash} className="start-item" aria-current={s === cur ? 'true' : undefined} ref={s === cur ? bringIn : undefined} onClick={did(() => onStart(s.hash))}>
+      {picture(s)}<span>{s.caption}</span>
+    </button>
+  ));
+  return (
+    <div className="isl">
+      <IconButton icon="restart" label={`Start over, from “${from}”`} onClick={onRestart} data-testid="restart" />
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger className="dk start-b" data-testid="start" data-now={now} data-profile={profiles.length > 1 ? activeProfile : undefined} aria-label={`Screens of the prototype, now “${now}”`}><Icon name="frames" /><span>Screens</span><Icon name="down" /></PopoverTrigger>
+        <PopoverContent className="pop run-pop" align="center" sideOffset={10} data-testid="running">
+          <PopoverTitle className="sr">Screens</PopoverTitle>
+          {profiles.length > 1 && (
+            <section data-testid="profile-switch" data-profile={activeProfile}>
+              <h3>Sample data</h3>
+              <div className="ways" role="radiogroup" aria-label="Sample data">
+                {profiles.map((pr) => <button key={pr.id} role="radio" className="prof-b" data-profile={pr.id} aria-checked={activeProfile === pr.id} onClick={did(() => switchProfile(pr.id))}><span className="way-c">{activeProfile === pr.id && <Icon name="check" />}</span>{pr.label}</button>)}
+              </div>
+            </section>
+          )}
+          {here && <section><h3>Go to a screen</h3>{screens(here[1])}</section>}
+          {rest.length > 0 && (
+            <details open={!here || undefined}>
+              <summary>Screens in other scenarios</summary>
+              {rest.map(([scn, list]) => <section key={scn}><h3>{g.scenarioShort(scn)}</h3>{screens(list)}</section>)}
+            </details>
+          )}
+          <section className="ways">
+            <OtherWay g={g} view={view} set={set} />
+            <a href={src} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}><span className="way-c"><Icon name="external16" /></span>Open the prototype in a new tab</a>
+          </section>
+        </PopoverContent>
+      </Popover>
+    </div>
   );
 }
 

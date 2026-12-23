@@ -115,7 +115,9 @@ Copy `LAB/data/sample-data.json` into `OUT_DIR/app/data.js` (`window.DATA = …`
   route at EVERY viewport in `lab.json`:
   - Scenario ids: `DIRECTION_ID-sNN-<state>-VIEWPORT`
   - Edge ids: `DIRECTION_ID-edge-<slug>-VIEWPORT`
-  - Plain-language captions and optional `actions` (`click`, `fill`, `press`, `wait`).
+  - Captions are read in order, as the flow: up to 7 words each, saying what is new on this screen, the part that differs first
+    ("Preview, first question open"). See "Words the owner reads" in `AGENTS.md`.
+  - Optional `actions` (`click`, `fill`, `press`, `wait`).
 - **`OUT_DIR/meta.json`:**
   ```json
   {
