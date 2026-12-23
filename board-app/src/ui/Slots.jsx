@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { pendingVariationNotes } from '../model/notes.js';
 import { activeSlotMap, applySlot, applySlotMap, attachSlotObserver, readSlots } from '../pick/slots.js';
 import { Icon } from './icons.jsx';
+import { IconButton } from './IconButton.jsx';
 
 // Shared hook for managing variation slots inside a same-origin iframe (both F1 HTML frames and F2/F3 prototypes).
-export function useIframeSlots({ iframeRef, dirId, viewSlots, onSetSlot, slotNavRef, rev = 1 }) {
+export function useIframeSlots({ iframeRef, dirId, viewSlots, onSetSlot, onFlip, slotNavRef, rev = 1 }) {
   const [slots, setSlots] = useState([]);
   const [iframeHover, setIframeHover] = useState(null);
   const [pillHover, setPillHover] = useState(null);
-  const [focusedSlot, setFocusedSlot] = useState(null);
+  const [last, setLast] = useState(null); // the one flipped last, which [ and ] keep flipping
   const detachRef = useRef(null);
   const leaveTimer = useRef(null);
   const viewSlotsRef = useRef(viewSlots);
@@ -52,157 +54,100 @@ export function useIframeSlots({ iframeRef, dirId, viewSlots, onSetSlot, slotNav
     detachRef.current?.();
   }, []);
 
-  const stepSlot = useCallback((slotId, delta) => {
+  const setSlot = useCallback((slotId, optId) => {
     const f = iframeRef.current;
     if (!f) return null;
-    const curList = readSlots(f);
-    const s = curList.find((x) => x.id === slotId);
-    if (!s || s.options.length < 2) return null;
-    const nextIdx = (s.index + delta + s.options.length) % s.options.length;
-    const nextOpt = s.options[nextIdx];
-    const updated = applySlot(f, slotId, nextOpt.id);
+    const s = readSlots(f).find((x) => x.id === slotId);
+    if (!s || !s.options.some((o) => o.id === optId)) return null;
+    const updated = applySlot(f, slotId, optId);
     setSlots(updated);
-    onSetSlot?.(dirId, slotId, nextOpt.id, s.scope);
-    return nextOpt;
-  }, [iframeRef, dirId, onSetSlot]);
+    setLast(slotId);
+    onSetSlot?.(dirId, slotId, optId, s.scope);
+    const next = updated.find((x) => x.id === slotId) ?? null;
+    if (next) onFlip?.(next);
+    return next;
+  }, [iframeRef, dirId, onSetSlot, onFlip]);
+
+  const stepSlot = useCallback((slotId, delta) => {
+    const s = readSlots(iframeRef.current).find((x) => x.id === slotId);
+    return s && s.options.length > 1 ? setSlot(slotId, s.options[(s.index + delta + s.options.length) % s.options.length].id) : null;
+  }, [iframeRef, setSlot]);
 
   const mounted = useMemo(() => slots.filter((s) => s.mounted && s.region), [slots]);
   const activeMap = useMemo(() => activeSlotMap(slots), [slots]);
-  const hoveredSlot = pillHover ?? iframeHover;
 
   // Register keyboard [ / ] flipper for the active stage.
   useEffect(() => {
     if (!slotNavRef) return undefined;
     slotNavRef.current = (delta) => {
       if (!mounted.length) return false;
-      const targetId = focusedSlot ?? pillHover ?? iframeHover ?? (mounted.length === 1 ? mounted[0].id : null);
+      const targetId = pillHover ?? iframeHover ?? (mounted.some((m) => m.id === last) ? last : mounted[0].id);
       if (!targetId || !mounted.some((m) => m.id === targetId)) return false;
       stepSlot(targetId, delta);
       return true;
     };
     return () => { if (slotNavRef) slotNavRef.current = null; };
-  }, [slotNavRef, mounted, focusedSlot, pillHover, iframeHover, stepSlot]);
+  }, [slotNavRef, mounted, last, pillHover, iframeHover, stepSlot]);
 
-  return { slots, mounted, activeMap, hoveredSlot, focusedSlot, setPillHover, setFocusedSlot, stepSlot, syncLoad, refresh };
+  return { slots, mounted, activeMap, near: iframeHover, pointed: pillHover, point: setPillHover, setSlot, stepSlot, syncLoad, refresh };
 }
 
 const pct = (r) => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
 
-// Smart edge placement so the pill never clips off the top of a header bar and never blocks buttons
-// inside the component. Right-aligned to the slot's right edge so expanding grows cleanly inward.
-function pillStyle(region, box) {
-  const sx = region.x * box.w;
-  const sy = region.y * box.h;
-  const sw = region.w * box.w;
-  const sh = region.h * box.h;
-  const right = Math.max(6, Math.min(box.w - 64, box.w - (sx + sw)));
-  const pillH = 30;
-  const gap = 6;
-  if (sy >= pillH + gap) {
-    return { right, top: sy - gap, transform: 'translateY(-100%)' };
-  }
-  if (sy + sh + pillH + gap <= box.h) {
-    return { right, top: sy + sh + gap };
-  }
-  return { right: right + 4, top: Math.max(6, sy + 6) };
-}
-
-// Quiet corner badge at rest; expands cleanly on hover or focus to `‹ 2/4 · Label ›`.
-// Strictly notes-driven (no verdict/pick button): the owner flips in place and writes or speaks notes.
-export function SlotLayer({ slots = [], box, hoveredSlot, focusedSlot, onHoverPill, onFocusSlot, onStep, justReady }) {
-  const mounted = slots.filter((s) => s.mounted && s.region);
-  const [pillHover, setPillHover] = useState(null);
-  const leaveTimer = useRef(null);
-
-  useEffect(() => () => clearTimeout(leaveTimer.current), []);
-
-  if (!mounted.length || !box || box.w <= 0 || box.h <= 0) return null;
-
-  const enterPill = (id) => {
-    clearTimeout(leaveTimer.current);
-    setPillHover(id);
-    onHoverPill?.(id);
-  };
-  const leavePill = () => {
-    clearTimeout(leaveTimer.current);
-    leaveTimer.current = setTimeout(() => {
-      setPillHover(null);
-      onHoverPill?.(null);
-    }, 140);
-  };
-
+// The variations on this screen, in the bar under the design, so nothing sits on top of it: what
+// varies, which option shows, and a note on that option or on all of them. Pointing at one outlines
+// the area it changes; the area itself is never tinted.
+export function SlotDock({ state, notes = [], onNote, readOnly, justReady }) {
+  const { mounted, near, point, setSlot, stepSlot } = state;
+  // Names go first when there isn't room for every control, then the longest options are cut short.
+  const ref = useRef(null);
+  const names = mounted.map((s) => `${s.id}${s.options.length}`).join();
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const fit = () => { for (const n of ['0', '1', '2']) { el.dataset.tight = n; if (el.scrollWidth <= el.clientWidth + 1) break; } };
+    const ro = new ResizeObserver(fit); ro.observe(el.parentElement); fit();
+    return () => ro.disconnect();
+  }, [names]);
+  if (!mounted.length) return null;
   return (
-    <div className="slots" data-testid="slots-layer">
+    <div ref={ref} className="vdock" role="group" aria-label="Variations on this screen" data-testid="slots-dock" data-ready={justReady ? '' : undefined}>
       {mounted.map((s) => {
-        const expanded = hoveredSlot === s.id || pillHover === s.id || focusedSlot === s.id;
-        const changed = s.index > 0;
         const cur = s.options[s.index] ?? s.options[0];
-        const total = s.options.length;
-        const pos = `${s.index + 1}/${total}`;
+        const mine = notes.filter((n) => n.about?.slot === s.id);
         return (
-          <div key={s.id} className="slot-item">
-            <div
-              className={`slot-box${expanded ? ' active' : ''}${changed ? ' changed' : ''}${justReady ? ' pulse' : ''}`}
-              style={pct(s.region)}
-              data-slot={s.id}
-              aria-hidden="true"
-            />
-            <div
-              className={`slot-pill${expanded ? ' open' : ''}${changed ? ' changed' : ''}${justReady ? ' pulse' : ''}`}
-              style={pillStyle(s.region, box)}
-              role="group"
-              aria-label={`${s.label} variations: ${pos} ${cur?.label ?? ''}`}
-              data-testid="slot-pill"
-              data-slot={s.id}
-              data-variant={s.active}
-              data-open={expanded ? '' : undefined}
-              onPointerEnter={() => enterPill(s.id)}
-              onPointerLeave={leavePill}
-              onPointerDown={(e) => e.stopPropagation()}
-              onFocus={() => onFocusSlot?.(s.id)}
-              onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) onFocusSlot?.(null); }}
-            >
-              {expanded && (
-                <button
-                  type="button"
-                  className="sp-btn"
-                  aria-label={`Previous ${s.label} variation`}
-                  title="Previous variation ([)"
-                  data-testid="slot-prev"
-                  onClick={() => onStep(s.id, -1)}
-                >
-                  <Icon name="left" />
-                </button>
-              )}
-              <button
-                type="button"
-                className="sp-main"
-                title={expanded ? `${s.label}: ${cur?.label ?? ''} — click or press [ / ] to flip` : `${s.label}: ${pos} ${cur?.label ?? ''} (hover or click to flip)`}
-                data-testid="slot-label"
-                onClick={() => onStep(s.id, 1)}
-              >
-                <Icon name="k-variations" />
-                <span className="sp-pos">{pos}</span>
-                {expanded && cur?.label && <span className="sp-lbl">{cur.label}</span>}
-              </button>
-              {expanded && (
-                <button
-                  type="button"
-                  className="sp-btn"
-                  aria-label={`Next ${s.label} variation`}
-                  title="Next variation (])"
-                  data-testid="slot-next"
-                  onClick={() => onStep(s.id, 1)}
-                >
-                  <Icon name="right" />
-                </button>
-              )}
-            </div>
+          <div key={s.id} className="ctl vd" role="group" aria-label={`${s.label}: ${cur.label}, ${s.index + 1} of ${s.options.length}`} data-testid="slot" data-slot-id={s.id} data-variant={s.active}
+            data-near={near === s.id ? '' : undefined} onPointerEnter={() => point(s.id)} onPointerLeave={() => point(null)} onFocus={() => point(s.id)}
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) point(null); }}>
+            <IconButton icon="left" label="Previous option ([)" onClick={() => stepSlot(s.id, -1)} data-testid="slot-prev" />
+            <IconButton icon="right" label="Next option (])" onClick={() => stepSlot(s.id, 1)} data-testid="slot-next" />
+            <Menu onAction={(id) => setSlot(s.id, id)}>
+              <MenuTrigger className="vd-o" data-testid="slot-label" title={`${s.label}: ${cur.label}`}>
+                <span className="vd-l">{s.label}</span>
+                <span className="vd-v"><b>{s.index + 1}/{s.options.length}</b> {cur.label}</span>
+                {/* Room for the longest option, so nothing beside it moves on a flip. */}
+                <span className="vd-w" aria-hidden="true" data-w={`${s.options.length}/${s.options.length} ${s.options.reduce((a, o) => (o.label.length > a.length ? o.label : a), '')}`} />
+              </MenuTrigger>
+              <MenuContent>
+                {s.options.map((o, i) => {
+                  const n = mine.filter((x) => x.about.variant === o.id).length;
+                  return <MenuItem key={o.id} value={o.id}><span className="vd-i"><span className="muted">{i + 1}</span><span>{o.label}</span>{n > 0 && <span className="muted">{n} {n === 1 ? 'note' : 'notes'}</span>}</span></MenuItem>;
+                })}
+              </MenuContent>
+            </Menu>
+            {!readOnly && <IconButton icon="addcomment" label={`Note on ${cur.label}`} onClick={() => onNote(s)} data-testid="slot-note" />}
           </div>
         );
       })}
     </div>
   );
+}
+
+// The area a variation changes: a thin outline, only while the owner points at its control.
+export function SlotOutline({ state, justReady }) {
+  return state.mounted.filter((s) => justReady || state.pointed === s.id).map((s) => (
+    <div key={s.id} className="slot-box" data-testid="slot-outline" data-ready={justReady ? '' : undefined} style={pct(s.region)} aria-hidden="true" />
+  ));
 }
 
 // Quiet bar control to trigger an in-gate variations micro-round once the owner has marked 1+ regions

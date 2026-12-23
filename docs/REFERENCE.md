@@ -59,9 +59,29 @@ floors, and subjective exemplar loops. Instead:
   - Renders live HTML sketches (`Probes`, `F0`, `visual`), clickable prototypes (`sculpt`, `harden`,
     `F3`), scenario-by-scenario comparison (`Across`), in-place `data-var-slot` variation flipping
     (`‹ 1/4 ›`, `[` / `]`) with live SSE mid-gate `Request variations`, live data-profile toggling
-    (`typical` / `empty` / `stress`) on hardened/F3 prototypes, critic & audit notes inside the
-    on-request `InfoPopover`, comment mode with DOM element picking, and optional local voice review
-    (`Talk` via MLX Whisper + Silero VAD).
+    (`typical` / `empty` / `stress`) on hardened/F3 prototypes, comment mode (or ⌥-click any time)
+    with DOM element picking, and optional local voice review (`Talk` via MLX Whisper + Silero VAD).
+  - Scenario gates open on a **canvas**: every direction's frames in rows, by scenario or by
+    direction. Click a frame to move in, arrows to walk the flow or compare directions, `Enter` to run
+    the prototype from there, `Esc` to go back out. `Grid` shows one tile per scenario instead.
+  - **Two bars, the same on every view.** The top one says where you are and what's shown. The bottom
+    one is what you do: the view's own controls (zoom, variations) on the left, then Agents and Notes,
+    then Comment and Talk in the corner, where they never move.
+  - Changing direction, or between prototype and frames, keeps the screen you were on when the other
+    side has it, and says so when it doesn't.
+  - **Talking never aims itself.** Words go to one running note on the scenario in view, wherever the
+    mouse is. A note opened on something (Comment, ⌥-click, a variation's note button) or a field with
+    the caret in it takes the words while it is open. It closes itself once the remark is over: something
+    was said, it has been quiet for two seconds, and the mouse has left it.
+  - **A pin stays with what it was made on**, by what that says and not only where it was. When that is
+    gone, so is the pin; the note stays in the list.
+  - **Questions** are answered in words. One left blank is the lab's call, written down as such.
+  - **Agents' notes** (summary, critics, audit) are a list beside the design, the ones about the screen
+    in view first and lettered on it (the owner's own notes are numbered). The owner agrees, disagrees or replies; `gate.mjs record` passes
+    that on with the note it answers.
+  - **Variations** are flipped in the bottom bar. A note can be on the option showing or on
+    all of them (`about.slot_scope: "all"`).
+  - Keys: `C` comment, `T` talk, `N` notes, `[` / `]` options, `←` / `→` previous and next.
 
 ## Key tools (`plugins/design-lab-v2/engine/template/tools/`)
 
@@ -112,5 +132,5 @@ as well as running `audit`, `critic`, and `interrogate-static`.
 PLAYWRIGHT_FROM=board-app/package.json node test/smoke.mjs
 
 # Board app build & Playwright UI tests
-cd board-app && npm run build && npm run test:variations && npm run test:voice && npm run test:v2
+cd board-app && npm run build && npm run test:canvas && npm run test:tools && npm run test:variations && npm run test:voice && npm run test:v2
 ```

@@ -21,7 +21,7 @@ export function Filter({ g, view, set }) {
     view.filter.scns ? `${view.filter.scns.length} of ${g.scenarios.length} scenarios` : null,
   ].filter(Boolean).join(', ');
   return (
-    <span className="filter">
+    <span className="ctl filter">
       <Popover>
         <Tooltip>
           <TooltipTrigger render={<PopoverTrigger className="ib" aria-label="Show only some directions or scenarios" aria-pressed={on} data-testid="filter" />}>
@@ -36,9 +36,9 @@ export function Filter({ g, view, set }) {
             {g.dirs.map((d) => (
               <label key={d.id} className="check">
                 <Checkbox checked={!view.filter.dirs || view.filter.dirs.includes(d.id)} onCheckedChange={() => toggle('dirs', dirIds, d.id)}>
-                  <CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator>
+                  <CheckboxIndicator />
                 </Checkbox>
-                {d.name}
+                <span>{d.name}</span>
               </label>
             ))}
           </fieldset>
@@ -48,9 +48,9 @@ export function Filter({ g, view, set }) {
               {g.scenarios.map((s) => (
                 <label key={s} className="check">
                   <Checkbox checked={!view.filter.scns || view.filter.scns.includes(s)} onCheckedChange={() => toggle('scns', g.scenarios, s)}>
-                    <CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator>
+                    <CheckboxIndicator />
                   </Checkbox>
-                  {g.scenarioName(s)}
+                  <span>{g.scenarioShort(s)}</span>
                 </label>
               ))}
             </fieldset>

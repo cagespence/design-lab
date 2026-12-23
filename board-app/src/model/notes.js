@@ -7,7 +7,7 @@ export const hasWords = (n) => !!(n?.text ?? '').trim();
 export const isAnswer = (n) => !!n.about?.question;
 export const isReason = (n) => !!n.about?.reason;
 // A note says something when it has words, or is a box whose kind says it (D26).
-export const says = (n) => hasWords(n) || (isBox(n.about?.region) && !!n.kind && n.kind !== 'note');
+export const says = (n) => hasWords(n) || !!n.about?.agent_note?.response || (isBox(n.about?.region) && !!n.kind && n.kind !== 'note');
 export const answerOf = (doc, qid) => doc.notes.find((n) => n.about?.question === qid) ?? null;
 export const answered = (a) => !!a && (!!a.choice || hasWords(a));
 export function answerId(qid) {
@@ -47,6 +47,10 @@ export function onLabel(g, n, { across = false } = {}) {
   const a = n.about ?? {};
   const d = a.direction ? dirById(g, a.direction) : null;
   let l = '';
+  if (a.agent_note) {
+    const r = a.agent_note.response;
+    return `${r === 'agree' ? 'Agree with' : r === 'disagree' ? 'Disagree with' : 'To'} ${a.agent_note.by}: “${a.agent_note.issue}”`;
+  }
   const slotTag = a.slot
     ? `${a.slot_label ?? a.slot}${a.variant_label || a.variant ? ` · ${a.variant_index && a.variant_total ? `${a.variant_index}/${a.variant_total} ` : ''}${a.variant_label ?? a.variant}` : ''}`
     : '';

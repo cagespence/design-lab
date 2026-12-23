@@ -252,7 +252,7 @@ async function handle(req, res) {
   const parts = path.split('/').filter(Boolean);
 
   if (parts[0] === 'api') {
-    if (parts[1] === 'voice' && parts[2] === 'status' && parts.length === 3 && req.method === 'GET') return json(res, 200, voice.status());
+    if (parts[1] === 'voice' && parts[2] === 'status' && parts.length === 3 && req.method === 'GET') { await voice.prepare(); return json(res, 200, voice.status()); }
     if (parts[1] !== 'gates') return fail(res, 404, 'no such endpoint');
     if (parts.length === 2 && req.method === 'GET') return json(res, 200, listGates());
     const gate = parts[2];
@@ -354,7 +354,7 @@ async function handle(req, res) {
       }
       if (req.method !== 'POST') return fail(res, 405, 'POST');
       if (liveGate() !== gate) return fail(res, 409, `${gate} is not the live gate; earlier gates are read-only`);
-      if (action === 'start') { const r = voice.start(gate); return json(res, r.ok ? 200 : 503, r); }
+      if (action === 'start') { await voice.prepare(); const r = voice.start(gate); return json(res, r.ok ? 200 : 503, r); }
       if (action === 'audio') {
         let body;
         try { body = await readBody(req, MAX_AUDIO); } catch (e) { return fail(res, e.status ?? 400, 'too large'); }
@@ -362,6 +362,7 @@ async function handle(req, res) {
         res.writeHead(204);
         return res.end();
       }
+      if (action === 'cut') return json(res, 200, voice.cut(gate));
       if (action === 'stop') return json(res, 200, await voice.stop(gate));
       if (action === 'log') {
         let body; try { body = JSON.parse((await readBody(req, MAX_FEEDBACK)).toString('utf8')); } catch { return fail(res, 400, 'not JSON'); }

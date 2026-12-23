@@ -1,12 +1,15 @@
+import { useState } from 'react';
 import { fileUrl } from '../data/api.js';
 
 // A frame's picture. Frames are served at full resolution (A5); a frame with no image yet (the
 // fixture's, or one the stage didn't capture) shows its caption and what it shows instead.
-export function FrameImage({ frame, fit = 'contain', eager = false }) {
-  if (frame?.src) {
-    return <img className="fimg" src={fileUrl(frame.src)} alt={frame.caption ?? ''} loading={eager ? 'eager' : 'lazy'} decoding="async" style={{ objectFit: fit }} draggable={false} />;
+export function FrameImage({ frame, fit = 'contain', eager = false, onSize, named }) {
+  const [gone, setGone] = useState(null); // a picture that isn't on disk shows its words, not a broken icon
+  if (frame?.src && gone !== frame.src) {
+    return <img className="fimg" src={fileUrl(frame.src)} alt={frame.caption ?? ''} loading={eager ? 'eager' : 'lazy'} decoding="async" style={{ objectFit: fit }} draggable={false}
+      onError={() => setGone(frame.src)} onLoad={onSize ? (e) => onSize(e.currentTarget.naturalHeight / e.currentTarget.naturalWidth) : undefined} />;
   }
-  return <StandIn title={frame?.caption} body={frame?.shows} />;
+  return <StandIn title={named ? 'No picture' : frame?.caption} body={frame?.shows} />;
 }
 
 export function StandIn({ title, body, live }) {

@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { keyOf, orderedSketchGroups } from '../model/gate.js';
 import { open } from '../model/view.js';
+import { agentNotes, inScenario } from '../model/agentNotes.js';
+import { Counts } from './Counts.jsx';
 import { Icon } from './icons.jsx';
 import { FrameImage, GroupPicture, StandIn } from './Thumb.jsx';
 
@@ -59,7 +61,7 @@ export function Grid({ g, view, set, doc, tw, inert }) {
         <div key={d.id} className="tile" data-dir={d.id} data-last={last ? '' : undefined}>
           <button className="th" onClick={() => openCard({ t: 'sketch', dir: d.id })} aria-label={`Open ${d.name}`}>
             <FrameImage frame={d.frames[0]} fit="cover" />
-            {n > 0 && <span className="cnt" title={`${n} ${n === 1 ? 'note' : 'notes'}`}>{n}</span>}
+            {n > 0 && <span className="cnt" title={`${n} ${n === 1 ? 'note' : 'notes'}`}><Icon name="notes" />{n}</span>}
             {last && <span className="lasttag">Last viewed</span>}
           </button>
           <div className="nm" title={d.name}>{d.name}</div>
@@ -101,12 +103,13 @@ export function Grid({ g, view, set, doc, tw, inert }) {
             const last = view.last === keyOf(card);
             const name = g.scenarioName(gr.scn);
             const n = notesOn((a) => a.direction === d.id && a.scenario === gr.scn);
+            const said = agentNotes(g, d).filter((a) => inScenario(a, { scn: gr.scn })).length;
             return (
               <div key={gr.scn} className="tile" data-dir={d.id} data-last={last ? '' : undefined} data-scn={gr.scn}>
                 <button className="th" onClick={() => openCard(card)} aria-label={`Open ${d.name}: ${name}`}>
                   <GroupPicture group={gr} />
                   {gr.start && <span className="play-mark" aria-hidden="true"><Icon name="play" /></span>}
-                  {n > 0 && <span className="cnt" title={`${n} ${n === 1 ? 'note' : 'notes'}`}>{n}</span>}
+                  <Counts mine={n} agents={said} />
                   {last && <span className="lasttag">Last viewed</span>}
                 </button>
                 {canAcross ? (

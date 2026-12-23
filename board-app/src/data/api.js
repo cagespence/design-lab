@@ -59,6 +59,8 @@ export function feedbackEvents(gate, { onFeedback, onGate, onVariations, onOpen,
 export const getVoiceStatus = async () => (await ask('/api/voice/status')).json();
 export const startVoice = async (gate) => (await ask(`/api/gates/${gate}/voice/start`, { method: 'POST' })).json();
 export const stopVoice = async (gate) => (await ask(`/api/gates/${gate}/voice/stop`, { method: 'POST' })).json();
+// End the sentence being said here, so what follows is a new one (a note was placed or put away).
+export const cutVoice = (gate) => { fetch(`/api/gates/${gate}/voice/cut`, { method: 'POST', cache: 'no-store' }).catch(() => {}); };
 export async function sendVoiceAudio(gate, t, samples) {
   await fetch(`/api/gates/${gate}/voice/audio`, {
     method: 'POST',

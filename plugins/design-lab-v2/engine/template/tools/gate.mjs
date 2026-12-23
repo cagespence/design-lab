@@ -470,10 +470,15 @@ if (cmd === 'build') {
   const notes = fb.notes ?? [];
   const words = (n) => (n?.text ?? '').trim();
   const isBox = (r) => !!r && (r.w > 0.005 || r.h > 0.005);
-  const says = (n) => !!words(n) || (isBox(n.about?.region) && !!n.kind && n.kind !== 'note');
+  const says = (n) => !!words(n) || !!n.about?.agent_note?.response || (isBox(n.about?.region) && !!n.kind && n.kind !== 'note');
   const slotPrefix = (n) => {
     const a = n.about ?? {};
+    if (a.agent_note) {
+      const r = a.agent_note.response;
+      return `[${r === 'agree' ? 'agrees with' : r === 'disagree' ? 'disagrees with' : 'answering'} ${a.agent_note.by}: "${a.agent_note.issue}"${r === 'agree' && a.agent_note.suggestion ? ` Fix: "${a.agent_note.suggestion}"` : ''}]`;
+    }
     if (!a.slot) return '';
+    if (a.slot_scope === 'all') return `[slot:${a.slot}, all options]`;
     const v = a.variant_label ? `${a.variant} "${a.variant_label}"` : (a.variant ?? '');
     return `[slot:${a.slot}${v ? `=${v}` : ''}]`;
   };
@@ -546,7 +551,7 @@ if (cmd === 'build') {
     verdicts_inferred: Object.keys(inferred).length > 0,
     notes: marks.filter(says).map((n) => ({
       id: n.id, ...(n.number ? { number: n.number } : {}), item: itemOf(n), about: n.about ?? {}, ...(n.kind ? { kind: n.kind } : {}),
-      text: words(n), ...(n.crop ? { crop: n.crop } : {}),
+      text: words(n), ...(n.crop ? { crop: n.crop } : {}), ...(n.voice?.trail?.length ? { trail: n.voice.trail } : {}),
       ...(n.after_submit ? { after_submit: true } : {}), ...(n.text_at_submit != null ? { text_at_submit: n.text_at_submit } : {}),
     })),
   };

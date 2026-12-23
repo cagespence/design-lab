@@ -1,89 +1,68 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
+import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from '@ui-sdk/react/segmented-control';
 import { fileUrl, protoUrl } from '../data/api.js';
-import { counts } from '../data/feedback.js';
 import { dirById, groupOf, keyOf } from '../model/gate.js';
-import { canStep, close, currentFrame, currentStart, effMode, navList, navPos, open, showFrame, step, ZOOMS } from '../model/view.js';
+import { canStep, close, currentFrame, currentStart, effMode, navList, navPos, open, momentOf, sameMoment, showFrame, step, ZOOMS } from '../model/view.js';
 import { marksOn, newComp, targetOf } from '../model/marks.js';
-import { answered, answerOf } from '../model/notes.js';
+import { says } from '../model/notes.js';
 import { cropLive } from '../pick/crop.js';
-import { describe, elementAt, regionOf, screenOf, scrollAt } from '../pick/picker.js';
-import { slotContextForElement, slotContextForRegion } from '../pick/slots.js';
+import { attachBridge } from '../pick/bridge.js';
+import { describe, elementAt, labelFor, regionOf, screenOf, scrollAt } from '../pick/picker.js';
+import { holdOn, placeNow } from '../pick/place.js';
+import { slotAboutFields, slotContextForElement, slotContextForRegion } from '../pick/slots.js';
+import { AgentLayer, useAgentSpots } from './AgentNotes.jsx';
+import { agentNotes, frameKey, onScreen, screenKey } from '../model/agentNotes.js';
+import { Counts } from './Counts.jsx';
 import { Across } from './Across.jsx';
+import { InDock } from './Dock.jsx';
 import { MarkLayer } from './Marks.jsx';
 import { Pick } from './Grid.jsx';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
 import { InfoPopover } from './InfoPopover.jsx';
 import { NoteText } from './NoteText.jsx';
-import { SlotLayer, useIframeSlots, VariationsAction } from './Slots.jsx';
+import { SlotDock, SlotOutline, useIframeSlots } from './Slots.jsx';
 import { FrameImage, StandIn } from './Thumb.jsx';
-import { VoiceControls } from './VoiceBar.jsx';
 
-// The fullscreen view over the dimmed grid, like Mobbin's flow view (C2, D34). It covers the header
-// too (chair defect 4). One slim bar: Back, what this is, the switch, one stepper, the notes.
-export function Card({ g, view, set, state, store, panel, act, draft, voice, varCtrl }) {
+// One direction and scenario, filling the page: where you are on top, the design, and the tools in
+// the dock under it (Dock.jsx).
+export function Card({ g, view, set, state, store, panel, act, draft, voice, varCtrl, setTop }) {
   const c = view.card;
   const d = c.dir ? dirById(g, c.dir) : null;
-  const L = navList(g, view);
-  const p = navPos(g, view);
+  const at = stepAt(g, view);
   const label = (x) => itemLabel(g, x);
   const backTo = view.back ? (view.back.t === 'across' ? 'every direction' : view.back.t === 'item' ? dirById(g, view.back.dir)?.name : g.words.items) : g.words.items;
-  const n = counts(state.doc);
-  // The judges' questions about this direction, beside the count (E1).
-  const qs = d ? g.questions.filter((q) => (q.directions ?? []).includes(d.id)) : [];
-  const qOpen = qs.filter((q) => !answered(answerOf(state.doc, q.id))).length;
   const t = targetOf(g, view);
-  const canComment = !act.readOnly && (c.t === 'item' || c.t === 'sketch');
   const mk = { t, act, draft, doc: state.doc };
 
+  // Where you are, in two menus: the direction, and what of it. Either one moves you straight there.
   let title;
   if (c.t === 'pair') { const i = g.pairs.findIndex((x) => x.id === c.pair); title = <b className="t-main">{i + 1}. {g.pairs[i].question}</b>; }
-  else if (c.t === 'across') title = <><b className="t-main">{g.hero.includes(c.scn) && <Icon name="star" className="hero" />}{g.scenarioName(c.scn)}</b><span className="t-sub">in every direction</span></>;
-  else title = <><b className="t-main" data-testid="card-dir">{d.name}</b>{c.t === 'sketch' && d.pitch && <span className="t-sub">{d.pitch}</span>}{c.t === 'item' && d.stance && <span className="t-sub">{d.stance}</span>}{d.pick && <Pick />}</>;
+  else if (c.t === 'across') title = <><b className="t-main">{g.scenarioShort(c.scn)}</b><span className="t-sub">in every direction</span></>;
+  else title = <Where g={g} d={d} c={c} set={set} view={view} />;
 
   return (
-    <div className="scrim" role="dialog" aria-modal="true" aria-label={label(c)} data-testid="card">
-      <section className="card" data-kind={c.t} data-commenting={view.marking ? '' : undefined}>
+    <div className="scrim" role="region" aria-label={label(c)} data-testid="card" data-panel={panel ? '' : undefined}>
         <div className="cbar">
-          <Button className="backb" onClick={() => set((v) => close(v))} title="Back (Esc)" aria-label={`Back to ${backTo}`} data-testid="back">
-            <Icon name="back" /><span>Back to {backTo}</span>
-          </Button>
+          <IconButton icon="back" className="ib backb" label={`Back to ${backTo} (Esc)`} onClick={() => set((v) => close(v))} data-testid="back" />
           <div className="ctitle" title={label(c)}>
             {title}
             {d && <InfoPopover g={g} d={d} view={view} set={set} />}
           </div>
-          {c.t === 'item' && g.proto && <Switch g={g} view={view} set={set} />}
-          <span className="spacer" />
-          <div className="stepper" role="group" aria-label="Previous and next">
+          <div className="ctl stepper" role="group" aria-label="Previous and next">
             <IconButton icon="left" label={canStep(g, view, -1) ? `Previous: ${stepLabel(g, view, -1)}` : 'Previous'} disabled={!canStep(g, view, -1)}
               onClick={() => set((v) => step(g, v, -1))} data-testid="prev" />
-            <span className="pos" data-testid="pos">{p + 1} of {L.length}</span>
+            {at && <span className="pos" data-testid="pos">{at}</span>}
             <IconButton icon="right" label={canStep(g, view, 1) ? `Next: ${stepLabel(g, view, 1)}` : 'Next'} disabled={!canStep(g, view, 1)}
               onClick={() => set((v) => step(g, v, 1))} data-testid="next" />
           </div>
-          {c.t === 'item' && g.dirs.length >= 2 && (
-            <IconButton icon="across" label="This scenario in every direction" data-testid="to-across"
-              onClick={() => set((v) => open(v, { t: 'across', scn: c.scn }, v.card))} />
-          )}
-          {canComment && (
-            <Button className="cmb" aria-pressed={view.marking} aria-label="Comment" data-testid="comment" onClick={() => act.toggle()}
-              title={view.marking ? 'Stop commenting (Esc)' : 'Comment: click or drag on the design'}>
-              <Icon name="addcomment" /><span>Comment</span>
-            </Button>
-          )}
-          {!act.readOnly && <VariationsAction g={g} doc={state.doc} varStatus={varCtrl?.status} onRequest={varCtrl?.request} readOnly={act.readOnly} requesting={varCtrl?.requesting} prefix="card" />}
-          {!act.readOnly && <VoiceControls voice={voice} prefix="card" />}
-          <Button className="count-b" aria-pressed={view.panelCard} data-testid="card-count"
-            aria-label={`${view.panelCard ? 'Hide' : 'Show'} your notes (${n.notes})${qs.length ? `, ${qOpen} questions to answer` : ''}`} title={`${view.panelCard ? 'Hide' : 'Show'} your notes`}
-            onClick={() => set((v) => ({ ...v, panelCard: !v.panelCard }))}>
-            <Icon name="notes" /><span data-count="notes">{n.notes}</span>
-            {qs.length > 0 && <span className="count-q" data-count="questions" title={`${qOpen} of ${qs.length} questions about this direction still open`}>· {qOpen ? `${qOpen} to answer` : 'answered'}</span>}
-          </Button>
-          <IconButton icon="close" label="Close (Esc)" onClick={() => set((v) => close(v, true))} data-testid="close" />
+          <span className="spacer" />
+          <span className="ctl ctop" ref={setTop} />
+          {c.t === 'item' && g.proto && <Switch g={g} view={view} set={set} />}
         </div>
+      <section className="card" data-kind={c.t} data-commenting={view.marking ? '' : undefined}>
         <div className="cbody">
           {c.t === 'across' ? <Across g={g} view={view} set={set} doc={state.doc} />
             : c.t === 'pair' ? <PairBody g={g} view={view} set={set} state={state} store={store} voice={voice} />
@@ -95,12 +74,53 @@ export function Card({ g, view, set, state, store, panel, act, draft, voice, var
   );
 }
 
+function Where({ g, d, c, view, set }) {
+  const others = c.t === 'sketch' ? g.dirs : g.dirs.filter((x) => groupOf(g, x.id, c.scn));
+  const scns = c.t === 'item' ? d.groups : [];
+  const to = (card) => set((v) => {
+    const next = sameMoment(g, v, open(v, card, v.back));
+    return next.lost ? { ...next.view, toast: { text: `${dirById(g, card.dir).name} has no such screen, so it starts at the beginning.` } } : next.view;
+  });
+  return (
+    <>
+      {others.length > 1 ? (
+        <Menu onAction={(id) => (id === '*' ? set((v) => open(v, { t: 'across', scn: c.scn, moment: momentOf(g, v) }, v.card)) : to({ ...c, dir: id }))}>
+          <MenuTrigger className="wh" data-testid="where-dir" aria-label={`Direction: ${d.name}`}><b className="t-main" data-testid="card-dir">{d.name}</b><Icon name="down" /></MenuTrigger>
+          <MenuContent>
+            {others.map((x) => <MenuItem key={x.id} value={x.id} disabled={x.id === d.id}>{x.name}</MenuItem>)}
+            {c.t === 'item' && <MenuItem value="*" data-testid="to-across">Every direction</MenuItem>}
+          </MenuContent>
+        </Menu>
+      ) : <b className="t-main" data-testid="card-dir">{d.name}</b>}
+      {d.pick && <Pick />}
+      {c.t === 'item' && (scns.length > 1 ? (
+        <Menu onAction={(scn) => to({ ...c, scn })}>
+          <MenuTrigger className="wh wh-s" data-testid="where-scn" aria-label={`Scenario: ${g.scenarioName(c.scn)}`}><span>{g.scenarioShort(c.scn)}</span><Icon name="down" /></MenuTrigger>
+          <MenuContent>{scns.map((x) => <MenuItem key={x.scn} value={x.scn} disabled={x.scn === c.scn}>{g.scenarioShort(x.scn)}</MenuItem>)}</MenuContent>
+        </Menu>
+      ) : <span className="t-sub">{g.scenarioShort(c.scn)}</span>)}
+      {c.t === 'sketch' && d.pitch && <span className="t-sub">{d.pitch}</span>}
+    </>
+  );
+}
+
 export function itemLabel(g, c) {
   if (!c) return '';
   if (c.t === 'pair') { const i = g.pairs.findIndex((x) => x.id === c.pair); return `${i + 1}. ${g.pairs[i]?.question}`; }
   if (c.t === 'sketch') return dirById(g, c.dir)?.name;
   if (c.t === 'across') return `${g.scenarioName(c.scn)}, in every direction`;
   return `${dirById(g, c.dir)?.name} · ${g.scenarioName(c.scn)}`;
+}
+
+// What the arrows count: this scenario's frames, or the prototypes, sketches or pairs.
+function stepAt(g, v) {
+  const c = v.card;
+  if (c.t === 'item') {
+    if (effMode(g, v) === 'proto') return `${navPos(g, v) + 1} of ${navList(g, v).length}`;
+    const { frames } = groupOf(g, c.dir, c.scn);
+    return `${frames.indexOf(currentFrame(g, v)) + 1} of ${frames.length}`;
+  }
+  return `${navPos(g, v) + 1} of ${navList(g, v).length}`;
 }
 
 function stepLabel(g, v, dd) {
@@ -125,8 +145,8 @@ function Switch({ g, view, set }) {
   const gr = groupOf(g, view.card.dir, view.card.scn);
   const m = effMode(g, view);
   return (
-    <SegmentedControl aria-label="What to show" value={m} className="switch" data-testid="switch"
-      onValueChange={(x) => x && set((v) => ({ ...v, mode: x }))}>
+    <SegmentedControl aria-label="What to show" value={m} className="ctl switch" data-testid="switch"
+      onValueChange={(x) => x && set((v) => sameMoment(g, v, { ...v, mode: x }).view)}>
       <SegmentedControlIndicator />
       <SegmentedControlItem value="proto" disabled={!gr.start} title={gr.start ? 'Run the prototype' : 'This scenario has no prototype start'}>
         <Icon name="play" />Prototype
@@ -151,7 +171,7 @@ function ItemBody({ g, view, set, doc, mk, varCtrl }) {
     return (
       <>
         <FrameStage g={g} d={d} frame={f} view={view} set={set} caption={cap} mk={mk} varCtrl={varCtrl} />
-        {multi && <Strip d={d} frames={d.frames} scn={null} cur={f} set={set} doc={doc} />}
+        {multi && <Strip g={g} d={d} frames={d.frames} scn={null} cur={f} set={set} doc={doc} />}
       </>
     );
   }
@@ -163,13 +183,12 @@ function ItemBody({ g, view, set, doc, mk, varCtrl }) {
     : null;
   if (m === 'proto') return <>{said}<LiveStage g={g} d={d} gr={gr} view={view} set={set} mk={mk} varCtrl={varCtrl} /></>;
   const f = currentFrame(g, view);
-  const i = gr.frames.indexOf(f);
   return (
     <>
       {said}
       <FrameStage g={g} d={d} frame={f} view={view} set={set} mk={mk} varCtrl={varCtrl}
-        caption={<><span className="scn-name">{g.scenarioName(c.scn)}</span><span className="dot">·</span><span>{i + 1} of {gr.frames.length}</span><span className="dot">·</span>{f.key && <span className="key" title="A key frame: the builder says it carries the idea">key</span>}<span className="ct">{f.caption}</span></>} />
-      <Strip d={d} frames={gr.frames} scn={gr.scn} cur={f} set={set} doc={doc} />
+        caption={<>{f.key && <span className="key" title="A key frame: the builder says it carries the idea">key</span>}<span className="ct">{f.caption}</span></>} />
+      <Strip g={g} d={d} frames={gr.frames} scn={gr.scn} cur={f} set={set} doc={doc} />
     </>
   );
 }
@@ -212,54 +231,27 @@ function FrameStage({ g, d, frame, view, set, caption, mk, varCtrl }) {
   const t = mk?.t?.kind === 'frame' && mk.t.frame.id === frame?.id ? mk.t : null;
   const parts = t ? t.dir.parts.filter((p) => p.frame === frame.id) : [];
   const dirId = t?.dir?.id ?? d?.id;
+  const flip = useRef(null);
   const slotState = useIframeSlots({
     iframeRef: htmlRef,
     dirId,
     viewSlots: isHtml ? view.slots?.[dirId] : null,
     onSetSlot: varCtrl?.onSetSlot,
+    onFlip: (next) => flip.current?.(next),
     slotNavRef: isHtml ? varCtrl?.slotNavRef : null,
     rev,
   });
   const fulfilled = new Set(g?.fulfilledNotes ?? []);
   const loaded = isHtml ? htmlReady : (!frame?.src || nat);
 
+  const spots = useAgentSpots({ g, d: isHtml ? d : null, iframeRef: htmlRef, view, set, live: false, frameKeyNow: isHtml && d ? frameKey(d, frame) : null });
+  const placing = usePlacing({ iframeRef: htmlRef, t, act: mk?.act, view, doc: mk?.doc });
+  flip.current = placing.flipped;
   const onHtmlLoad = () => {
     setHtmlReady(true);
+    attachBridge(htmlRef.current);
     slotState.syncLoad(htmlRef.current);
   };
-  const pickHtml = (r, ev) => {
-    const f = htmlRef.current;
-    if (!f) { mk.act.open(newComp(t, r)); return; }
-    const b = f.getBoundingClientRect();
-    const el = elementAt(f, ev ? ev.clientX : b.left + b.width / 2, ev ? ev.clientY : b.top + b.height / 2);
-    if (!el) {
-      const slotCtx = slotContextForRegion(f, r);
-      mk.act.open(newComp(t, r, { about: { ...t.about, ...slotCtx }, crop: cropLive(f, null, r).catch(() => null) }));
-      return;
-    }
-    const info = describe(f, el);
-    const slotCtx = slotContextForElement(f, el);
-    mk.act.open(newComp(t, info.about.region, {
-      element: info.about.element,
-      about: { ...t.about, ...slotCtx },
-      crop: cropLive(f, el, info.about.region).catch(() => null),
-    }));
-  };
-  const drawHtml = (r) => {
-    const f = htmlRef.current;
-    const slotCtx = f ? slotContextForRegion(f, r) : {};
-    mk.act.open(newComp(t, r, {
-      about: { ...t.about, ...slotCtx },
-      ...(f ? { crop: cropLive(f, null, r).catch(() => null) } : {}),
-    }));
-  };
-  const hoverHtml = (e) => {
-    const f = htmlRef.current;
-    if (!f) return null;
-    const el = elementAt(f, e.clientX, e.clientY);
-    return el ? regionOf(el) : null;
-  };
-  const wheelHtml = (e) => { if (htmlRef.current) scrollAt(htmlRef.current, e.clientX, e.clientY, e.deltaX, e.deltaY); };
 
   return (
     <>
@@ -287,50 +279,103 @@ function FrameStage({ g, d, frame, view, set, caption, mk, varCtrl }) {
               {t && loaded && (
                 <MarkLayer
                   t={t} box={box} canvas={{ w: cw, h: ch }} view={view} act={mk.act} draft={mk.draft}
-                  notes={marksOn(mk.doc, t, null, isHtml ? slotState.activeMap : null, isHtml ? fulfilled : null)}
+                  notes={marksOn(mk.doc, t, null, isHtml ? slotState.activeMap : null, isHtml ? fulfilled : null, isHtml ? (ab, strict) => placeNow(htmlRef.current, ab, strict) : null)}
                   parts={parts}
-                  onPoint={isHtml ? pickHtml : (r) => mk.act.open(newComp(t, r))}
-                  onBox={isHtml ? drawHtml : (r) => mk.act.open(newComp(t, r))}
-                  onHover={isHtml ? hoverHtml : undefined}
-                  onWheel={isHtml ? wheelHtml : undefined}
+                  onPoint={isHtml ? placing.pick : (r) => mk.act.open(newComp(t, r))}
+                  onBox={isHtml ? placing.draw : (r) => mk.act.open(newComp(t, r))}
+                  onHover={isHtml ? placing.hover : undefined}
+                  onWheel={isHtml ? placing.wheel : undefined}
                 />
               )}
-              {isHtml && loaded && slotState.mounted.length > 0 && (
-                <SlotLayer
-                  slots={slotState.slots}
-                  box={{ x: 0, y: 0, w: bw, h: bh }}
-                  hoveredSlot={slotState.hoveredSlot}
-                  focusedSlot={slotState.focusedSlot}
-                  onHoverPill={slotState.setPillHover}
-                  onFocusSlot={slotState.setFocusedSlot}
-                  onStep={slotState.stepSlot}
-                  justReady={varCtrl?.justReady}
-                />
-              )}
+              {isHtml && loaded && d && <AgentLayer g={g} d={d} spots={spots} view={view} set={set} />}
+              {isHtml && loaded && <SlotOutline state={slotState} justReady={varCtrl?.justReady} />}
             </div>
           </div>
         )}
       </div>
-      <div className="cap">
-        <span className="cap-t">{caption}</span>
-        {isHtml && slotState.mounted.length > 0 && (
-          <span className="var-hint" data-testid="var-hint" title="Hover a highlighted component or press [ / ] to flip variations">
-            <Icon name="k-variations" />
-            {slotState.mounted.length} {slotState.mounted.length === 1 ? 'variation' : 'variations'} · [ / ]
-          </span>
+      <InDock>
+        {isHtml && (slotState.slots.length > 0 || d?.slots?.length > 0) && (
+          <SlotDock state={slotState} notes={dirNotes(mk?.doc, dirId)} onNote={placing.slotNote} readOnly={mk?.act.readOnly || !t} justReady={varCtrl?.justReady} />
         )}
-        <span className="zm" role="group" aria-label="Frame size">
+        <span className="ctl" role="group" aria-label="Frame size">
           <IconButton icon="zoomout" label={z ? `Zoom out: ${ZOOMS[z - 1].toLowerCase()}` : 'Zoom out'} disabled={z <= 0} onClick={() => set((v) => ({ ...v, zoom: Math.max(0, z - 1) }))} />
           <span className="zl" data-testid="zoom">{ZOOMS[z]}</span>
           <IconButton icon="zoomin" label={z < 2 ? `Zoom in: ${ZOOMS[z + 1].toLowerCase()}` : 'Zoom in'} disabled={z >= 2} onClick={() => set((v) => ({ ...v, zoom: Math.min(2, z + 1) }))} />
         </span>
-      </div>
+        <span className="cap-t">{caption}</span>
+      </InDock>
     </>
   );
 }
 
+const dirNotes = (doc, dirId) => (doc?.notes ?? []).filter((n) => n.about?.direction === dirId && says(n));
+
+// Placing a note on a real document (a live prototype or an HTML frame): a click takes the element
+// under the pointer, a drag draws a box, and a variation's control takes the area it changes.
+function usePlacing({ iframeRef, t, act, view, doc, live = false }) {
+  const f = () => iframeRef.current;
+  const place = (extra = {}) => ({ ...t.about, ...(live ? placeOf(f()) : {}), ...extra });
+  const crop = (el, r) => cropLive(f(), el, r).catch(() => null);
+  const compFor = (el) => {
+    const { about } = describe(f(), el);
+    const up = around(el);
+    return {
+      region: about.region, element: about.element, about: place(slotContextForElement(f(), el)), crop: crop(el, about.region),
+      wider: up ? () => compFor(up) : null,
+    };
+  };
+  const pick = (r, ev) => {
+    if (!f()) return;
+    const b = f().getBoundingClientRect();
+    const el = elementAt(f(), ev ? ev.clientX : b.left + b.width / 2, ev ? ev.clientY : b.top + b.height / 2);
+    if (el) { const { region, ...rest } = compFor(el); act.open(newComp(t, region, rest)); }
+    else act.open(newComp(t, r, { about: place(slotContextForRegion(f(), r)), crop: crop(null, r) }));
+  };
+  const draw = (r) => {
+    const hold = holdOn(f(), r);
+    act.open(newComp(t, r, { about: place({ ...slotContextForRegion(f(), r), ...(hold ? { hold } : {}) }), crop: crop(null, r) }));
+  };
+  // A note on what varies: on the option showing, or on all of them.
+  const scopesOf = (s) => {
+    const about = (all) => place({ ...slotAboutFields(s, all), slot_area: true });
+    return [{ id: 'one', label: s.options[s.index].label, about: about(false) }, { id: 'all', label: `All ${s.options.length}`, about: about(true) }];
+  };
+  const slotNote = (s) => {
+    const scopes = scopesOf(s);
+    act.open(newComp(t, s.region, { about: scopes[0].about, crop: crop(null, s.region), scopes }));
+  };
+  // Flipping with a note open: a note on that area follows to the option now showing, a note on
+  // something inside it is saved, a note on all of them stays.
+  const flipped = (s) => {
+    const a = view.comp?.about;
+    if (!a || a.slot !== s.id || a.slot_scope === 'all' || a.variant === s.active) return;
+    if (a.slot_area && s.region && !view.comp.noteId) act.patchComp({ about: place({ ...slotAboutFields(s, false), slot_area: true }), region: s.region, scopes: scopesOf(s) }); else act.commit();
+  };
+  const hover = (e) => { const el = f() && elementAt(f(), e.clientX, e.clientY); return el ? { ...regionOf(el), label: labelFor(el) } : null; };
+  const wheel = (e) => { if (f()) scrollAt(f(), e.clientX, e.clientY, e.deltaX, e.deltaY); };
+  return { pick, draw, hover, wheel, slotNote, flipped };
+}
+
+const bringIn = (el) => { if (el) requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest' })); };
+
+function placeOf(iframe) {
+  const screen = screenOf(iframe);
+  return { url: iframe.contentWindow.location.href, ...(screen != null ? { screen } : {}) };
+}
+
+// The nearest box around an element that is visibly bigger than it.
+function around(el) {
+  const r = el.getBoundingClientRect();
+  for (let p = el.parentElement; p && !/^(HTML|BODY)$/.test(p.tagName); p = p.parentElement) {
+    const q = p.getBoundingClientRect();
+    if (q.width > r.width + 4 || q.height > r.height + 4) return p;
+  }
+  return null;
+}
+
 // Captured frames for a scenario or multi-frame sketch; labels wrap to two lines (chair top problem 5).
-function Strip({ d, frames, scn, cur, set, doc }) {
+function Strip({ g, d, frames, scn, cur, set, doc }) {
+  const said = agentNotes(g, d);
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current?.querySelector('[aria-current="true"]');
@@ -344,7 +389,7 @@ function Strip({ d, frames, scn, cur, set, doc }) {
         return (
           <button key={f.id} className="st" aria-current={f.id === cur.id} title={lbl}
             onClick={() => set((v) => showFrame(v, d.id, scn, f.id))}>
-            <span className="st-th"><FrameImage frame={f} fit="cover" />{n > 0 && <span className="cnt">{n}</span>}</span>
+            <span className="st-th"><FrameImage frame={f} fit="cover" /><Counts mine={n} agents={said.filter((a) => onScreen(a, { key: frameKey(d, f) })).length} /></span>
             <span className="lb">{f.key && scn != null && <span className="key">key</span>}{lbl}</span>
           </button>
         );
@@ -376,6 +421,9 @@ function normalizeProfiles(raw) {
 
 // A live prototype, running on the board's own origin. It always looks unlike a captured frame (C6):
 // a "Live" bar under it names the start it ran from, picks another, and restarts (C7).
+// Two screen names made the same way, so that a difference means a different screen.
+const family = (x) => x.replace(/\d+/g, '0').split('-')[0];
+
 function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   const start = currentStart(g, view);
   const k = `${view.card.dir}|${view.card.scn}`;
@@ -387,6 +435,8 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   const screen = view.screens?.[k];
   const stage = useRef(null);
   const { w: W, h: H } = useSize(stage);
+  // Notes open beside it: the design is shown smaller, not squeezed into another layout.
+  const k0 = view.panelCard && W > 0 ? Math.min(1, W / innerWidth) : 1;
   // The screen the prototype says it's on, so its marks show only there (data-contract.md).
   const [now, setNow] = useState(null);
   // Live switchable data profiles (typical / empty / stress) exposed by hardened & F3 prototypes.
@@ -396,17 +446,20 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   const activeProfile = (view.profiles?.[d.id] && profiles.some((p) => p.id === view.profiles[d.id]))
     ? view.profiles[d.id]
     : (profiles.find((p) => p.active)?.id ?? profiles[0]?.id ?? null);
+  const [astray, setAstray] = useState(null); // the screen it opened on, when that isn't the one asked for
+  const flip = useRef(null);
   const slotState = useIframeSlots({
     iframeRef: frame,
     dirId: d.id,
     viewSlots: view.slots?.[d.id],
     onSetSlot: varCtrl?.onSetSlot,
+    onFlip: (next) => flip.current?.(next),
     slotNavRef: varCtrl?.slotNavRef,
     rev,
   });
   const fulfilled = new Set(g?.fulfilledNotes ?? []);
 
-  useEffect(() => { setMissing(false); setNow(null); setProfiles([]); }, [src, run, rev]);
+  useEffect(() => { setMissing(false); setNow(null); setProfiles([]); setAstray(null); }, [src, run, rev]);
   const onLoad = () => {
     const f = frame.current;
     try {
@@ -448,11 +501,16 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
           set((v) => (v.profiles?.[d.id] === resolved ? v : { ...v, profiles: { ...(v.profiles ?? {}), [d.id]: resolved } }));
         }
       }
+      attachBridge(f);
       slotState.syncLoad(f);
       const look = () => setTimeout(() => { setNow(screenOf(f)); slotState.refresh(); }, 30);
       playDemo(f);
       for (const ev of ['click', 'keyup', 'change', 'hashchange']) (ev === 'hashchange' ? f.contentWindow : doc).addEventListener(ev, look, true);
       setNow(screenOf(f));
+      const want = !screen && start ? screenKey(start.hash) : null;
+      setTimeout(() => {
+        try { const got = screenKey(screenOf(f) || f.contentWindow.location.hash); setAstray(want && got && got !== want && family(got) === family(want) ? got : null); } catch { /* gone */ }
+      }, 300);
     } catch { /* not ours to read */ }
   };
   const switchProfile = (id) => {
@@ -485,90 +543,78 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
     if (dm.save) mk.act.saveNow(c); else mk.act.open(c);
   };
   const withPlace = (about, extra = {}) => ({ ...t.about, url: about.url, ...(about.screen != null ? { screen: about.screen } : {}), ...extra });
-  // Comment mode: a click picks the element under the pointer (D2, D37); a drag draws a box.
-  const pick = (r, ev) => {
-    const b = f().getBoundingClientRect();
-    const el = elementAt(f(), ev ? ev.clientX : b.left + b.width / 2, ev ? ev.clientY : b.top + b.height / 2);
-    if (!el) return;
-    const info = describe(f(), el);
-    const slotCtx = slotContextForElement(f(), el);
-    mk.act.open(newComp(t, info.about.region, { element: info.about.element, about: withPlace(info.about, slotCtx), crop: cropLive(f(), el, info.about.region).catch(() => null) }));
-  };
-  const drawn = (r) => {
-    const about = { url: f().contentWindow.location.href, screen: screenOf(f()) };
-    const slotCtx = slotContextForRegion(f(), r);
-    mk.act.open(newComp(t, r, { about: withPlace(about, slotCtx), crop: cropLive(f(), null, r).catch(() => null) }));
-  };
-  const hover = (e) => { const el = elementAt(f(), e.clientX, e.clientY); return el ? regionOf(el) : null; };
-  const wheel = (e) => scrollAt(f(), e.clientX, e.clientY, e.deltaX, e.deltaY);
+  const spots = useAgentSpots({ g, d, iframeRef: frame, view, set, live: true });
+  // The bar names the screen it's on now, not where it was started, once the two differ.
+  const at = view.at?.dir === d.id ? view.at.key : null;
+  const onNow = at && at !== screenKey(start?.hash)
+    ? d.starts.find((s) => screenKey(s.hash) === at)?.caption ?? d.frames.find((f) => frameKey(d, f) === at)?.caption : null;
+  const cur = d.starts.find((s) => screenKey(s.hash) === at && !/;/.test(s.hash)) ?? start;
+  // Asked for one screen and got another: say so, rather than let the name in the bar be wrong.
+  const wanted = !screen && start ? screenKey(start.hash) : null;
+  const elsewhere = at && wanted && at !== wanted && family(at) === family(wanted);
+  const startGroups = [...d.starts.reduce((m, s) => m.set(s.scenario, [...(m.get(s.scenario) ?? []), s]), new Map())];
+  const placing = usePlacing({ iframeRef: frame, t, act: mk.act, view, doc: mk.doc, live: true });
+  flip.current = placing.flipped;
   const picture = (s) => {
     const sg = d.groups.find((x) => x.scn === s.scenario);
-    const fr = sg?.frames.find((x) => x.key) ?? sg?.frames[0];
+    const key = screenKey(s.hash);
+    const fr = sg?.frames.find((x) => frameKey(d, x) === key);
     return fr ? <span className="start-pic"><FrameImage frame={fr} fit="cover" /></span> : <span className="start-pic"><Icon name="play" /></span>;
   };
   return (
     <>
+      {astray && astray === at && <div className="said" data-testid="astray">The prototype can't open at “{start.caption}”, so it started somewhere else.</div>}
       <div className="stage live-stage" data-testid="live-stage" ref={stage} data-comment={view.marking && t && !mk.act.readOnly ? '' : undefined}>
         {missing
           ? <p className="said">This prototype isn't where the gate says ({d.prototype}).</p>
           : (
             <div className="fbox live-box">
-              <iframe ref={frame} key={`${src}#${run}#${rev}`} src={src} title={`${d.name}, live from ${start?.caption ?? 'its start'}`} onLoad={onLoad} data-testid="proto" />
+              <iframe ref={frame} key={`${src}#${run}#${rev}`} src={src} title={`${d.name}, live from ${start?.caption ?? 'its start'}`} onLoad={onLoad} data-testid="proto"
+                style={k0 < 1 ? { width: W / k0, height: H / k0, transform: `scale(${k0})`, transformOrigin: '0 0' } : undefined} />
               {t && W > 0 && (
                 <MarkLayer t={t} box={{ x: 0, y: 0, w: W, h: H }} canvas={{ w: W, h: H }} view={view} act={mk.act} draft={mk.draft}
-                  notes={marksOn(mk.doc, t, now, slotState.activeMap, fulfilled)} onPoint={pick} onBox={drawn} onHover={hover} onWheel={wheel} forceHover={forced} />
+                  notes={marksOn(mk.doc, t, now, slotState.activeMap, fulfilled, (ab, strict) => placeNow(frame.current, ab, strict))}
+                  onPoint={placing.pick} onBox={placing.draw} onHover={placing.hover} onWheel={placing.wheel} forceHover={forced} />
               )}
-              {W > 0 && slotState.mounted.length > 0 && (
-                <SlotLayer
-                  slots={slotState.slots}
-                  box={{ x: 0, y: 0, w: W, h: H }}
-                  hoveredSlot={slotState.hoveredSlot}
-                  focusedSlot={slotState.focusedSlot}
-                  onHoverPill={slotState.setPillHover}
-                  onFocusSlot={slotState.setFocusedSlot}
-                  onStep={slotState.stepSlot}
-                  justReady={varCtrl?.justReady}
-                />
-              )}
+              {W > 0 && <AgentLayer g={g} d={d} spots={spots} view={view} set={set} />}
+              {W > 0 && <SlotOutline state={slotState} justReady={varCtrl?.justReady} />}
             </div>
           )}
       </div>
-      <div className="live-bar">
-        <span className="live-tag"><Icon name="play" />Live</span>
-        <span className="from">from</span>
+      <InDock to="top">
         <Menu onAction={(hash) => set((v) => ({ ...v, starts: { ...v.starts, [k]: hash }, screens: { ...(v.screens ?? {}), [k]: null }, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 } }))}>
-          <MenuTrigger className="start-b" data-testid="start">{start?.caption ?? 'its start'}</MenuTrigger>
+          <MenuTrigger className="wh start-b" data-testid="start" title={`Started from: ${start?.caption ?? 'its start'}. Choose another place to start`}>
+            <span>{onNow ?? (elsewhere ? 'Another screen' : start?.caption ?? 'its start')}</span><Icon name="down" />
+          </MenuTrigger>
           <MenuContent className="starts">
-            {d.starts.map((s) => (
-              <MenuItem key={s.hash} value={s.hash} className="start-item">
-                {picture(s)}
-                <span><b>{s.caption}</b><span className="muted">{g.scenarioName(s.scenario)}</span></span>
-              </MenuItem>
+            {startGroups.map(([scn, list]) => (
+              <MenuGroup key={scn}>
+                <MenuGroupLabel>{g.scenarioShort(scn)}</MenuGroupLabel>
+                {list.map((s) => (
+                  <MenuItem key={s.hash} value={s.hash} className="start-item" aria-current={s === cur ? 'true' : undefined} ref={s === cur ? bringIn : undefined}>
+                    {picture(s)}<span>{s.caption}</span>
+                  </MenuItem>
+                ))}
+              </MenuGroup>
             ))}
           </MenuContent>
         </Menu>
-        <IconButton icon="restart" label="Restart the prototype from here" data-testid="restart"
+        <IconButton icon="restart" label={`Restart from: ${start?.caption ?? 'its start'}`} data-testid="restart"
           onClick={() => set((v) => ({ ...v, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 }, screens: { ...(v.screens ?? {}), [k]: null } }))} />
+        <IconButton icon="external" label="Open the prototype on its own page" render={<a href={src} target="_blank" rel="noreferrer" />} />
+      </InDock>
+      <InDock>
+        {(slotState.slots.length > 0 || d.slots.length > 0) && (
+          <SlotDock state={slotState} notes={dirNotes(mk.doc, d.id)} onNote={placing.slotNote} readOnly={mk.act.readOnly} justReady={varCtrl?.justReady} />
+        )}
         {profiles.length > 1 && (
-          <div className="profile-switch" role="group" aria-label="Sample data profile" data-testid="profile-switch">
-            <span className="from">data</span>
+          <div className="ctl" role="group" aria-label="Sample data" data-testid="profile-switch">
             {profiles.map((pr) => (
-              <button key={pr.id} type="button" className="prof-b" aria-pressed={activeProfile === pr.id} data-profile={pr.id}
-                onClick={() => switchProfile(pr.id)}>
-                {pr.label}
-              </button>
+              <button key={pr.id} type="button" className="prof-b" aria-pressed={activeProfile === pr.id} data-profile={pr.id} onClick={() => switchProfile(pr.id)}>{pr.label}</button>
             ))}
           </div>
         )}
-        {slotState.mounted.length > 0 && (
-          <span className="var-hint" data-testid="var-hint" title="Hover a highlighted component or press [ / ] to flip variations">
-            <Icon name="k-variations" />
-            {slotState.mounted.length} {slotState.mounted.length === 1 ? 'variation' : 'variations'} · [ / ]
-          </span>
-        )}
-        <span className="spacer" />
-        <IconButton icon="external" label="Open the prototype on its own page" render={<a href={src} target="_blank" rel="noreferrer" />}/>
-      </div>
+      </InDock>
     </>
   );
 }
@@ -612,7 +658,7 @@ function PairBody({ g, view, set, state, store, voice }) {
       </div>
       <div className="preason" data-testid="reason">
         {ro ? (reason?.text?.trim() ? <p className="ro-text"><span className="muted">Why:</span> {reason.text}</p> : null) : (
-          <NoteText key={p.id} id={reason?.id ?? `r-${p.id}`} text={reason?.text} store={store} label="Why, if you like" placeholder="Why, if you like"
+          <NoteText key={p.id} id={reason?.id ?? `r-${p.id}`} text={reason?.text} store={store} label="Why, if you like" placeholder="Why, if you like" mic
             patch={{ about: { pair: p.id, side: pick ?? null, reason: true } }} onEmpty={() => reason && store.removeNote(reason.id)} />
         )}
       </div>

@@ -1,5 +1,6 @@
 // Where the owner is on the board: the grid (home), or a fullscreen card over it (D34). Pure
 // functions over a plain object, so the named fixture states can set any of it.
+import { frameKey, screenKey } from './agentNotes.js';
 import { acrossItems, dirById, gridItems, groupOf, keyOf } from './gate.js';
 
 export function initialView(over = {}) {
@@ -20,9 +21,17 @@ export function initialView(over = {}) {
     zoom: 0,           // 0 Fit, 1 Full size, 2 200%
     panelHome: false,  // home opens with the notes panel closed (D43)
     panelCard: false,
+    home: null,        // 'canvas' | 'grid'; null → the canvas where there are flows to follow
+    group: 'scn',      // the canvas's rows: by 'scn' or by 'dir'
+    cf: null,          // the frame moved in on, on the canvas
+    ptab: 'mine',      // whose notes the card's panel shows: 'mine' | 'agents'
+    at: null,          // { dir, key }: the screen the running prototype is on
+    agentHot: null,    // the agent's note pointed at, outlined on the design
+    agentOpen: null,   // the agent's note read in full
     info: false,       // the direction's info popover
     gateInfo: false,   // this round's ask and the catch-up
     marking: false,    // comment mode (D1)
+    alt: false,        // ⌥ held: place one note without entering comment mode
     comp: null,        // the note card open at a mark (model/marks.js)
     sel: null,         // a saved box selected in comment mode: its handles and kinds show
     peek: null,        // read only: the note a number opened
@@ -49,6 +58,8 @@ function clearScreens(screens, ...cards) {
   }
   return next ?? screens;
 }
+
+export const homeOf = (g, v) => v.home ?? (g.kind === 'scenarios' ? 'canvas' : 'grid');
 
 export function open(v, card, back = null) {
   return { ...v, card, back, screens: clearScreens(v.screens, v.card, card), info: false, gateInfo: false };
@@ -155,6 +166,30 @@ export const showFrame = (v, dir, scn, frameId) => ({
   ...(scn != null ? { mode: 'frames' } : {}),
   fpos: { ...v.fpos, [scn != null ? `${dir}|${scn}` : dir]: frameId },
 });
+
+// Moving to another direction, or between the prototype and its frames, keeps the moment: the screen
+// with the same short name. `lost` says there was one to keep and the other side doesn't have it.
+export function momentOf(g, v) {
+  const c = v.card;
+  if (c?.t !== 'item') return null;
+  const d = dirById(g, c.dir);
+  if (effMode(g, v) === 'frames') { const f = currentFrame(g, v); return f ? frameKey(d, f) : null; }
+  return (v.at?.dir === c.dir && v.at.key) || screenKey(currentStart(g, v)?.hash);
+}
+export function sameMoment(g, v, next) {
+  const c = next.card;
+  const key = c?.t === 'item' && c.scn === v.card?.scn ? momentOf(g, v) : null;
+  const gr = key && groupOf(g, c.dir, c.scn);
+  if (!gr) return { view: next };
+  const d = dirById(g, c.dir), k = `${c.dir}|${c.scn}`;
+  if (effMode(g, next) === 'frames') {
+    const f = gr.frames.find((x) => frameKey(d, x) === key);
+    return f ? { view: { ...next, fpos: { ...next.fpos, [k]: f.id } } } : { view: next, lost: c.dir !== v.card.dir };
+  }
+  const s = d.starts.find((x) => screenKey(x.hash) === key && !/;/.test(x.hash));
+  if (s) return { view: { ...next, starts: { ...next.starts, [k]: s.hash } } };
+  return { view: next, lost: c.dir !== v.card.dir && key !== screenKey(currentStart(g, { ...v, starts: {} })?.hash) };
+}
 
 export const filtered = (v) => !!(v.filter.dirs || v.filter.scns);
 

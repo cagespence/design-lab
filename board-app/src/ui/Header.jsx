@@ -2,44 +2,40 @@ import { Button } from '@ui-sdk/react/button';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
-import { counts } from '../data/feedback.js';
+import { homeOf } from '../model/view.js';
 import { countLabel, stageOf, stageWords, when } from '../data/words.js';
 import { Filter } from './Filter.jsx';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
+import { InDock } from './Dock.jsx';
 import { SizeControl } from './SizeControl.jsx';
-import { VariationsAction } from './Slots.jsx';
-import { VoiceControls } from './VoiceBar.jsx';
 
-// One slim bar (B1, D38): what's being designed and the stage in plain words, the round's ask and
-// catch-up on request, the grid's size and filter, the notes, the save status and Submit.
-export function Header({ g, view, set, state, store, list, readOnly, fitTw, voice, varCtrl }) {
-  const c = counts(state.doc);
+// Where you are and what's shown (B1, D38): the lab and its stage, the round's ask on request, the
+// view and its filter, and Submit. The tools are in the dock (Dock.jsx).
+export function Header({ g, view, set, state, store, list, readOnly, fitTw }) {
+  const home = homeOf(g, view);
   return (
     <header className="top">
       <h1 className="top-title">{g.lab} {g.words.noun}</h1>
       {readOnly && <span className="tag" data-kind="readonly"><Icon name="eye" />Read only</span>}
       <GateInfo g={g} view={view} set={set} />
+      {list && <GateMenu g={g} list={list} />}
       <span className="spacer" />
       {g.kind !== 'pairs' && (
-        <SizeControl label="Tile size" target="#ov" value={view.tw ?? fitTw} min={110} max={480}
-          onChange={(tw) => set((v) => ({ ...v, tw }))} />
+        <div className="ctl" role="group" aria-label="View">
+          {[['canvas', 'Canvas'], ['grid', 'Grid']].map(([k, l]) => <button key={k} aria-pressed={home === k} data-testid={`home-${k}`} onClick={() => set((v) => ({ ...v, home: k, cf: null, marking: false }))}>{l}</button>)}
+        </div>
+      )}
+      {g.kind === 'scenarios' && home === 'canvas' && g.dirs.length > 1 && (
+        <div className="ctl" role="group" aria-label="Rows">
+          {[['scn', 'By scenario'], ['dir', 'By direction']].map(([k, l]) => <button key={k} aria-pressed={(view.group ?? 'scn') === k} data-testid={`cv-by-${k}`} onClick={() => set((v) => ({ ...v, group: k }))}>{l}</button>)}
+        </div>
+      )}
+      {g.kind !== 'pairs' && home === 'grid' && (
+        <InDock when={!view.card}><SizeControl label="Tile size" target="#ov" value={view.tw ?? fitTw} min={110} max={480}
+          onChange={(tw) => set((v) => ({ ...v, tw }))} /></InDock>
       )}
       {g.kind !== 'pairs' && <Filter g={g} view={view} set={set} />}
-      {list && <GateMenu g={g} list={list} />}
-      <Tooltip>
-        <TooltipTrigger render={<Button className="count-b" aria-pressed={view.panelHome} data-testid="count"
-          aria-label={`${view.panelHome ? 'Hide' : 'Show'} your notes: ${c.notes} ${c.notes === 1 ? 'note' : 'notes'}${c.answers ? `, ${c.answers} answered` : ''}`}
-          onClick={() => set((v) => ({ ...v, panelHome: !v.panelHome }))} />}>
-          <Icon name="notes" /><span data-count="notes">{c.notes}</span>
-          {c.answers > 0 && <span className="count-q" data-count="answers">· {c.answers} answered</span>}
-          {c.picks > 0 && <span className="count-q" data-count="picks">· {c.picks} picked</span>}
-        </TooltipTrigger>
-        <TooltipContent>{view.panelHome ? 'Hide' : 'Show'} your notes</TooltipContent>
-      </Tooltip>
-      {!readOnly && <VariationsAction g={g} doc={state.doc} varStatus={varCtrl?.status} onRequest={varCtrl?.request} readOnly={readOnly} requesting={varCtrl?.requesting} />}
-      {!readOnly && <VoiceControls voice={voice} />}
-      {!readOnly && <SaveStatus state={state} />}
       {!readOnly && <SubmitControl state={state} store={store} />}
     </header>
   );
@@ -88,7 +84,7 @@ function GateMenu({ g, list }) {
   return (
     <Menu onAction={(id) => { location.href = id === list.live ? '/' : `/?gate=${id}`; }}>
       <Tooltip>
-        <TooltipTrigger render={<MenuTrigger className="ib" aria-label="Every gate" data-testid="gates" />}><Icon name="grid" /></TooltipTrigger>
+        <TooltipTrigger render={<MenuTrigger className="ib" aria-label="Every gate" data-testid="gates" />}><Icon name="gates" /></TooltipTrigger>
         <TooltipContent>Every gate</TooltipContent>
       </Tooltip>
       <MenuContent>

@@ -35,10 +35,20 @@ function findClaude() {
   return r.status === 0 ? r.stdout.trim().split('\n')[0] || null : null;
 }
 
-export function probeVoicePython(workerPath) {
+// Starting Python takes a second or more, so it runs beside the server: a save sent meanwhile isn't held up.
+const runOnce = (cmd, args, timeout) => new Promise((done) => {
+  let stdout = '', stderr = '';
+  const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout });
+  p.stdout.on('data', (d) => { stdout += d; });
+  p.stderr.on('data', (d) => { stderr += d; });
+  p.once('error', (e) => done({ status: null, stdout, stderr: e.message }));
+  p.once('close', (status) => done({ status, stdout, stderr }));
+});
+
+export async function probeVoicePython(workerPath) {
   for (const py of candidatePythons()) {
     if (!existsSync(py)) continue;
-    const r = spawnSync(py, ['-B', workerPath, '--check'], { encoding: 'utf8', timeout: 10000 });
+    const r = await runOnce(py, ['-B', workerPath, '--check'], 10000);
     if (r.status === 0) return { available: true, python: py, error: null };
     try {
       const parsed = JSON.parse(r.stdout.trim().split('\n').pop() ?? '{}');
@@ -81,6 +91,7 @@ export function createVoice({ lab, toolsDir }) {
   const mock = process.env.DESIGN_LAB_VOICE_MOCK === '1';
 
   let probe = null;
+  let probing = null;
   let claudePath = undefined;
   let proc = null;
   let ready = false;
@@ -97,8 +108,14 @@ export function createVoice({ lab, toolsDir }) {
 
   function getProbe() {
     if (mock) return { available: true, python: 'mock', error: null };
-    if (!probe) probe = probeVoicePython(workerPath);
-    return probe;
+    return probe ?? { available: false, python: null, error: null };
+  }
+
+  // Finds the voice Python once. Whatever reads the status or starts talking waits for this.
+  async function prepare() {
+    if (mock || probe) return;
+    probing ??= probeVoicePython(workerPath);
+    probe = await probing;
   }
 
   function getClaude() {
@@ -145,9 +162,7 @@ export function createVoice({ lab, toolsDir }) {
       return;
     }
     if (ev.type === 'flushed') {
-      const waiters = flushWaiters;
-      flushWaiters = [];
-      for (const fn of waiters) fn();
+      flushWaiters.shift()?.(); // one per flush sent, in order: a cut must not end a later stop early
       if (activeGate) broadcast(activeGate, ev);
       return;
     }
@@ -257,8 +272,8 @@ export function createVoice({ lab, toolsDir }) {
     if (!mock && proc && proc.exitCode === null) {
       await new Promise((done) => {
         const timer = setTimeout(done, 8000);
-        flushWaiters.push(() => { clearTimeout(timer); done(); });
-        if (!sendPacket(CMD_FLUSH, 0)) { clearTimeout(timer); done(); }
+        if (sendPacket(CMD_FLUSH, 0)) flushWaiters.push(() => { clearTimeout(timer); done(); });
+        else { clearTimeout(timer); done(); }
       });
     }
     logEvent({ type: 'stop', gate, session: sessionId });
@@ -266,6 +281,13 @@ export function createVoice({ lab, toolsDir }) {
     const ended = sessionId;
     broadcast(gate, { type: 'status', ...status() });
     return { ok: true, session: ended };
+  }
+
+  // End the utterance being spoken, so the words after this are transcribed (and placed) on their own.
+  function cut(gate) {
+    if (!recording || activeGate !== gate) return { ok: false };
+    if (sendPacket(CMD_FLUSH, 0)) flushWaiters.push(() => {});
+    return { ok: true };
   }
 
   function recordClientLog(gate, entry) {
@@ -340,6 +362,7 @@ export function createVoice({ lab, toolsDir }) {
         about: n.about ?? {},
         kind: n.kind ?? null,
         text: n.text ?? '',
+        ...(n.voice?.trail?.length ? { trail: n.voice.trail } : {}),
         written_at: n.written_at ?? null,
       })),
     };
@@ -408,5 +431,7 @@ export function createVoice({ lab, toolsDir }) {
     }
   }
 
-  return { status, start, feedAudio, stop, recordClientLog, subscribe, injectMock, clean, shutdown };
+  return {
+    prepare, status, start, feedAudio, cut, stop, recordClientLog, subscribe, injectMock, clean, shutdown,
+  };
 }

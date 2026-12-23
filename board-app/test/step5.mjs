@@ -41,6 +41,7 @@ const server = spawn('node', [SERVER, '--lab', lab, '--port', String(PORT)], { s
 await new Promise((ok) => server.stdout.once('data', ok));
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
@@ -146,7 +147,6 @@ try {
     await at('#s03-thread');
     assert(await page.locator('.partr').count() > 0, 'part regions');
     await T('part-tag').first().click();
-    assert(await T('comment').getAttribute('aria-pressed') === 'true', 'comment mode on');
     assert(await T('notecard').count() > 0, 'note card open');
   });
   await check('B3 edge-nogate: says nothing waits and links to the last gate', async () => {

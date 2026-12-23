@@ -124,8 +124,9 @@ optional), `gate-3a-visual` (optional), `gate-3` (final hi-fi).
    and D31 level (1–7).
    - Domain facts & changed assumptions → update `brief/frame.md` Changes table + rewrite brief in
      place ("Late context" below).
-   - Decisions & answers → add numbered entries to `brief/decisions.md` (`"decide"` = orchestrator
-     makes the call and notes `(orchestrator's call)`; `"both"` = add to `stages/gates/<gateId>.axes.json`
+   - Decisions & answers → add numbered entries to `brief/decisions.md` (a question left blank,
+     or "you decide" in the owner's words = orchestrator makes the call and notes
+     `(orchestrator's call)`; "explore both" in their words = add to `stages/gates/<gateId>.axes.json`
      so `build-sculpt` wires it as a live variation slot!).
    - Lower-level notes (e.g., wording or visual polish noted during F0/sculpt) → park in
      `stages/gates/parked.md` under their D31 level so Phase 4 (`polish-F3`) applies them.

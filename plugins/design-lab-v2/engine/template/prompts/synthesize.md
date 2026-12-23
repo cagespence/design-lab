@@ -81,7 +81,7 @@ how many standout directions to highlight).
    what gets built next (including product tensions lifted silently from `craft-fixed.md`
    `level_up` items or verified unresolved `screen-gate.md` splits). Do not re-ask anything
    already settled in `brief/decisions.md`. Phrase each question so the owner can answer in a few
-   words, pick "you decide", or pick "explore both", and list the affected `directions` (empty
+   words, or leave it blank for the lab to decide, and list the affected `directions` (empty
    array `[]` when it affects all of them).
 
 ## Write `REVIEW_DIR/synthesis.md`

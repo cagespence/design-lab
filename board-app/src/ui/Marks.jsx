@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { Textarea } from '@ui-sdk/react/textarea';
-import { compTitle, dragRegion, isBox, KIND_ORDER, KINDS, placeBeside, says } from '../model/marks.js';
+import { compSub, compTitle, dragRegion, isBox, KIND_ORDER, KINDS, placeBeside, says } from '../model/marks.js';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
+import { useMeter, useVoiceControl } from '../voice/context.js';
+import { MicButton } from './VoiceBar.jsx';
 
 const pct = (r) => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
 const HANDLES = ['nw', 'ne', 'sw', 'se'];
@@ -23,8 +25,10 @@ export function MarkLayer({ t, box, canvas, view, act, notes, parts = [], onPoin
   const [drawing, setDrawing] = useState(null);
   const [moving, setMoving] = useState(null);
   const [hover, setHover] = useState(forceHover ?? null);
+  const [fan, setFan] = useState(null); // the corner whose notes are all shown
   useEffect(() => { if (forceHover) setHover(forceHover); }, [forceHover]);
-  const marking = view.marking && !act.readOnly;
+  // Comment mode, or ⌥ held: a click now places a note instead of using the design.
+  const marking = (view.marking || view.alt) && !act.readOnly;
   const comp = view.comp?.tkey === t.key ? view.comp : null;
   useEffect(() => { if (!marking) setHover(null); }, [marking]);
 
@@ -33,7 +37,7 @@ export function MarkLayer({ t, box, canvas, view, act, notes, parts = [], onPoin
 
   function down(e) {
     if (e.button !== 0 || !marking) return;
-    if (e.target.closest('.kinds, .pin, .ptag, .notecard, .slot-pill')) return;
+    if (e.target.closest('.kinds, .pin, .ptag, .notecard')) return;
     const hnd = e.target.closest('[data-h]');
     const bm = e.target.closest('.boxm');
     const p0 = frac(e);
@@ -94,6 +98,10 @@ export function MarkLayer({ t, box, canvas, view, act, notes, parts = [], onPoin
     const kind = editing ? comp.kind : n.kind ?? 'note';
     return { n, region, kind, editing };
   });
+  const corners = new Map();
+  for (const x of shown) { const k = `${Math.round(x.region.x * 120)}|${Math.round(x.region.y * 80)}`; x.k = k; x.nth = corners.get(k) ?? 0; corners.set(k, x.nth + 1); }
+  // More than three on one thing fold into two and a count, which opens the rest.
+  const folded = (x) => corners.get(x.k) > 3 && fan !== x.k && x.nth > 1 && !x.editing && view.flash !== x.n.id && view.sel !== x.n.id;
 
   return (
     <div className="marks" ref={ref} data-marking={marking ? '' : undefined} onPointerDown={down} onPointerMove={hovering}
@@ -105,17 +113,24 @@ export function MarkLayer({ t, box, canvas, view, act, notes, parts = [], onPoin
             onClick={() => act.part(t, p)}>{p.name}</button>
         </div>
       ))}
-      {shown.map(({ n, region, kind, editing }) => {
+      {shown.map((x) => {
+        const { n, region, kind, editing, nth } = x;
+        const fold = folded(x);
+        if (fold && nth > 2) return null;
+        const over = nth ? { marginLeft: `${nth * 1.625}rem` } : undefined;
         const label = `Note ${n.number}${isBox(region) && kind !== 'note' ? `, ${KINDS[kind].label.toLowerCase()}` : ''}: ${n.text ? n.text.slice(0, 80) : 'no words'}`;
         const flash = view.flash === n.id ? ' flash' : '';
-        const pin = <button className={`pin${isBox(region) ? '' : ' pt'}${flash}`} data-nid={n.id} data-testid="pin" aria-label={label} title={label}
-          style={isBox(region) ? undefined : { left: `${region.x * 100}%`, top: `${region.y * 100}%` }}
+        const more = corners.get(x.k) - 2;
+        const pin = fold ? <button className="pin more" data-testid="pin-more" aria-label={`${more} more notes here`} title={`${more} more notes here`} onClick={() => setFan(x.k)}
+          style={isBox(region) ? undefined : { position: 'absolute', translate: '0 -100%', left: `${region.x * 100}%`, top: `${region.y * 100}%`, ...over }}>+{more}</button>
+          : <button className={`pin${isBox(region) ? '' : ' pt'}${flash}`} data-nid={n.id} data-testid="pin" aria-label={label} title={label}
+          style={isBox(region) ? undefined : { left: `${region.x * 100}%`, top: `${region.y * 100}%`, ...over }}
           onClick={() => act.edit(t, n)}>{n.number}</button>;
         if (!isBox(region)) return <span key={n.id}>{pin}</span>;
         const sel = view.sel === n.id && marking && !editing;
         return (
           <div key={n.id} className={`boxm${sel || editing ? ' sel' : ''}${flash}`} data-kind={kind} data-nid={n.id} data-testid="box" style={pct(region)}>
-            <span className="tag">{pin}{kind !== 'note' && <span className="kic" title={KINDS[kind].label}><Icon name={`k-${kind}`} /></span>}</span>
+            <span className="tag" style={over}>{pin}{kind !== 'note' && <span className="kic" title={KINDS[kind].label}><Icon name={`k-${kind}`} /></span>}</span>
             {sel && <Kinds value={kind} onPick={(k) => act.setKind(t, n.id, k)} />}
             {(sel || (editing && marking)) && HANDLES.map((h) => <span key={h} className="hnd" data-h={h} data-nid={n.id} aria-hidden="true" />)}
           </div>
@@ -127,8 +142,8 @@ export function MarkLayer({ t, box, canvas, view, act, notes, parts = [], onPoin
           </div>
         : <span className="pin pt drawing" style={{ left: `${comp.region.x * 100}%`, top: `${comp.region.y * 100}%` }} />)}
       {drawing && <div className="boxm drawing" style={pct(drawing)} />}
-      {hover && <div className="hov" style={pct(hover)} data-testid="hover" />}
-      {comp && <NoteCard comp={comp} note={comp.noteId ? notes.find((n) => n.id === comp.noteId) : null} box={box} canvas={canvas} act={act}
+      {hover && <div className="hov" style={pct(hover)} data-testid="hover">{hover.label && <span className="hov-l" data-under={hover.y < 0.05 ? '' : undefined}>{hover.label}</span>}</div>}
+      {comp && <NoteCard key={comp.cid} t={t} comp={comp} note={comp.noteId ? notes.find((n) => n.id === comp.noteId) : null} box={box} canvas={canvas} act={act}
         partName={t.dir?.parts?.find((p) => p.id === comp.part)?.name} draft={draft} />}
       {view.peek && <Peek n={notes.find((n) => n.id === view.peek)} box={box} canvas={canvas} act={act} />}
     </div>
@@ -138,7 +153,7 @@ export function MarkLayer({ t, box, canvas, view, act, notes, parts = [], onPoin
 // The four kinds, one click each (D4, D26).
 export function Kinds({ value, onPick, inCard }) {
   return (
-    <span className={`kinds${inCard ? ' in-card' : ''}`} role="group" aria-label="What should happen here" data-testid="kinds">
+    <span className={`ctl kinds${inCard ? ' wide' : ''}`} role="group" aria-label="What should happen here" data-testid="kinds">
       {KIND_ORDER.map((k) => (
         <Button key={k} className="kb" data-k={k} aria-pressed={value === k} title={KINDS[k].label}
           onPointerDown={(e) => e.stopPropagation()} onClick={() => onPick(k)}>
@@ -151,8 +166,10 @@ export function Kinds({ value, onPick, inCard }) {
 
 // The note opens as a small card at the mark: a title, the box's kind, a compact field with its
 // save beside it (D6, D37). Enter saves; Escape keeps the words and closes.
-function NoteCard({ comp, note, box, canvas, act, partName, draft }) {
+function NoteCard({ t, comp, note, box, canvas, act, partName, draft }) {
   const [text, setText] = useState(comp.text ?? '');
+  const voice = useVoiceControl();
+  const m = useMeter(voice);
   const card = useRef(null);
   const field = () => card.current?.querySelector('textarea');
   useEffect(() => {
@@ -165,15 +182,20 @@ function NoteCard({ comp, note, box, canvas, act, partName, draft }) {
   useEffect(() => {
     if (comp.text != null) {
       setText(comp.text);
-      draft.current = { cid: comp.cid, text: comp.text };
+      draft.current = { ...draft.current, cid: comp.cid, text: comp.text };
     }
   }, [comp.text]);
   const isbox = isBox(comp.region);
-  const can = says({ ...comp, text });
+  const listening = !!voice?.recording;
+  // Words still being written down count: the note is saved now and they land on it.
+  const can = says({ ...comp, text }) || (listening && !!m?.busy);
   const title = compTitle(comp, note, partName);
-  const W = 352, H = isbox ? 150 : 112;
-  const at = placeBeside(box, comp.region, canvas.w, canvas.h, W, H);
-  const change = (v) => { setText(v); draft.current = { cid: comp.cid, text: v }; };
+  const sub = compSub(comp, note, partName);
+  const [size, setSize] = useState(null); // as drawn, padding and all
+  useLayoutEffect(() => { const e = card.current; if (e && (e.offsetWidth !== size?.w || e.offsetHeight !== size?.h)) setSize({ w: e.offsetWidth, h: e.offsetHeight }); });
+  const W = 352, H = size?.h ?? (isbox ? 164 : 120);
+  const at = placeBeside(box, comp.region, canvas.w, canvas.h, size?.w ?? W, H);
+  const change = (v) => { setText(v); draft.current = { cid: comp.cid, text: v, typed: true }; };
   const onKey = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (can) act.commit(); return; }
     if (e.key === 'Escape') { e.preventDefault(); act.commit(); return; }
@@ -188,7 +210,7 @@ function NoteCard({ comp, note, box, canvas, act, partName, draft }) {
     }
   };
   return (
-    <div className="notecard" ref={card} role="dialog" aria-label={title} data-testid="notecard"
+    <div className="notecard" ref={card} role="dialog" aria-label={title} data-testid="notecard" data-listening={listening ? '' : undefined}
       style={{ left: at.x - box.x, top: at.y - box.y, width: W }} onPointerDown={(e) => e.stopPropagation()}>
       <div className="nc-hd">
         <span className="nc-t" title={title}>{title}</span>
@@ -196,12 +218,25 @@ function NoteCard({ comp, note, box, canvas, act, partName, draft }) {
         {note && <IconButton icon="trash" label="Delete this note" onClick={() => act.removeComp()} data-testid="note-delete" />}
         <IconButton icon="close" label={note ? 'Close' : 'Discard this note'} onClick={() => act.cancel()} data-testid="note-close" />
       </div>
-      {comp.element && <div className="nc-sub" title={comp.element.label} data-testid="note-element">{comp.element.label}</div>}
+      {sub && (
+        <div className="nc-sub" data-testid="note-element"><span title={sub}>{sub}</span>
+          {!note && comp.wider && <IconButton icon="wider" className="ib sm" label="Choose what's around it" data-testid="note-wider" onClick={() => { const w = comp.wider(); if (w) act.patchComp(w); field()?.focus({ preventScroll: true }); }} />}
+        </div>
+      )}
+      {comp.scopes && (
+        <div className="ctl wide" role="group" aria-label="What this note is about" data-testid="note-scope">
+          {comp.scopes.map((s) => (
+            <button key={s.id} type="button" aria-pressed={(comp.about.slot_scope ?? 'one') === s.id} data-scope={s.id}
+              onClick={() => { if ((comp.about.slot_scope ?? 'one') !== s.id) act.scope(s); field()?.focus({ preventScroll: true }); }}>{s.label}</button>
+          ))}
+        </div>
+      )}
       {isbox && <Kinds value={comp.kind} inCard onPick={(k) => { act.patchComp({ kind: k }); field()?.focus({ preventScroll: true }); }} />}
       <div className="nc-row">
         <Textarea autoResize rows={1} value={text} aria-label="Your note" data-testid="note-text"
-          placeholder={isbox && comp.kind !== 'note' ? 'Words, if you like' : 'Your note'}
+          placeholder={listening ? 'Listening…' : isbox && comp.kind !== 'note' ? 'Words, if you like' : 'Your note'}
           onChange={(e) => change(e.target.value)} onKeyDown={onKey} />
+        <MicButton focus={() => field()?.focus({ preventScroll: true })} testid="note-mic" />
         <Button data-variant="solid" disabled={!can} onClick={() => act.commit()} title="Save (Enter)" data-testid="note-save">Save</Button>
       </div>
     </div>

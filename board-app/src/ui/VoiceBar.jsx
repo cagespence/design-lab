@@ -1,83 +1,107 @@
+import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@ui-sdk/react/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
+import { useMeter, useVoiceControl } from '../voice/context.js';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
 
-// Talk toggle + explicit Clean up button for Header and Card bars.
-export function VoiceControls({ voice, prefix = '' }) {
+// Talk: on, words go to a running note on the screen in view until something is placed.
+export function TalkButton({ prefix = '' }) {
+  const voice = useVoiceControl();
   if (!voice?.available) return null;
-  const tid = (name) => (prefix ? `${prefix}-${name}` : name);
-  const showClean = !voice.recording && voice.cleanableCount > 0 && voice.claude;
+  const live = voice.recording && !voice.once;
   return (
-    <>
-      <Button
-        className="talkb"
-        aria-pressed={voice.recording}
-        aria-label={voice.recording ? 'Stop talking' : 'Talk: point and narrate notes'}
-        data-testid={tid('talk')}
-        onClick={() => voice.toggle()}
-        title={voice.recording ? 'Stop voice review' : 'Talk: point at anything and speak your notes'}
-      >
-        {voice.recording ? <span className="vdot" aria-hidden="true" /> : <Icon name="mic" />}
-        <span>{voice.recording ? 'Stop' : 'Talk'}</span>
-      </Button>
-      {showClean && (
-        <Button
-          className="cleanb"
-          disabled={voice.cleaning}
-          data-testid={tid('voice-clean')}
-          onClick={() => voice.clean()}
-          title="Merge pause splits, fix misheard UI terms, and tidy untouched voice notes"
-        >
-          <Icon name="sparkle" />
-          <span>{voice.cleaning ? 'Cleaning…' : `Clean up (${voice.cleanableCount})`}</span>
-        </Button>
-      )}
-    </>
+    <Tooltip>
+      <TooltipTrigger render={<Button className="dk talkb" aria-pressed={live} aria-label={live ? 'Stop talking' : 'Talk'} data-testid={prefix ? `${prefix}-talk` : 'talk'}
+        onClick={() => (voice.once ? voice.stop() : voice.toggle())} />}>
+        {live ? <span className="vdot" aria-hidden="true" /> : <Icon name="mic" />}
+        <span className="dk-w">{live ? 'Stop' : 'Talk'}</span>
+      </TooltipTrigger>
+      <TooltipContent>{live ? 'Stop talking' : 'Talk while you look around, or hold ⌥ and click to talk about one thing'}<kbd>T</kbd></TooltipContent>
+    </Tooltip>
   );
 }
 
-// Floating live status pill + subtle non-blocking hover highlight while talking.
-export function VoiceOverlay({ voice, marking }) {
+// Fix mishearings and fillers in the voice notes nobody has edited. It sits with the notes it changes.
+export function CleanButton({ prefix = '' }) {
+  const voice = useVoiceControl();
+  if (!voice?.available || !voice.claude || voice.recording || !voice.cleanableCount) return null;
+  return (
+    <Button className="cleanb" disabled={voice.cleaning} data-testid={prefix ? `${prefix}-voice-clean` : 'voice-clean'} onClick={() => voice.clean()}
+      title="Fix misheard words, drop the ums and join split thoughts in your voice notes">
+      <Icon name="sparkle" /><span>{voice.cleaning ? 'Cleaning…' : `Clean up ${voice.cleanableCount}`}</span>
+    </Button>
+  );
+}
+
+// Speak into one note or field: listens until it's saved or left. `focus` puts the caret there first.
+// `here`: the words are going into this one, so only its mic is lit.
+export function MicButton({ focus, testid, here = true }) {
+  const voice = useVoiceControl();
+  if (!voice?.available) return null;
+  const lit = voice.recording && here;
+  return (
+    <IconButton icon="mic" className="ib micb" label={lit ? 'Listening' : 'Speak this note'} aria-pressed={lit} data-testid={testid}
+      onPointerDown={(e) => e.preventDefault()}
+      onClick={() => { focus?.(); if (voice.recording) { if (voice.once) voice.stop(); } else voice.start({ once: true }); }} />
+  );
+}
+
+export function Meter() {
+  const m = useMeter(useVoiceControl());
+  return (
+    <span className="vmeter" aria-hidden="true" data-hot={m?.speaking ? '' : undefined}>
+      {[1, 2, 3, 4, 5].map((i) => <span key={i} className={i <= (m?.level ?? 0) ? 'on' : ''} />)}
+    </span>
+  );
+}
+
+// Room in the dock for the voice status, so it never covers the design.
+export function VoiceSlot({ on = true }) {
+  const voice = useVoiceControl();
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!on || !voice) return undefined;
+    voice.setSlot(ref.current);
+    return () => voice.setSlot((s) => (s === ref.current ? null : s));
+  }, [on, !!voice]);
+  return <span className="voice-slot" ref={ref} />;
+}
+
+// What it heard, and where the words are going.
+export function VoiceStatus() {
+  const voice = useVoiceControl();
+  const m = useMeter(voice);
   if (!voice) return null;
-  const bars = Math.round((voice.level / 100) * 5);
+  if (!voice.recording) {
+    if (!voice.error) return null;
+    return (
+      <div className="voice-pill voice-err" role="alert" data-testid="voice-error">
+        <span className="vmsg">{voice.error}</span>
+        <IconButton icon="close" label="Dismiss" onClick={() => voice.dismissError()} />
+      </div>
+    );
+  }
+  const { dest } = voice;
+  const pill = (
+    <div className={`voice-pill${voice.slot ? ' docked' : ''}`} role="status" data-voice-ui="" data-to={dest?.kind} data-testid="voice-pill">
+      <span className="vdot" aria-hidden="true" />
+      <Meter />
+      {voice.loading && !voice.ready ? <span className="vmsg">Getting ready, keep talking…</span> : (
+        <>
+          {dest && <span className="vtarget" title={dest.title} data-testid="voice-target">{dest.kind === 'pin' && <Icon name="pin" />}{dest.label}</span>}
+        </>
+      )}
+      {!voice.slot && <Button className="vstop" onClick={() => voice.stop()} data-testid="voice-stop">Stop</Button>}
+    </div>
+  );
+  // Words going to an open note show up in it; the rest are captioned over the foot of the design.
+  const words = dest?.kind === 'view' && m.line;
   return (
     <>
-      {voice.recording && !marking && voice.targetRect && (
-        <div
-          className="voice-hov"
-          data-testid="voice-hover"
-          style={{
-            left: voice.targetRect.left,
-            top: voice.targetRect.top,
-            width: voice.targetRect.width,
-            height: voice.targetRect.height,
-          }}
-        />
-      )}
-      {voice.recording && (
-        <div className="voice-pill" role="status" data-voice-ui="" data-testid="voice-pill">
-          <span className={`vdot${voice.speaking ? ' hot' : ''}`} aria-hidden="true" />
-          <span className="vmeter" aria-hidden="true">
-            {[0, 1, 2, 3, 4].map((i) => <span key={i} className={i < bars ? 'on' : ''} />)}
-          </span>
-          {voice.loading && !voice.ready
-            ? <span className="vmsg">Loading Whisper (speech is queued)…</span>
-            : (
-              <>
-                {voice.targetLabel && <span className="vtarget" title={voice.targetLabel} data-testid="voice-target">◆ {voice.targetLabel}</span>}
-                {voice.lastLine && <span className="vline" title={voice.lastLine} data-testid="voice-last">› {voice.lastLine}</span>}
-                {!voice.lastLine && !voice.targetLabel && <span className="vmsg">Listening…</span>}
-              </>
-            )}
-          <Button className="vstop" onClick={() => voice.stop()} data-testid="voice-stop">Stop</Button>
-        </div>
-      )}
-      {!voice.recording && voice.error && (
-        <div className="voice-pill voice-err" role="alert" data-voice-ui="" data-testid="voice-error">
-          <span className="vmsg">{voice.error}</span>
-          <IconButton icon="close" label="Dismiss voice error" onClick={() => voice.dismissError()} />
-        </div>
-      )}
+      {voice.slot ? createPortal(pill, voice.slot) : pill}
+      {words && <p key={m.line} className="vcap" data-testid="voice-last">{m.line}</p>}
     </>
   );
 }

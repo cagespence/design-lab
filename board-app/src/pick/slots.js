@@ -144,9 +144,11 @@ export function changedVariantsMap(slots) {
   return Object.keys(out).length ? out : null;
 }
 
-function slotAboutFields(slot) {
+// `all`: about what varies, whichever option is showing.
+export function slotAboutFields(slot, all = false) {
   if (!slot) return {};
   const opt = slot.options[slot.index];
+  if (all) return { slot: slot.id, slot_label: slot.label, slot_scope: 'all', variant_total: slot.options.length };
   return {
     slot: slot.id,
     slot_label: slot.label,

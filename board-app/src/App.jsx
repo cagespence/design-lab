@@ -6,17 +6,21 @@ import { stageOf, stageWords, tabTitle, when } from './data/words.js';
 import { makeActions } from './marking.js';
 import { buildGate } from './model/gate.js';
 import { newComp, targetOf } from './model/marks.js';
-import { close, initialView, step } from './model/view.js';
+import { close, homeOf, initialView, step } from './model/view.js';
 import { stateFromHash } from './states/fixture.js';
 import { Banners } from './ui/Banners.jsx';
+import { Canvas } from './ui/Canvas.jsx';
 import { Card } from './ui/Card.jsx';
+import { Dock, DockContext } from './ui/Dock.jsx';
 import { Grid } from './ui/Grid.jsx';
 import { Header } from './ui/Header.jsx';
 import { CardPanel, HomePanel } from './ui/NotesPanel.jsx';
 import { Toast } from './ui/Toast.jsx';
-import { VoiceOverlay } from './ui/VoiceBar.jsx';
+import { VoiceStatus } from './ui/VoiceBar.jsx';
+import { onBridge } from './pick/bridge.js';
 import { nextNoteId } from './data/feedback.js';
 import { PickCheck } from './ui/PickCheck.jsx';
+import { VoiceContext } from './voice/context.js';
 import { useVoice } from './voice/useVoice.js';
 
 const params = new URLSearchParams(location.search);
@@ -71,7 +75,7 @@ export function App() {
         const allSlots = (nextGate.items ?? []).flatMap((it) => it.slots ?? []);
         const labels = [...new Set(allSlots.map((s) => s.label || s.id))].slice(0, 3);
         const msg = labels.length
-          ? `Variations ready (${labels.join(', ')}) — hover or press [ / ] to flip.`
+          ? `Variations ready (${labels.join(', ')}) — flip them under the design.`
           : 'Gate updated with new variations.';
         setLiveRefresh({ rev: nextRev, message: msg });
       }
@@ -88,15 +92,23 @@ export function App() {
 }
 
 function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus, liveRefresh }) {
-  const [view, set] = useState(() => initialView(demo?.view ?? {}));
+  const [view, set] = useState(() => initialView({ home: demo ? 'grid' : savedHome(), ...(demo?.view ?? placeBefore(g)) }));
+  useEffect(() => { if (!demo) keepPlace(g, view); }, [view.card, view.back, view.cf, view.mode, view.fpos, view.starts, view.panelCard, view.ptab, view.group]);
+  const home = g.kind === 'pairs' ? 'grid' : homeOf(g, view);
+  useEffect(() => { if (!demo && view.home) try { localStorage.setItem('gate-board:home', view.home); } catch { /* private mode */ } }, [view.home]);
   const [requestingVars, setRequestingVars] = useState(false);
   const [justReady, setJustReady] = useState(false);
   const fitTw = useFitWidth(g, view.panelHome);
+  // Where each view puts its own controls: in the dock, and at the end of the card's top bar.
+  const [mid, setMid] = useState(null);
+  const [top, setTop] = useState(null);
+  const rooms = useMemo(() => ({ mid, top }), [mid, top]);
   const draft = useRef(null);
   const slotNavRef = useRef(null);
   const syncedVariants = useRef(false);
-  const act = makeActions({ view, set, state, store, draft });
-  const voice = useVoice({ g, view, set, state, store, readOnly, demo, act, draft });
+  const pins = useRef(new Map());
+  const act = makeActions({ view, set, state, store, draft, pins });
+  const voice = useVoice({ g, view, set, state, store, readOnly, demo, act, draft, pins });
 
   // Hydrate saved active variants from feedback.json once loaded so reloads keep your flipped slots.
   useEffect(() => {
@@ -186,14 +198,14 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
       if (e.key === 'Escape') {
         if (document.querySelector('[data-slot="popover-content"][data-open], [data-slot="menu-content"][data-open]')) return;
         if (typing) { t.blur(); return; }
-        // …then the peek, the note card (keeping its words), a selected box, comment mode, the card.
-        if (!view.gateInfo && !view.info && !view.peek && view.comp) { act.commit(); return; }
-        set((v) => (v.gateInfo ? { ...v, gateInfo: false } : v.info ? { ...v, info: false } : v.peek ? { ...v, peek: null }
-          : v.sel ? { ...v, sel: null } : v.marking ? { ...v, marking: false } : v.card ? close(v) : v));
+        escape();
       } else if (!typing && view.card && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.metaKey && !e.altKey && !e.ctrlKey) {
         if (t instanceof HTMLElement && t.closest('[data-slot="slider"], [data-slot="segmented-control"], [role="menu"]')) return;
         e.preventDefault();
         set((v) => step(g, v, e.key === 'ArrowRight' ? 1 : -1));
+      } else if (!typing && !readOnly && !e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && /^[ctn]$/i.test(e.key) && !(t instanceof HTMLElement && t.closest('[role="menu"], [data-slot="popover-content"]'))) {
+        quick(e.key.toLowerCase());
+        e.preventDefault();
       } else if (!typing && view.card && (e.key === '[' || e.key === ']') && !e.metaKey && !e.altKey && !e.ctrlKey) {
         if (slotNavRef.current?.(e.key === ']' ? 1 : -1)) e.preventDefault();
       }
@@ -202,25 +214,99 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
     return () => removeEventListener('keydown', onKey);
   });
 
+  // …then the peek, the note card (keeping its words), a selected box, comment mode, the card.
+  // `own`: pressed inside a prototype that needs it too, so it doesn't also leave the prototype.
+  function escape(own = false) {
+    if (!view.gateInfo && !view.info && !view.peek && view.comp) { act.commit(); return; }
+    set((v) => (v.gateInfo ? { ...v, gateInfo: false } : v.info ? { ...v, info: false } : v.peek ? { ...v, peek: null }
+      : v.sel ? { ...v, sel: null } : v.marking ? { ...v, marking: false } : own ? v : v.card ? close(v) : v.cf ? { ...v, cf: null } : v));
+  }
+
+  // ⌥ held: a click places a note, in the board or inside the prototype. Pointer moves carry the
+  // key's state too, so it can't stick when the key is let go in another window.
+  useEffect(() => {
+    if (readOnly) return undefined;
+    const alt = (on) => set((v) => (v.alt === on || (on && !v.card && !v.cf) ? v : { ...v, alt: on }));
+    const key = (e) => { if (e.key === 'Alt') alt(e.type === 'keydown'); };
+    const move = (e) => alt(e.altKey);
+    const off = () => alt(false);
+    addEventListener('keydown', key); addEventListener('keyup', key); addEventListener('blur', off);
+    addEventListener('pointermove', move, { passive: true });
+    return () => {
+      removeEventListener('keydown', key); removeEventListener('keyup', key); removeEventListener('blur', off);
+      removeEventListener('pointermove', move);
+    };
+  }, [readOnly]);
+
+  // Using the design again puts an open note away (saved), so what's said next isn't stuck on it.
+  const away = useRef(null);
+  away.current = () => { if (view.comp && !view.marking && !view.alt) act.commit(); };
+  useEffect(() => {
+    const down = (e) => { if (e.target.closest?.('.stage, .canvas') && !e.target.closest('.notecard, .pin, .ptag, .hnd, .kinds')) away.current(); };
+    addEventListener('pointerdown', down);
+    const un = onBridge((e) => {
+      if (e.type === 'click') away.current();
+      else if (e.type === 'key') { if (e.key === '[' || e.key === ']') slotNavRef.current?.(e.key === ']' ? 1 : -1); else keys.current(e.key, e.own); }
+      else if (e.type === 'alt' && !readOnly) set((v) => (v.alt === e.on ? v : { ...v, alt: e.on }));
+    });
+    return () => { removeEventListener('pointerdown', down); un(); };
+  }, [readOnly]);
+
+  // C comments, T talks, N shows the notes; the same from inside the prototype as outside it.
+  function quick(k, own) {
+    if (k === 'Escape') { escape(own); return; }
+    if (readOnly) return;
+    if (k === 'c') { if (targetOf(g, view) || (!view.card && home === 'canvas')) act.toggle(); }
+    else if (k === 't') { if (voice.available) voice.toggle(); }
+    else set((v) => (v.card ? { ...v, panelCard: !(v.panelCard && v.ptab !== 'agents'), ptab: 'mine' } : { ...v, panelHome: !v.panelHome }));
+  }
+  const keys = useRef(null);
+  keys.current = quick;
+
   const proto = new URLSearchParams(location.search).get('proto');
-  const home = <HomePanel g={g} view={view} set={set} state={state} store={store} />;
+  const homePanel = <HomePanel g={g} view={view} set={set} state={state} store={store} />;
   const panel = view.card ? <CardPanel g={g} view={view} set={set} state={state} store={store} /> : null;
   return (
+    <VoiceContext.Provider value={readOnly ? null : voice}>
+    <DockContext.Provider value={rooms}>
     <div className="board" data-card={view.card ? '' : undefined}>
+      <div className="views">
       <div className="page" inert={view.card ? true : undefined}>
-        <Header g={g} view={view} set={set} state={state} store={store} list={demo ? null : list} readOnly={readOnly} fitTw={fitTw} voice={voice} varCtrl={varCtrl} />
+        <Header g={g} view={view} set={set} state={state} store={store} list={demo ? null : list} readOnly={readOnly} fitTw={fitTw} />
         <Banners state={state} store={store} />
         <div className="body" data-panel={view.panelHome ? '' : undefined}>
-          {proto ? <PickCheck gate={{ items: [] }} state={state} store={store} /> : <Grid g={g} view={view} set={set} doc={state.doc} tw={view.tw ?? fitTw} />}
-          {view.panelHome && <aside className="side" aria-label="Your notes" data-testid="home-panel">{home}</aside>}
+          {proto ? <PickCheck gate={{ items: [] }} state={state} store={store} /> : home === 'canvas' ? <Canvas g={g} view={view} set={set} doc={state.doc} act={act} draft={draft} readOnly={readOnly} />
+            : <Grid g={g} view={view} set={set} doc={state.doc} tw={view.tw ?? fitTw} />}
+          {view.panelHome && <aside className="side" aria-label="Your notes" data-testid="home-panel">{homePanel}</aside>}
         </div>
       </div>
-      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} voice={voice} varCtrl={varCtrl} />}
-      <VoiceOverlay voice={voice} marking={view.marking} />
+      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} voice={voice} varCtrl={varCtrl} setTop={setTop} />}
+      </div>
+      <Dock g={g} view={view} set={set} state={state} act={act} varCtrl={varCtrl} setMid={setMid} />
+      <VoiceStatus />
       {view.toast && <Toast toast={view.toast} store={store} set={set} />}
     </div>
+    </DockContext.Provider>
+    </VoiceContext.Provider>
   );
 }
+
+// Reloading the page keeps the owner where they were; opening the board afresh starts at the top.
+const PLACE = ['card', 'back', 'cf', 'mode', 'fpos', 'starts', 'panelCard', 'ptab', 'group'];
+const placeKey = (g) => `gate-board:place:${g.id}`;
+function keepPlace(g, v) {
+  try { sessionStorage.setItem(placeKey(g), JSON.stringify(Object.fromEntries(PLACE.map((k) => [k, v[k]])))); } catch { /* private mode */ }
+}
+function placeBefore(g) {
+  try {
+    if (performance.getEntriesByType('navigation')[0]?.type !== 'reload') return {};
+    const p = JSON.parse(sessionStorage.getItem(placeKey(g))) ?? {};
+    const there = (c) => !c || (c.t === 'pair' ? g.pairs.some((x) => x.id === c.pair) : c.t === 'across' ? g.scenarios?.some?.((s) => s.id === c.scn) ?? true : g.dirs.some((d) => d.id === c.dir && (c.t !== 'item' || d.groups.some((x) => x.scn === c.scn))));
+    return there(p.card) && there(p.back) ? p : {};
+  } catch { return {}; }
+}
+
+const savedHome = () => { try { return localStorage.getItem('gate-board:home'); } catch { return null; } };
 
 // The default tile size fits four across the room there is (graft: four columns).
 function useFitWidth(g, panel) {

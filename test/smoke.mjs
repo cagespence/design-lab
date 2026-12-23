@@ -618,6 +618,7 @@ try {
     boardProc.stdout.on('data', (d) => { const m = String(d).match(/http:\/\/127\.0\.0\.1:\d+\//); if (m) { clearTimeout(t); resolveUrl(m[0]); } });
   });
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  await page.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
   const consoleErrs = [];
   page.on('pageerror', (e) => consoleErrs.push(e.message));
   await page.goto(boardUrl, { waitUntil: 'networkidle' });
@@ -632,12 +633,14 @@ try {
   const profEmpty = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
   ok(profBefore.includes('Fjord') && profAfter.includes('Room 12 North') && profEmpty.includes('No rooms available'), 'live Gate Board toggles typical / stress / empty data profiles inside prototype iframe');
 
-  // Check InfoPopover shows v2 bet/tradeoff + critic challenges on Gate 2 (read-only)
+  // Check InfoPopover shows v2 bet/tradeoff, with the critic notes one click away, on Gate 2 (read-only)
   await page.goto(`${boardUrl}?gate=gate-2`, { waitUntil: 'networkidle' });
   await page.locator('.tile[data-dir="f0-01-document"] .th').first().click();
   await page.locator('[data-testid="info"]').click();
   const infoText = await page.locator('[data-testid="info-pop"]').textContent();
-  ok(infoText.includes('Inline schedule doc') && infoText.includes('Critic challenges') && infoText.includes('simplifier'), 'InfoPopover shows v2 Bet, Trade-off and unscored Critic challenges');
+  await page.locator('[data-testid="info-agents"]').click();
+  const agentText = await page.locator('[data-testid="card-panel"]').textContent();
+  ok(infoText.includes('Inline schedule doc') && /simplifier/i.test(agentText), 'InfoPopover shows v2 Bet and Trade-off, and leads to the unscored critic notes beside the design');
   ok(consoleErrs.length === 0, 'Gate Board renders v2 gates with zero page errors', consoleErrs.join('; '));
   await page.close();
 

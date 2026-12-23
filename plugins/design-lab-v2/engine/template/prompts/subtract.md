@@ -22,7 +22,7 @@ Write **only** `DIR/cuts.md`. Do not edit `app/`, `states.json`, `meta.json` or 
      `answers`, `slot_verdicts` (`[{ direction, slot, verdict }]` — the inferred winning variant id
      or synthesis call per variation slot, taking precedence over raw UI toggle state when present),
      `active_variants` (the toggle left selected in the board), and `slot_notes` (what the owner
-     liked or disliked on specific variants).
+     liked or disliked on specific variants, or on all of them: `[slot:X, all options]`).
    - `parts` with verdict `drop` — these are mandatory first cuts.
 5. Everything in `DIR`: `app/`, `meta.json`, `states.json`, `captures/` and `captures/slots.json`.
 

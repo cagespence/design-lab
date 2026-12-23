@@ -436,6 +436,8 @@ try {
   assert(line === `${BASE}/`, `server printed ${line}`);
 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+
+  await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
 
@@ -537,17 +539,20 @@ try {
     const fallbackBg = await pop.locator('.part').nth(1).locator('.pc').evaluate((e) => getComputedStyle(e).backgroundImage);
     assert(fallbackBg.includes('fallback-part.png'), `fallback part.src used: ${fallbackBg}`);
 
-    const criticItems = pop.locator('[data-testid=critic-list] li');
-    assert((await criticItems.count()) === 5, `expected all 5 critic points, got ${await criticItems.count()}`);
-    const c5 = await criticItems.nth(4).textContent();
-    assert(c5.includes('Undo hint disappears too fast') && c5.includes('Fix: Keep Undo bar for 8 seconds'), `5th critic point issue+fix: ${c5}`);
-
     const auditStatus = await pop.getByTestId('audit-status').textContent();
     assert(auditStatus === 'Passed with 1 note.', `audit status: ${auditStatus}`);
-    assert((await pop.locator('h4').count()) >= 2 && (await pop.locator('.info-scroll ul').count()) >= 3, 'markdown headings and bullets formatted');
+    assert((await pop.locator('h4').count()) >= 2 && (await pop.locator('.info-scroll ul').count()) >= 1, 'markdown headings and bullets formatted');
+
+    // What the agents left is a list beside the design, not text in the popover: every point, with its suggestion on opening.
+    await pop.getByTestId('info-agents').click();
+    const said = page.getByTestId('agent-note');
+    await said.first().waitFor();
+    const last = said.filter({ hasText: 'Undo hint disappears too fast' });
+    assert((await last.count()) === 1, 'the 5th critic point is listed');
+    await last.locator('.ag-t').click();
+    assert((await last.textContent()).includes('Keep Undo bar for 8 seconds'), `its suggestion: ${await last.textContent()}`);
 
     // Close card, open HomePanel -> "Open questions" heading + answer uppercase "Q1_Booking" cleanly (HTTP 200).
-    await page.keyboard.press('Escape'); // closes InfoPopover
     await page.keyboard.press('Escape'); // closes Card
     await page.getByTestId('count').click();
     const qHeading = await page.getByTestId('questions').locator('.gname').textContent();
@@ -599,7 +604,6 @@ try {
     const pop = page.getByTestId('info-pop');
     await pop.waitFor();
     assert((await pop.getByTestId('dir-summary').textContent()).includes('responsive rail'), 'summary rendered');
-    assert((await pop.getByTestId('top-problems').textContent()).includes('Dense toolbar'), 'topProblems rendered');
     assert((await pop.getByTestId('dir-stance').textContent()).includes('hardened for edge states'), 'stance rendered');
     await page.keyboard.press('Escape');
 
@@ -762,16 +766,16 @@ try {
     // Verify close() + open() also clears stale screens[k]: replay empty note -> close to grid -> open s02 -> switch to stress -> close -> open s01 -> stays stress!
     await page.locator('[data-testid=note]', { hasText: 'Empty CTA is clean' }).locator('button.lnk').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:empty', 3000, 'replayed empty note again');
-    await page.getByTestId('close').click();
+    await page.getByTestId('back').click();
     await page.locator('.tile[data-dir="r2-a"][data-scn="s02"] .th').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#s02-review', 3000, 'opened s02 from grid');
     await page.locator('.prof-b[data-profile="stress"]').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 2000, 's02 stress from grid');
-    await page.getByTestId('close').click();
+    await page.getByTestId('back').click();
     await page.locator('.tile[data-dir="r2-a"][data-scn="s01"] .th').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#s01-start', 3000, 'opened s01 from grid');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 3000, 's01 stayed on stress after close/open');
-    await page.getByTestId('close').click();
+    await page.getByTestId('back').click();
 
     // Stepping BACKWARD into a multi-frame frames-only Dark mode scenario while mode === 'proto' MUST land on the LAST dark frame (2 of 2)!
     await page.locator('.tile[data-dir="r2-b"][data-scn="s01"] .th').click();
@@ -780,11 +784,11 @@ try {
     await page.getByTestId('prev').click();
     await page.getByTestId('frame-stage').waitFor();
     assert((await page.getByTestId('said').count()) === 1, 'Dark mode shows frames fallback banner while mode is proto');
-    const darkCap2 = await page.locator('.cap-t').textContent();
+    const darkCap2 = `${await page.getByTestId('pos').textContent()} ${await page.locator('.cap-t').textContent()}`;
     assert(darkCap2.includes('2 of 2') && darkCap2.includes('Dark detail'), `expected backward step to land on 2 of 2 Dark detail, got: ${darkCap2}`);
     assert((await page.locator('[data-testid=strip] .st').nth(1).getAttribute('aria-current')) === 'true', 'last dark frame active in Strip');
     await page.getByTestId('prev').click();
-    await waitFor(async () => (await page.locator('.cap-t').textContent()).includes('1 of 2'), 2000, 'stepped backward to dark frame 1 of 2');
+    await waitFor(async () => (await page.getByTestId('pos').textContent()) === '1 of 2', 2000, 'stepped backward to dark frame 1 of 2');
     assert((await page.locator('.cap-t').textContent()).includes('Dark queue'), 'dark frame 1 caption');
   });
 

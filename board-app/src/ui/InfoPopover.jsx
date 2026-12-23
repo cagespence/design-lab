@@ -1,6 +1,7 @@
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
 import { fileUrl } from '../data/api.js';
+import { agentNotes } from '../model/agentNotes.js';
 import { frameById } from '../model/gate.js';
 import { Icon } from './icons.jsx';
 import { StandIn } from './Thumb.jsx';
@@ -56,6 +57,7 @@ export function InfoPopover({ g, d, view, set }) {
   const thesis = String(d.thesis ?? '')
     .replace(/(^|\n)#{1,6}\s*Defects[^\n]*\n[\s\S]*?(?=\n#{1,6}\s|$)/i, '$1')
     .replace(/^\*\*Thesis\.\*\*\s*/, '').trim();
+  const agents = agentNotes(g, d);
   const auditGaps = d.audit?.gaps ?? [];
   const auditMsg = d.audit
     ? (d.audit.pass
@@ -90,49 +92,15 @@ export function InfoPopover({ g, d, view, set }) {
               <div className="parts">{d.parts.map((p) => <PartCrop key={p.id} g={g} part={p} />)}</div>
             </>
           )}
-          {d.critics?.length > 0 && (
-            <>
-              <h3>Critic challenges</h3>
-              <div className="critic-list" data-testid="critic-list">
-                {d.critics.map((c, i) => (
-                  <div key={i} className="critic-group">
-                    <span className="critic-name">{c.critic}</span>
-                    <ul>
-                      {(c.points ?? []).slice(0, 5).map((pt, j) => {
-                        if (typeof pt === 'string') return <li key={j}>{pt}</li>;
-                        const where = pt.where ? <><b>{pt.where}:</b> </> : null;
-                        const issue = pt.issue ? <span>{pt.issue}</span> : null;
-                        const suggestion = pt.suggestion
-                          ? (issue ? <span className="critic-fix">Fix: {pt.suggestion}</span> : <span>{pt.suggestion}</span>)
-                          : null;
-                        return <li key={j}>{where}{issue}{suggestion}</li>;
-                      })}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-          {d.audit && (
-            <>
-              <h3>Spec audit</h3>
-              <p className="muted" data-testid="audit-status">{auditMsg}</p>
-              {auditGaps.length > 0 && (
-                <ul>
-                  {auditGaps.slice(0, 6).map((gap, i) => <li key={i}><b>{gap.rule}:</b> {gap.what}</li>)}
-                </ul>
-              )}
-            </>
+          {agents.length > 0 && (
+            <p className="iag">
+              <button className="lnk" data-testid="info-agents" onClick={() => set((v) => ({ ...v, info: false, panelCard: true, ptab: 'agents' }))}>What the agents said ({agents.length})</button>
+              {auditMsg && <span className="muted" data-testid="audit-status">{auditMsg}</span>}
+            </p>
           )}
           {thesis && <><h3>The idea</h3>{renderMdBlocks(thesis)}</>}
           {!thesis && d.summary && <><h3>Summary</h3><p data-testid="dir-summary">{d.summary}</p></>}
           {!thesis && d.strengths?.length > 0 && <><h3>Strengths</h3><ul>{d.strengths.map((s, i) => <li key={i}>{s}</li>)}</ul></>}
-          {!thesis && d.topProblems?.length > 0 && (
-            <>
-              <h3>Open trade-offs</h3>
-              <ul data-testid="top-problems">{d.topProblems.map((p, i) => <li key={i}>{typeof p === 'string' ? p : p.issue ?? p.what ?? String(p)}</li>)}</ul>
-            </>
-          )}
           {Array.isArray(d.assumes) && (
             <>
               <h3>Assumes</h3>
@@ -145,21 +113,29 @@ export function InfoPopover({ g, d, view, set }) {
   );
 }
 
+// A crop in the frame's own shape around the part, so a thin or tall one still shows what it's in.
+function roomy(r) {
+  if (!r || !(r.w > 0 && r.h > 0)) return null;
+  const k = Math.min(1, Math.max(r.w, r.h, 0.3) * 1.05);
+  const at = (p, s) => Math.max(0, Math.min(1 - k, p + s / 2 - k / 2));
+  return { x: at(r.x, r.w), y: at(r.y, r.h), w: k, h: k };
+}
+
 // A part as a crop of the frame that shows it best (D36). Without a region, the whole frame.
 function PartCrop({ g, part }) {
   const fr = frameById(g, part.frame);
   const src = fr?.f.src ?? part.src ?? null;
-  const r = part.region;
+  const r = roomy(part.region);
   let pic;
-  if (src && r && r.w > 0 && r.h > 0) {
-    pic = <span className="pc" style={{ backgroundImage: `url("${fileUrl(src)}")`, backgroundSize: `${100 / r.w}% ${100 / r.h}%`, backgroundPosition: `${(r.x / (1 - r.w || 1)) * 100}% ${(r.y / (1 - r.h || 1)) * 100}%`, aspectRatio: `${r.w * 16} / ${r.h * 10}` }} />;
+  if (src && r) {
+    pic = <span className="pc" style={{ backgroundImage: `url("${fileUrl(src)}")`, backgroundSize: `${100 / r.w}% ${100 / r.h}%`, backgroundPosition: `${(r.x / (1 - r.w || 1)) * 100}% ${(r.y / (1 - r.h || 1)) * 100}%`, aspectRatio: '16 / 10' }} />;
   } else if (src) {
     pic = <span className="pc"><img src={fileUrl(src)} alt="" loading="lazy" /></span>;
   } else {
     pic = <span className="pc"><StandIn title={part.name} /></span>;
   }
   const where = fr?.f.scenario
-    ? `${g.scenarioName(fr.f.scenario)}${fr.f.step ? `, step ${fr.f.step}` : ''}`
+    ? fr.f.caption ?? g.scenarioShort(fr.f.scenario)
     : null;
   return (
     <div className="part">

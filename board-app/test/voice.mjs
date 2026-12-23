@@ -146,6 +146,7 @@ const errors = [];
 try {
   await startServer(lab);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
 
@@ -156,114 +157,119 @@ try {
     assert(denied.status === 409, `expected 409 on closed gate, got ${denied.status}`);
   });
 
-  await check('Talk toggle starts voice review, hovers live prototype element without blocking clicks, creates note + crop, stitches pause, drops filler', async () => {
+  // Said now, on the board's own clock; `words()` delivers the transcript, as late as you like.
+  let id = 0, began = 0;
+  const talkOn = async () => {
+    await page.getByTestId('card-talk').click();
+    await page.getByTestId('voice-pill').waitFor();
+    began = Date.now();
+    await sleep(200);
+  };
+  const say = async (gate, text, filler = false) => {
+    const k = ++id, start = (Date.now() - began) / 1000;
+    await inject(gate, { type: 'speech_start', t: start });
+    await inject(gate, { type: 'speech_end', id: k, start, end: start + 0.5 });
+    await sleep(60);
+    return () => inject(gate, { type: 'line', id: k, start, end: start + 0.5, text, filler });
+  };
+  const notes = (gate = 'gate-3') => (existsSync(fbPath(lab, gate)) ? readFb(lab, gate).notes : []);
+  const saved = (re, gate) => waitFor(() => notes(gate).some((n) => re.test(n.text)), 4000, `saved: ${re}`);
+  const buttonIn = async (frame = 'proto') => {
+    const btn = page.frameLocator(`[data-testid=${frame}]`).locator('button:visible').first();
+    const r = await btn.boundingBox();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  };
+
+  await check('Wandering: hovering and clicking the prototype while talking never pins the words to anything', async () => {
     await page.goto(BASE);
     await page.getByTestId('talk').waitFor();
-    // Open the prototype card.
     await page.locator('.tile .th').first().click();
     await page.getByTestId('proto').waitFor();
     await waitFor(() => page.frameLocator('[data-testid=proto]').locator('button:visible').first().isVisible(), 5000, 'prototype buttons');
-
-    // Toggle Talk ON.
-    await page.getByTestId('card-talk').click();
-    await page.getByTestId('voice-pill').waitFor();
+    await talkOn();
     assert(await page.getByTestId('card-talk').getAttribute('aria-pressed') === 'true', 'Talk toggle lit');
 
-    // Hover a button inside the live prototype.
-    const proto = page.frameLocator('[data-testid=proto]');
-    const btn = proto.locator('button:visible').first();
-    const box = await btn.boundingBox();
-    assert(box, 'button has bounding box');
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await waitFor(async () => (await page.getByTestId('voice-target').textContent()).includes('Button'), 3000, 'voice target shows Button');
-    assert(await page.getByTestId('voice-hover').isVisible(), 'subtle passive hover highlight shown');
-
-    // Prototype clicks still work while Talk is ON (not blocked like Comment mode).
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await sleep(150);
-
-    // Emit speech_end + line #1, then a second pause on the same element within 5s, plus a filler.
-    await inject('gate-3', { type: 'speech_end', id: 1, start: 0.2, end: 1.5 });
-    await sleep(100);
-    await inject('gate-3', { type: 'line', id: 1, start: 0.2, end: 1.5, text: 'Um, this write behaviour button feels crowded.', filler: false });
-    await inject('gate-3', { type: 'line', id: 2, start: 1.8, end: 2.0, text: 'Um...', filler: true });
-    await inject('gate-3', { type: 'speech_end', id: 3, start: 2.5, end: 3.8 });
-    await inject('gate-3', { type: 'line', id: 3, start: 2.5, end: 3.8, text: 'Move it into the header.', filler: false });
-
-    await waitFor(() => existsSync(fbPath(lab, 'gate-3')) && readFb(lab, 'gate-3').notes.some((n) => n.text.includes('Move it into the header.')), 4000, 'stitched prototype note saved');
-    const fb = readFb(lab, 'gate-3');
-    assert(fb.notes.length === 1, `expected 1 stitched note (filler dropped), got ${fb.notes.length}`);
-    const n1 = fb.notes[0];
-    assert(n1.text === 'Um, this write behaviour button feels crowded. Move it into the header.', `unexpected text: ${n1.text}`);
-    assert(n1.about.element?.selector && n1.about.element.label.includes('Button'), 'anchored to prototype element');
-    assert(n1.about.region && n1.about.region.w > 0, 'has normalized region');
-    assert(n1.voice && n1.voice.edited === false, 'marked as untouched voice note');
-    await waitFor(() => !!readFb(lab, 'gate-3').notes[0].crop, 4000, 'crop saved to feedback');
-    const cropRel = readFb(lab, 'gate-3').notes[0].crop;
-    assert(existsSync(join(lab, cropRel)), `crop PNG written at ${cropRel}`);
+    const q = await buttonIn();
+    await page.mouse.move(q.x, q.y);
+    await sleep(700);
+    assert(!(await page.getByTestId('voice-target').textContent()).includes('Button'), 'resting on a button does not aim at it');
+    await (await say('gate-3', 'Um, this write behaviour feels crowded.'))();
+    await (await say('gate-3', 'Um...', true))();
+    await page.mouse.click(q.x, q.y); // clicks still reach the prototype
+    await (await say('gate-3', 'Move it into the header.'))();
+    await saved(/Move it into the header/);
+    assert(notes().length === 1, `one running note, filler dropped: ${JSON.stringify(notes().map((n) => n.text))}`);
+    const n = notes()[0];
+    assert(/^Um, this write behaviour feels crowded\.\s+Move it into the header\.$/.test(n.text), `text: ${n.text}`);
+    assert(n.about.direction && n.about.scenario && !n.about.element && !n.about.region, `about the scenario, nothing else: ${JSON.stringify(n.about)}`);
+    assert(n.voice?.edited === false, 'an untouched voice note');
   });
 
-  await check('Static frame part hover anchors to part + crop; hybrid Comment box accepts voice dictation', async () => {
-    // Switch to Frames mode.
+  await check('Pinning: ⌥-click puts a note on that element; words that arrive after it is saved still land on it', async () => {
+    const q = await buttonIn();
+    await page.keyboard.down('Alt');
+    await page.mouse.move(q.x + 1, q.y);
+    await page.mouse.click(q.x + 1, q.y);
+    await page.keyboard.up('Alt');
+    await page.getByTestId('notecard').waitFor();
+    await waitFor(async () => (await page.getByTestId('voice-target').textContent()).includes('Button'), 3000, 'the words are aimed at the button');
+    await (await say('gate-3', 'This label is unclear.'))();
+    await waitFor(async () => (await page.getByTestId('note-text').inputValue()).includes('This label is unclear'), 3000, 'spoken into the note');
+    const late = await say('gate-3', 'Say what it does.');
+    await page.getByTestId('note-save').click();
+    await sleep(200);
+    await late();
+    await saved(/Say what it does/);
+    const n = notes().find((x) => /label is unclear/.test(x.text));
+    assert(n.text === 'This label is unclear. Say what it does.', `text: ${n.text}`);
+    assert(n.about.element?.selector && n.about.element.label.includes('Button') && n.about.region?.w > 0, 'on the element');
+    await waitFor(() => !!notes().find((x) => x.id === n.id).crop, 4000, 'crop saved');
+    assert(existsSync(join(lab, notes().find((x) => x.id === n.id).crop)), 'crop PNG written');
+
+    // Put away, the words go back to the running note.
+    await sleep(700);
+    await (await say('gate-3', 'The rest is calm.'))();
+    await saved(/The rest is calm/);
+    assert(/Move it into the header/.test(notes().find((x) => /rest is calm/.test(x.text)).text), 'back on the running note');
+  });
+
+  await check('On a frame: a named part or a spot takes dictation while its note is open', async () => {
     await page.getByTestId('switch').getByText('Frames').click();
     await page.getByTestId('frame-stage').waitFor();
     await sleep(250);
-    const fbox = await page.locator('[data-testid="frame-stage"] .fbox').boundingBox();
-    assert(fbox && fbox.width > 10, 'frame box visible');
-
-    // Hover inside part p1 (x: 0.05..0.95, y: 0.05..0.30).
-    await page.mouse.move(fbox.x + fbox.width * 0.5, fbox.y + fbox.height * 0.15);
-    await waitFor(async () => (await page.getByTestId('voice-target').textContent()).includes('Totals bar'), 3000, 'part target shown');
-    await sleep(150);
-    await inject('gate-3', { type: 'speech_end', id: 4, start: 10.0, end: 11.2 });
-    await sleep(100);
-    await inject('gate-3', { type: 'line', id: 4, start: 10.0, end: 11.2, text: 'So, keep the totals bar bold at the top.', filler: false });
-    await waitFor(() => readFb(lab, 'gate-3').notes.some((n) => n.about?.part === 'p1'), 4000, 'part note saved');
-    const partNote = readFb(lab, 'gate-3').notes.find((n) => n.about?.part === 'p1');
-    assert(partNote.about.frame === 'f2-inbox-s01-01', 'part note carries frame id');
-
-    // Hybrid box-and-speak: toggle Comment, click frame to open NoteCard, dictate into it.
-    await page.getByTestId('comment').click();
-    await page.mouse.click(fbox.x + fbox.width * 0.5, fbox.y + fbox.height * 0.7);
+    const partTag = page.getByTestId('part-tag').first();
+    await page.locator('[data-testid="frame-stage"] .fbox').hover();
+    await partTag.click();
     await page.getByTestId('notecard').waitFor();
-    await inject('gate-3', { type: 'line', id: 5, start: 15.0, end: 16.0, text: 'Dictated inside the open comment card.', filler: false });
-    await waitFor(async () => (await page.getByTestId('note-text').inputValue()).includes('Dictated inside'), 3000, 'dictated into NoteCard');
+    await (await say('gate-3', 'So, keep the totals bar bold.'))();
+    await waitFor(async () => (await page.getByTestId('note-text').inputValue()).includes('totals bar'), 3000, 'dictated');
     await page.getByTestId('note-save').click();
-    await waitFor(() => readFb(lab, 'gate-3').notes.some((n) => n.text.includes('Dictated inside')), 3000, 'dictated card saved');
-    await page.getByTestId('comment').click(); // turn comment mode off
+    await saved(/totals bar bold/);
+    const n = notes().find((x) => x.about?.part === 'p1');
+    assert(n?.about.frame === 'f2-inbox-s01-01', 'on the part, with its frame');
+    await page.getByTestId('card-talk').click();
+    await page.getByTestId('voice-pill').waitFor({ state: 'detached', timeout: 4000 });
   });
 
-  await check('Manual edit protects a voice note from explicit Clean up; Clean up + Undo work cleanly', async () => {
-    // Stop Talk via toggle.
-    await page.getByTestId('card-talk').click();
-    await page.getByTestId('voice-pill').waitFor({ state: 'detached', timeout: 3000 });
-
-    // Open notes panel and manually edit the part note (n2).
+  await check('Clean up leaves edited voice notes alone, and Undo brings the exact words back', async () => {
     await page.getByTestId('card-count').click();
     await page.getByTestId('card-panel').waitFor();
-    const partField = page.getByLabel('Note 2', { exact: true });
-    await partField.fill('Edited by hand — keep exact text.');
-    await partField.blur();
-    await waitFor(() => readFb(lab, 'gate-3').notes.find((n) => n.id === 'n2')?.voice?.edited === true, 3000, 'manual edit marks voice.edited');
+    const part = notes().find((x) => x.about?.part === 'p1');
+    const field = page.getByLabel(`Note ${part.number}`, { exact: true });
+    await field.fill('Edited by hand, keep exact text.');
+    await field.blur();
+    await waitFor(() => notes().find((n) => n.id === part.id)?.voice?.edited === true, 3000, 'edited by hand is remembered');
 
-    // Clean up button appears with count (1) — only n1 is untouched!
-    await page.getByTestId('card-voice-clean').waitFor();
-    const btnText = await page.getByTestId('card-voice-clean').textContent();
-    assert(btnText.includes('(1)'), `expected Clean up (1), got ${btnText}`);
-
-    // Click explicit Clean up.
-    await page.getByTestId('card-voice-clean').click();
-    await page.getByTestId('toast').waitFor();
-    await waitFor(() => readFb(lab, 'gate-3').notes.find((n) => n.id === 'n1')?.text.includes('write behavior'), 3000, 'cleaned text saved');
-    const afterClean = readFb(lab, 'gate-3');
-    assert(afterClean.notes.find((n) => n.id === 'n1').text === 'this write behavior button feels crowded. Move it into the header.', 'mock cleaner fixed typo & stripped filler');
-    assert(afterClean.notes.find((n) => n.id === 'n2').text === 'Edited by hand — keep exact text.', 'manually edited voice note untouched');
-
-    // Undo restores exact pre-cleanup text.
+    const clean = page.getByTestId('card-voice-clean');
+    await clean.waitFor();
+    const left = notes().filter((n) => n.voice && !n.voice.edited).length;
+    assert((await clean.textContent()).includes(`Clean up ${left}`), `count: ${await clean.textContent()} of ${left}`);
+    await clean.click();
+    const run = notes().find((x) => /write behaviour/.test(x.text)).id;
+    await waitFor(() => /write behavior/.test(notes().find((n) => n.id === run)?.text), 4000, 'cleaned text saved');
+    assert(notes().find((n) => n.id === part.id).text === 'Edited by hand, keep exact text.', 'edited note untouched');
     await page.getByTestId('undo').click();
-    await waitFor(() => readFb(lab, 'gate-3').notes.find((n) => n.id === 'n1')?.text.includes('write behaviour'), 3000, 'undo restored original text');
-    await page.getByTestId('card-voice-clean').waitFor();
+    await waitFor(() => /write behaviour/.test(notes().find((n) => n.id === run)?.text), 3000, 'undo restored the words');
   });
 
   await check('gate.mjs record ingests voice-created notes and crops cleanly', async () => {
@@ -299,7 +305,7 @@ try {
     await page.getByTestId('card-talk').click();
   });
 
-  await check('Multi-frame HTML sketch re-attaches passive voice hover tracking after switching frames', async () => {
+  await check('A sketch with several HTML frames: ⌥-click still pins after moving to another frame', async () => {
     const cal = JSON.parse(readFileSync(join(lab, 'board/gates/calibration/gate.json'), 'utf8'));
     writeFileSync(join(lab, 'board/gates/calibration/gate.json'), JSON.stringify({ ...cal, status: 'closed' }, null, 2));
     const vis = JSON.parse(readFileSync(join(lab, 'board/gates/gate-visual/gate.json'), 'utf8'));
@@ -307,25 +313,18 @@ try {
 
     await page.goto(BASE);
     await page.locator('.grid .tile .th').first().click();
-    await page.getByTestId('frame-html').waitFor();
-    await waitFor(() => page.frameLocator('[data-testid=frame-html]').locator('#desk-btn').isVisible(), 4000, 'desktop sketch HTML loaded');
-
-    // Toggle Talk ON and hover #desk-btn on frame 1.
-    await page.getByTestId('card-talk').click();
-    await page.getByTestId('voice-pill').waitFor();
-    const deskBox = await page.frameLocator('[data-testid=frame-html]').locator('#desk-btn').boundingBox();
-    assert(deskBox, 'desk-btn has bounding box');
-    await page.mouse.move(deskBox.x + deskBox.width / 2, deskBox.y + deskBox.height / 2);
-    await waitFor(async () => (await page.getByTestId('voice-target').textContent()).includes('Desktop Action'), 3000, 'voice target tracks frame 1 button');
-
-    // Switch to frame 2 (Dark preview) in Strip -> passive hover tracking must re-attach to the new iframe!
+    await waitFor(() => page.frameLocator('[data-testid=frame-html]').locator('#desk-btn').isVisible(), 4000, 'desktop sketch loaded');
+    await talkOn();
     await page.locator('[data-testid=strip] .st').nth(1).click();
-    await waitFor(() => page.frameLocator('[data-testid=frame-html]').locator('#dark-btn').isVisible(), 4000, 'dark sketch HTML loaded');
-    await sleep(200);
-    const darkBox = await page.frameLocator('[data-testid=frame-html]').locator('#dark-btn').boundingBox();
-    assert(darkBox, 'dark-btn has bounding box');
-    await page.mouse.move(darkBox.x + darkBox.width / 2, darkBox.y + darkBox.height / 2);
-    await waitFor(async () => (await page.getByTestId('voice-target').textContent()).includes('Dark Action'), 3000, 'voice target tracks frame 2 button after frame switch');
+    await waitFor(() => page.frameLocator('[data-testid=frame-html]').locator('#dark-btn').isVisible(), 4000, 'dark sketch loaded');
+    await sleep(250);
+    const q = await buttonIn('frame-html');
+    await page.mouse.move(q.x, q.y);
+    await sleep(500);
+    assert(!(await page.getByTestId('voice-target').textContent()).includes('Dark Action'), 'hovering does not aim');
+    await page.keyboard.down('Alt'); await page.mouse.click(q.x, q.y); await page.keyboard.up('Alt');
+    await waitFor(async () => (await page.getByTestId('voice-target').textContent()).includes('Dark Action'), 3000, '⌥-click aims at the button on the second frame');
+    await page.keyboard.press('Escape');
     await page.getByTestId('card-talk').click();
   });
 

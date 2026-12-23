@@ -177,6 +177,12 @@ export function buildGate(gate) {
     clusters: Array.isArray(gate.clusters) ? gate.clusters : [],
     openAxes: Array.isArray(gate.open_axes) ? gate.open_axes : [],
     dirs, scenarios, pairs,
+    // The name where room is short: the person and what they said, without the background.
+    scenarioShort: (sid) => {
+      const full = scenarioLabel(names.get(sid)) ?? (sid ? `Scenario ${num(sid)}` : '');
+      const m = /^(.*?)["“]([^"”]+)["”]/.exec(full);
+      return m && m[2].length > 8 ? `${m[1]}“${m[2].replace(/[.;,]$/, '')}”` : full.replace(/^(.{24,}?[.])\s.*$/s, '$1').replace(/\.$/, '');
+    },
     scenarioName: (sid) => scenarioLabel(names.get(sid)) ?? (sid ? `Scenario ${num(sid)}` : ''),
   };
 }

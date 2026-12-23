@@ -47,6 +47,7 @@ const server = spawn('node', [SERVER, '--lab', lab, '--port', String(PORT)], { s
 await new Promise((ok) => server.stdout.once('data', ok));
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
@@ -73,7 +74,7 @@ try {
   await check('row 3 s01-open: a sketch as a large card over the dimmed grid, Back to sketches, 1 of 8', async () => {
     await at('#s01-open');
     assert(await card().isVisible(), 'card open');
-    assert((await page.getByTestId('back').textContent()).includes('Back to concepts'), 'Back to concepts');
+    assert((await page.getByTestId('back').getAttribute('aria-label')).includes('Back to concepts'), 'Back to concepts');
     assert(await page.getByTestId('pos').textContent() === '1 of 8', 'position');
     const covers = await card().evaluate((e) => { const r = e.getBoundingClientRect(); return r.top === 0 && r.left === 0 && r.width >= innerWidth; });
     assert(covers, 'covers the whole page, header too (chair defect 4)');
@@ -108,7 +109,7 @@ try {
     assert(lw > fw * 1.2, 'prototype tile larger');
     const right = await page.locator('.atile').evaluateAll((els) => Math.max(...els.map((e) => e.getBoundingClientRect().right)));
     assert(right <= 1440, `a tile runs off the edge at ${right}px (chair defect 2)`);
-    await page.getByTestId('card').getByRole('button', { name: 'Bigger tiles' }).click();
+    await page.getByTestId('dock').getByRole('button', { name: 'Bigger tiles' }).click();
     const fw2 = await fr.evaluate((e) => e.getBoundingClientRect().width);
     assert(fw2 > fw, 'size control grows the frames (graft 2)');
   });
@@ -219,22 +220,23 @@ try {
 
   await check('rows 86 + C4: one stepper: next steps the frames, then rolls into the next item; previous lands on the last frame', async () => {
     await at('#s02-frames');
+    const where = () => page.getByTestId('where-scn').textContent();
+    const pos = () => page.getByTestId('pos').textContent();
     await page.locator('.strip .st').nth(1).click(); // frame 2 of 3
-    const pos0 = await page.getByTestId('pos').textContent();
-    await page.getByTestId('next').click(); // frame 3 of 3
-    assert(await page.getByTestId('pos').textContent() === pos0, 'still the same item');
-    assert((await page.locator('.cap-t').textContent()).includes('3 of 3'), 'last frame');
-    await page.getByTestId('next').click(); // rolls into the next scenario
-    assert(await page.getByTestId('pos').textContent() !== pos0, 'next item');
-    assert((await page.locator('.cap-t').textContent()).includes('1 of'), 'its first frame');
-    await page.getByTestId('prev').click();
-    assert(await page.getByTestId('pos').textContent() === pos0 && (await page.locator('.cap-t').textContent()).includes('3 of 3'), 'back onto the last frame');
-    await page.keyboard.press('ArrowRight');
-    assert(await page.getByTestId('pos').textContent() !== pos0, 'arrow keys step too');
-    await at('#s02-monday');
-    const p = await page.getByTestId('pos').textContent();
+    const here = await where();
+    assert(await pos() === '2 of 3', 'counts this scenario\'s frames');
     await page.getByTestId('next').click();
-    assert(await page.getByTestId('pos').textContent() !== p, 'on Prototype, next goes to the next item');
+    assert(await where() === here && await pos() === '3 of 3', 'last frame, still the same scenario');
+    await page.getByTestId('next').click(); // rolls into the next scenario
+    assert(await where() !== here && /^1 of/.test(await pos()), 'the next scenario, its first frame');
+    await page.getByTestId('prev').click();
+    assert(await where() === here && await pos() === '3 of 3', 'back onto the last frame');
+    await page.keyboard.press('ArrowRight');
+    assert(await where() !== here, 'arrow keys step too');
+    await at('#s02-monday');
+    const w = await where();
+    await page.getByTestId('next').click();
+    assert(await where() !== w, 'on Prototype, next goes to the next scenario');
   });
 
   await check('row 87 s02-gateinfo: the info button in the header opens the ask and the catch-up', async () => {
@@ -257,9 +259,9 @@ try {
   await check('row 92 + C3/m17: a frame opened in the across view opens with Back to every direction, and Back returns there', async () => {
     await at('#s02-across');
     await page.locator('.arow').nth(1).locator('.atile:not(.lead) .th').nth(1).click();
-    assert((await page.getByTestId('back').textContent()).includes('every direction'), 'Back to every direction');
+    assert((await page.getByTestId('back').getAttribute('aria-label')).includes('every direction'), 'Back to every direction');
     assert((await page.locator('.switch [data-checked]').textContent()).startsWith('Frames'), 'on Frames');
-    assert((await page.locator('.cap-t').textContent()).includes('2 of'), 'on the frame clicked');
+    assert((await page.getByTestId('pos').textContent()).startsWith('2 of'), 'on the frame clicked');
     await page.getByTestId('back').click();
     assert(await page.getByTestId('across').isVisible(), 'back in the across view');
     await page.getByTestId('back').click();
@@ -284,7 +286,7 @@ try {
     assert(await page.locator('.dsec').count() === 1, 'one direction');
     await page.locator('.tile .sn').first().click();
     assert(await page.locator('.arow').count() === 1, 'across view narrowed too');
-    await page.getByTestId('close').click();
+    await page.getByTestId('back').click();
     await page.getByTestId('show-everything').click();
     assert(await page.locator('.dsec').count() === 2, 'everything again');
   });

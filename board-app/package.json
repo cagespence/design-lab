@@ -9,7 +9,10 @@
     "test": "node test/step1.mjs && node test/step2.mjs && node test/step3.mjs && node test/step4.mjs && node test/step5.mjs",
     "test:voice": "node test/voice.mjs",
     "test:variations": "node test/variations.mjs",
-    "test:v2": "node test/v2.mjs"
+    "test:v2": "node test/v2.mjs",
+    "test:canvas": "node test/canvas.mjs",
+    "test:tools": "node test/tools.mjs",
+    "look": "node look/look.mjs"
   },
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.7",

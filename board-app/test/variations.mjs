@@ -165,6 +165,8 @@ try {
   assert(line === `${BASE}/`, `server printed ${line}`);
 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+
+  await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
 
@@ -199,7 +201,7 @@ try {
     });
     await page.mouse.click(btnBox.x, btnBox.y);
     await page.getByTestId('notecard').waitFor();
-    const elLabel = await page.getByTestId('note-element').textContent();
+    const elLabel = await page.locator('.nc-t').textContent();
     assert(/Approve all/.test(elLabel), `picked real button in F0 HTML: ${elLabel}`);
     await page.getByTestId('notecard').locator('[data-k=variations]').click();
     await page.keyboard.press('Enter');
@@ -217,16 +219,14 @@ try {
     await page.goto(`${BASE}/?gate=gate-2`);
     await page.locator('.tile .th').first().click();
     await page.getByTestId('frame-html').waitFor();
-    await page.getByTestId('slot-pill').waitFor();
+    await page.getByTestId('slot').waitFor();
 
     const readHeader = () => page.frameLocator('[data-testid=frame-html]').locator('[data-var-opt]:not([hidden]) header').getAttribute('data-h');
     assert((await readHeader()) === 'orig', 'starts on Original');
-    assert((await page.getByTestId('slot-pill').textContent()).includes('1/4'), 'compact pill shows 1/4 at rest');
+    assert((await page.getByTestId('slot').textContent()).includes('1/4'), 'the bar shows 1/4');
 
-    // Hover pill -> expands to show prev/next + option label; click Next -> Compact single row.
-    await page.getByTestId('slot-pill').hover();
-    await page.getByTestId('slot-next').waitFor();
-    assert((await page.getByTestId('slot-label').textContent()).includes('Original'), 'expanded pill shows option label');
+    // Always in the bar under the design, no hovering: the option's name, and Next -> Compact single row.
+    assert((await page.getByTestId('slot-label').textContent()).includes('Original'), 'the option is named');
     await page.getByTestId('slot-next').click();
     await waitFor(async () => (await readHeader()) === 'compact', 2000, 'F1 flipped to compact');
     assert((await page.getByTestId('slot-label').textContent()).includes('Compact single row'), 'pill updated to 2/4 Compact single row');
@@ -252,7 +252,7 @@ try {
     await page.locator('.tile .th').first().click();
     await page.getByTestId('proto').waitFor();
     await page.frameLocator('[data-testid=proto]').locator('#top-header').waitFor();
-    assert(await page.getByTestId('slot-pill').count() === 0, 'initially no variation slots');
+    assert(await page.getByTestId('slot').count() === 0, 'initially no variation slots');
 
     // Mark the header bar with Variations intention in Comment mode.
     await page.getByTestId('comment').click();
@@ -322,19 +322,15 @@ try {
     runTool(lab, 'gate.mjs', 'refresh', 'gate-3');
 
     // Live SSE refresh delivers the new variation slot WITHOUT reloading the page!
-    await page.getByTestId('slot-pill').waitFor({ timeout: 5000 });
+    await page.getByTestId('slot').waitFor({ timeout: 5000 });
     assert(await page.getByTestId('card-variations-status').count() === 0, 'building pill cleared on refresh');
     assert(await page.getByTestId('box').count() === 0, 'fulfilled n1 request box stepped aside so the new slot stays clean');
 
-    // Smart edge placement: for a top header bar (y=0), the pill sits cleanly BELOW the header (not clipped above it!).
-    const [pillRect, stageRect] = await Promise.all([
-      page.getByTestId('slot-pill').boundingBox(),
-      page.getByTestId('live-stage').boundingBox(),
-    ]);
-    assert(pillRect.y >= stageRect.y + 40, `pill placed cleanly below top header (pill.y=${pillRect.y}, stage.y=${stageRect.y})`);
+    // The variations sit in the bar under the design, never over it.
+    const [barRect, protoRect] = await Promise.all([page.getByTestId('slots-dock').boundingBox(), page.getByTestId('proto').boundingBox()]);
+    assert(barRect.y >= protoRect.y + protoRect.height - 1, `bar below the design (bar.y=${barRect.y}, design ends ${protoRect.y + protoRect.height})`);
 
     // Flip to 2/4 Compact bar and verify live interaction INSIDE the header still works!
-    await page.getByTestId('slot-pill').hover();
     await page.getByTestId('slot-next').click();
     await waitFor(async () => /Compact/.test((await page.frameLocator('[data-testid=proto]').locator('.brand').textContent()) ?? ''), 2000, 'flipped to Compact bar');
     await page.frameLocator('[data-testid=proto]').locator('#hdr-act').click();
@@ -347,7 +343,6 @@ try {
 
     // Flip to 3/4 Split with search WHILE IN COMMENT MODE, click the filter pill inside 3/4, leave a note!
     await page.getByTestId('comment').click();
-    await page.getByTestId('slot-pill').hover();
     await page.getByTestId('slot-next').click();
     await waitFor(async () => await page.frameLocator('[data-testid=proto]').locator('#hdr-search').count() === 1, 2000, 'flipped to 3/4 Split with search while in comment mode');
 
@@ -358,8 +353,8 @@ try {
     });
     await page.mouse.click(pillBtn.x, pillBtn.y);
     await page.getByTestId('notecard').waitFor();
-    const cardTitle = await page.getByTestId('notecard').locator('.nc-t').textContent();
-    assert(/Header bar · 3\/4 Split with search/.test(cardTitle ?? ''), `note card title names active variant: ${cardTitle}`);
+    const [cardTitle, cardOn] = [await page.locator('.nc-t').textContent(), await page.getByTestId('note-element').textContent()];
+    assert(/Filter pill/.test(cardTitle ?? '') && /Header bar · Split with search/.test(cardOn ?? ''), `the note names the element, then the option it's in: ${cardTitle} / ${cardOn}`);
     await page.keyboard.type('Love this filter pill, combine with 2 compact height');
     await page.keyboard.press('Enter');
     await page.getByTestId('comment').click(); // exit comment mode
@@ -373,36 +368,49 @@ try {
     // Flip back to 1/4 Original -> note pin from 3/4 hides cleanly (variant-scoped marksOn)!
     await page.keyboard.press(']'); // 4/4 tabs
     await page.keyboard.press(']'); // 1/4 original
-    await waitFor(async () => (await page.getByTestId('slot-pill').getAttribute('data-variant')) === 'original', 2000, 'cycled back to original');
+    await waitFor(async () => (await page.getByTestId('slot').getAttribute('data-variant')) === 'original', 2000, 'cycled back to original');
     assert(await page.getByTestId('pin').count() === 0, 'variant 3/4 pin hidden when viewing 1/4 Original');
 
     // Open NotesPanel -> verify n1 shows "Variations ready" badge, and clicking n2 jumps back to 3/4 Split with search!
     await page.getByTestId('card-count').click();
     await page.getByTestId('var-ready-badge').waitFor();
     await page.locator('[data-testid=note]').nth(1).locator('button.lnk').first().click();
-    await waitFor(async () => (await page.getByTestId('slot-pill').getAttribute('data-variant')) === 'split', 3000, 'clicking variant note restored 3/4 Split with search');
+    await waitFor(async () => (await page.getByTestId('slot').getAttribute('data-variant')) === 'split', 3000, 'clicking variant note restored 3/4 Split with search');
     await waitFor(async () => (await page.getByTestId('pin').count()) === 1, 2000, 'variant 3/4 pin reappeared');
 
-    // Voice (Talk) while hovering 3/4 header -> anchors voice note to slot=header, variant=split!
+    // A note on one option, then one on all of them, from the bar.
+    const saved = (re) => waitFor(() => R(lab, 'stages/gates/gate-3.feedback.json').notes.some((n) => re.test(n.text)), 4000, `saved ${re}`);
+    const noted = (re) => R(lab, 'stages/gates/gate-3.feedback.json').notes.find((n) => re.test(n.text)).about;
+    await page.getByTestId('slot-note').click();
+    await page.getByTestId('notecard').waitFor();
+    await page.keyboard.type('Best of the four');
+    await page.keyboard.press('Enter');
+    await saved(/Best of the four/);
+    assert(noted(/Best of the four/).slot === 'header' && noted(/Best of the four/).variant === 'split', `on this option: ${JSON.stringify(noted(/Best of the four/))}`);
+    await page.getByTestId('slot-note').click();
+    await page.locator('[data-testid=notecard] [data-scope=all]').click();
+    await page.getByTestId('note-text').fill('None of these feel calm');
+    await page.keyboard.press('Enter');
+    await saved(/None of these/);
+    assert(noted(/None of these/).slot === 'header' && noted(/None of these/).slot_scope === 'all' && !noted(/None of these/).variant, `on all of them: ${JSON.stringify(noted(/None of these/))}`);
+
+    // Speaking into an option's note puts the words on that option.
     await page.getByTestId('card-talk').click();
-    await waitFor(async () => (await page.getByTestId('card-talk').getAttribute('aria-pressed')) === 'true', 3000, 'voice recording started');
-    const searchBox = await page.getByTestId('proto').evaluate((f) => {
-      const fr = f.getBoundingClientRect();
-      const r = f.contentDocument.querySelector('#hdr-search').getBoundingClientRect();
-      return { x: fr.left + r.left + r.width / 2, y: fr.top + r.top + r.height / 2 };
-    });
-    await page.mouse.move(searchBox.x, searchBox.y);
-    await sleep(160);
-    await page.mouse.move(searchBox.x + 2, searchBox.y);
-    await sleep(160);
+    await page.getByTestId('voice-pill').waitFor();
+    const began = Date.now();
+    await sleep(200);
+    await page.getByTestId('slot-note').click();
+    await page.getByTestId('notecard').waitFor();
+    await sleep(200);
     const inject = (ev) => fetch(`${BASE}/api/gates/gate-3/voice/mock`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ev) });
-    await inject({ type: 'speech_start', id: 1, start: 0.1 });
-    await inject({ type: 'speech_end', id: 1, start: 0.1, end: 0.6 });
-    await inject({ type: 'line', id: 1, start: 0.1, end: 0.6, text: 'Keep this inline search from split' });
-    await waitFor(() => {
-      const fb = R(lab, 'stages/gates/gate-3.feedback.json');
-      return fb.notes.some((n) => n.voice && n.about?.slot === 'header' && n.about?.variant === 'split' && /inline search/.test(n.text));
-    }, 4000, 'voice note anchored to header slot variant split');
+    const at = (Date.now() - began) / 1000;
+    await inject({ type: 'speech_start', t: at });
+    await inject({ type: 'speech_end', id: 1, start: at, end: at + 0.5 });
+    await inject({ type: 'line', id: 1, start: at, end: at + 0.5, text: 'Keep this inline search from split' });
+    await waitFor(async () => /inline search/.test(await page.getByTestId('note-text').inputValue()), 3000, 'dictated into the note');
+    await page.getByTestId('note-save').click();
+    await saved(/inline search/);
+    assert(noted(/inline search/).slot === 'header' && noted(/inline search/).variant === 'split', 'voice note on the option');
     await page.getByTestId('card-talk').click();
   });
 

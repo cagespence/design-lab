@@ -9,9 +9,17 @@ need no build step. `tools/board.mjs` in the template serves them, with every ga
 prototypes, on one origin at `http://127.0.0.1:4317/`.
 
 - `src/data/` the feedback document (`feedback.js`, pure), the save loop and other windows (`store.js`), the server API
-- `src/pick/` element picking on a live prototype through the same-origin iframe
-- `src/ui/` the board's parts
+- `src/pick/` element picking on a live prototype through the same-origin iframe, keeping marks on what they're about
+- `src/model/` what the board shows: the gate, the view, marks, and the agents' notes
+- `src/voice/` talking: `timeline.js` decides which note words belong to, by what was open when they were said (never by the mouse)
+- `src/ui/` the board's parts. `Dock.jsx` is the bottom bar; a view puts its own controls there with `<InDock>`
+- `src/board.css`: the bars have one height, one control height and one corner, and two shapes: a plain button, and
+  `.ctl`, a quiet track holding buttons that belong together. New controls use one of those two
 - `scripts/fixture-lab.mjs` makes a throwaway lab from a handoff folder's fixture data
 - `test/step1.mjs`, `step2.mjs`, `step3.mjs`, `step4.mjs`, `step5.mjs`: one per build step. All of them: `GATE_BOARD_LAB=<lab with handoff/> npm test`
+- `test/canvas.mjs`, `tools.mjs`, `variations.mjs`, `voice.mjs`, `v2.mjs`: one per feature, each on its own throwaway lab. `npm run test:canvas` and so on
+- `look/` judges how the board looks, on an invented lab. `npm run look -- shoot <round>` photographs eight states and
+  counts the control styles; `npm run look -- judge <round> --vs <round>` has Jev compare two rounds (it sends those
+  pictures to TypeSafe). Jev tells a clear mismatch from a match, but not two good versions apart: look at the pictures
 
 Dependencies are pinned to releases at least two weeks old.

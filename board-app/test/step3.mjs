@@ -49,6 +49,7 @@ const server = spawn('node', [SERVER, '--lab', lab, '--port', String(PORT)], { s
 await new Promise((ok) => server.stdout.once('data', ok));
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
@@ -255,11 +256,10 @@ try {
     assert(await page.locator('.partr').first().evaluate((e) => getComputedStyle(e).borderTopStyle) === 'dashed', 'dashed');
   });
 
-  await check('row 99 s03-tagclick: a part tag starts a note on that part, comment mode on', async () => {
+  await check('row 99 s03-tagclick: a part tag starts a note on that part', async () => {
     await at('#s03-thread');
     const name = await T('part-tag').first().textContent();
     await T('part-tag').first().click();
-    assert(await pressed(), 'comment mode on');
     assert((await T('notecard').getAttribute('aria-label')) === name, `titled ${name}`);
     await T('note-text').fill('Keep this.');
     await T('note-text').press('Enter');
@@ -301,7 +301,7 @@ try {
     const s0 = await screenNow();
     await page.mouse.click(tot.x + 30, tot.y + tot.h / 2);
     assert(await T('notecard').isVisible(), 'note card');
-    const label = await T('note-element').textContent();
+    const label = await page.locator('.nc-t').textContent();
     assert(/waiting/.test(label), `names the element: ${label}`);
     assert(await screenNow() === s0, 'the prototype did not react');
   });
@@ -392,7 +392,7 @@ try {
     });
     if (!(await pressed())) await T('comment').click();
     await page.mouse.click(target.x, target.y);
-    assert(/^Button/.test(await T('note-element').textContent()), 'a button picked');
+    assert(/^Button/.test(await page.locator('.nc-t').textContent()), 'a button picked');
     await page.keyboard.type('Clear what this does.');
     await page.keyboard.press('Enter');
     let n;
