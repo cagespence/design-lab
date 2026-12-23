@@ -422,6 +422,7 @@ function normalizeProfiles(raw) {
 // A live prototype, running on the board's own origin. It always looks unlike a captured frame (C6):
 // a "Live" bar under it names the start it ran from, picks another, and restarts (C7).
 // Two screen names made the same way, so that a difference means a different screen.
+const PHONE = 700; // as in board.css
 const family = (x) => x.replace(/\d+/g, '0').split('-')[0];
 
 function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
@@ -436,7 +437,9 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   const stage = useRef(null);
   const { w: W, h: H } = useSize(stage);
   // Notes open beside it: the design is shown smaller, not squeezed into another layout. (20: its margins, --gb-in twice)
-  const k0 = view.panelCard && W > 0 ? Math.min(1, W / (innerWidth - 20)) : 1;
+  // On a phone a design made for a bigger window is shown whole, at that size: pinch to look closer.
+  const big = innerWidth < PHONE && !d.frames.some((f) => /phone|mobile/i.test(f.viewport ?? ''));
+  const k0 = big && W > 0 ? Math.min(1, W / 1024) : view.panelCard && W > 0 ? Math.min(1, W / (innerWidth - 20)) : 1;
   // The screen the prototype says it's on, so its marks show only there (data-contract.md).
   const [now, setNow] = useState(null);
   // Live switchable data profiles (typical / empty / stress) exposed by hardened & F3 prototypes.

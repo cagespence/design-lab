@@ -198,19 +198,42 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
   }, []);
 
   const moved = useRef(false);
+  const fingers = useRef(new Map());
+  // Two fingers: zoom about the point between them, and move with it.
+  const pinch = () => {
+    const at = () => { const [a, b] = [...fingers.current.values()], r = inner.current.getBoundingClientRect(); return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top }; };
+    const from = at(), c = { ...cam.current };
+    return () => { const to = at(), z = clamp(c.z * (to.d / from.d), MIN, MAX); cam.current = { z, x: to.x - ((from.x - c.x) * z) / c.z, y: to.y - ((from.y - c.y) * z) / c.z }; apply(); };
+  };
   const down = (e) => {
+    if (e.pointerType === 'touch') {
+      const f = fingers.current; f.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (f.size === 2) {
+        moved.current = true; cancelAnimationFrame(fly.current); setDragging(true);
+        const zoom = pinch();
+        const move = (ev) => { if (f.has(ev.pointerId)) { f.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); if (f.size === 2) zoom(); } };
+        const end = () => { for (const [k, fn] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]]) removeEventListener(k, fn); setDragging(false); setTimeout(() => { moved.current = false; }, 60); };
+        addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+      }
+      const gone = (ev) => { if (ev.pointerId !== e.pointerId) return; f.delete(e.pointerId); removeEventListener('pointerup', gone); removeEventListener('pointercancel', gone); };
+      addEventListener('pointerup', gone); addEventListener('pointercancel', gone);
+      if (f.size > 1) return;
+    }
     if (e.button !== 0 || e.target.closest('button.ui, .notecard, .pin, [data-h], .kinds')) return;
     if ((view.marking || view.alt) && view.cf && e.target.closest('.marks')) return;
     moved.current = false;
-    const c0 = { ...cam.current }, x0 = e.clientX, y0 = e.clientY;
+    const c0 = { ...cam.current }, y0 = e.clientY;
+    let x0 = e.clientX;
     const move = (ev) => {
+      if (ev.pointerId !== e.pointerId || fingers.current.size > 1) { x0 = null; return; } // a second finger takes over
+      if (x0 == null) return;
       if (!moved.current && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
       if (!moved.current) { moved.current = true; cancelAnimationFrame(fly.current); setDragging(true); }
       cam.current = { ...c0, x: c0.x + ev.clientX - x0, y: c0.y + ev.clientY - y0 };
       apply();
     };
-    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); setDragging(false); setTimeout(() => { moved.current = false; }); };
-    addEventListener('pointermove', move); addEventListener('pointerup', up);
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); setDragging(false); setTimeout(() => { moved.current = false; }); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   };
 
   // Tabbing to a frame out of sight brings it in.

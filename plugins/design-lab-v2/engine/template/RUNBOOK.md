@@ -186,4 +186,5 @@ Read only the file for the phase `node tools/check.mjs` names:
 | Non-Claude CLI job failed or timed out | Read `<out>.log`, fix adapter/auth, run `node tools/families.mjs test <family>`, then re-run `family-batch.mjs`. |
 | Walker browser session left running | `node tools/walker.mjs <session> stop` (or wait 15m idle timeout). |
 | Guard blocked a needed external path | Add the path to `lab.json` `guard.read_allow` for that step only (`design_system.source` or `product_repo`), then remove it afterward. |
+| The owner wants the board on their phone | `node tools/board.mjs --share` (needs `cloudflared`) prints a link with a key in it. Only when they ask: anyone with the link can read the gates and leave notes. It ends with the server. |
 | Board cannot save | Restart `node tools/board.mjs` (`preview_start "board"`). Unsaved notes stay in the browser until reconnected. |

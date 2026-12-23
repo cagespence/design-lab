@@ -1,12 +1,18 @@
 // The gate board's local server. Serves the board app, every gate's data, full-resolution frames,
 // and live prototypes on one origin (127.0.0.1), and saves live gate feedback + crops + variations + voice.
 //
-//   node tools/board.mjs [--port 4317] [--lab <folder>] [--app <folder>]
+//   node tools/board.mjs [--port 4317] [--lab <folder>] [--app <folder>] [--share]
+//
+// --share also opens it to the internet through a throwaway Cloudflare tunnel (cloudflared), for a phone or
+// someone elsewhere. The link it prints carries a key; without it every request is refused. Whoever has the
+// link can read the lab's gates and leave notes. It ends with this process.
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, watch, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { createVoice } from './voice.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -235,8 +241,51 @@ function json(res, status, body) {
 const fail = (res, status, error) => json(res, status, { error });
 
 let PORT = START_PORT;
+const shared = { host: null, key: randomBytes(18).toString('base64url') };
+const sameKey = (k) => { const a = Buffer.from(String(k ?? '')), b = Buffer.from(shared.key); return a.length === b.length && timingSafeEqual(a, b); };
+
+function share(port) {
+  const tunnel = spawn('cloudflared', ['tunnel', '--config', '/dev/null', '--url', `http://${HOST}:${port}`], { stdio: ['ignore', 'ignore', 'pipe'] });
+  process.on('exit', () => tunnel.kill());
+  tunnel.on('error', (e) => console.error(`board: can't share it, cloudflared didn't start (${e.code ?? e.message})`));
+  tunnel.on('exit', () => { if (shared.host) console.error('board: the shared link has ended'); shared.host = null; });
+  let log = '';
+  tunnel.stderr.on('data', (d) => {
+    if (shared.host) return;
+    log = (log + d).slice(-8000);
+    const host = /https:\/\/([a-z0-9-]+\.trycloudflare\.com)/.exec(log)?.[1];
+    if (host) { shared.host = host; console.log(`shared: https://${host}/?key=${shared.key}`); }
+  });
+}
+
+// A throwaway tunnel holds a stream back until it ends, so over the link the page asks for its events
+// instead: the same stream, handed over in pieces, each answer sent as soon as there is something in it.
+const polls = new Map();
+function poll(req, res, url) {
+  const id = `${url.pathname}|${url.searchParams.get('poll')}`;
+  let p = polls.get(id);
+  if (!p) {
+    if (polls.size >= 40) return fail(res, 503, 'too many open pages');
+    p = { text: '', waiting: null, idle: null, from: Object.assign(new EventEmitter(), { method: 'GET', headers: req.headers, url: url.pathname }) };
+    p.give = () => { const r = p.waiting; if (!r) return; p.waiting = null; clearTimeout(p.timer); const text = p.text; p.text = ''; r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }); r.end(text); };
+    p.to = { headersSent: true, destroyed: false, writableEnded: false, on: () => p.to, once: () => p.to, writeHead: () => p.to, flushHeaders() {}, write: (s) => { p.text += s; if (p.waiting) setTimeout(p.give, 20); return true; }, end() { p.to.writableEnded = true; p.give(); } };
+    polls.set(id, p);
+    handle(p.from, p.to).catch(() => p.to.end());
+  }
+  clearTimeout(p.idle);
+  p.idle = setTimeout(() => { p.to.destroyed = true; p.from.emit('close'); polls.delete(id); }, 45000);
+  p.give(); // an older question from the same page
+  p.waiting = res;
+  p.timer = setTimeout(p.give, p.text ? 0 : 20000);
+  res.on('close', () => { if (p.waiting === res) { p.waiting = null; clearTimeout(p.timer); } });
+}
 function allowed(req) {
   const host = req.headers.host ?? '';
+  if (shared.host && host === shared.host) {
+    const origin = req.headers.origin;
+    if (origin ? origin !== `https://${shared.host}` : req.method !== 'GET' && req.method !== 'HEAD') return false;
+    return sameKey(/(?:^|;\s*)gate_key=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1]);
+  }
   if (host !== `${HOST}:${PORT}` && host !== `localhost:${PORT}`) return false;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = req.headers.origin;
@@ -246,8 +295,13 @@ function allowed(req) {
 }
 
 async function handle(req, res) {
-  if (!allowed(req)) return fail(res, 403, 'not allowed from this origin');
   const url = new URL(req.url, `http://${HOST}`);
+  if (shared.host && req.headers.host === shared.host && url.pathname === '/' && sameKey(url.searchParams.get('key'))) {
+    res.writeHead(302, { 'set-cookie': `gate_key=${shared.key}; Path=/; HttpOnly; Secure; SameSite=Lax`, location: '/', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+    return res.end();
+  }
+  if (!allowed(req)) return fail(res, 403, 'not allowed from this origin');
+  if (req.method === 'GET' && url.searchParams.has('poll') && /^\/api\/gates\/.+\/events$/.test(url.pathname)) return poll(req, res, url);
   const path = url.pathname;
   const parts = path.split('/').filter(Boolean);
 
@@ -422,6 +476,7 @@ function listen(port, tries = 20) {
     PORT = port;
     const { live } = listGates();
     console.log(`http://${HOST}:${port}/`);
+    if (process.argv.includes('--share')) share(port);
     console.error(`board: serving ${LAB}${live ? `, live gate ${live}` : ', no gate live'}`);
   });
 }

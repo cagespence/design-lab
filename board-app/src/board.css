@@ -542,6 +542,7 @@
     --gb-in: 10px;                                     /* the gap to the window, and between things */
     --gb-h: calc(var(--ui-spacing) * 10);              /* a group's height */
     --gb-bar: calc(var(--gb-h) + var(--gb-in) * 2);    /* the room a row of groups takes */
+    --gb-top: var(--gb-bar); --gb-bot: var(--gb-bar);
     --gb-surface: light-dark(oklch(0.915 0.004 265), oklch(0.17 0.004 265));
     --gb-isl: light-dark(white, oklch(0.255 0.005 265));
     --gb-lift: 0 0 0 1px light-dark(rgb(20 22 40 / .07), rgb(255 255 255 / .08)), 0 1px 2px light-dark(rgb(20 22 40 / .06), rgb(0 0 0 / .3)), 0 4px 14px light-dark(rgb(20 22 40 / .07), rgb(0 0 0 / .35));
@@ -554,9 +555,9 @@
   body { background: var(--gb-surface); }
   .board { position: relative; height: 100%; overflow: clip; background: var(--gb-surface); }
   .views, .page, .body { position: absolute; inset: 0; min-height: 0; }
-  .scrim { position: absolute; inset: 0; z-index: 40; background: var(--gb-surface); display: grid; grid-template: var(--gb-bar) minmax(0, 1fr) var(--gb-bar) / minmax(0, 1fr); }
+  .scrim { position: absolute; inset: 0; z-index: 40; background: var(--gb-surface); display: grid; grid-template: var(--gb-top) minmax(0, 1fr) var(--gb-bot) / minmax(0, 1fr); }
   .card { grid-area: 2 / 1; min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); margin-inline: var(--gb-in); }
-  .side { position: absolute; z-index: 5; top: var(--gb-bar); bottom: var(--gb-bar); right: var(--gb-in); width: 372px; display: flex; min-height: 0; border-radius: var(--gb-R); background: var(--gb-isl); box-shadow: var(--gb-lift); overflow: hidden; }
+  .side { position: absolute; z-index: 5; top: var(--gb-top); bottom: var(--gb-bot); right: var(--gb-in); width: 372px; display: flex; min-height: 0; border-radius: var(--gb-R); background: var(--gb-isl); box-shadow: var(--gb-lift); overflow: hidden; }
   :is(.scrim, .body)[data-panel] :is(.card, .grid, .cv-in) { margin-right: calc(372px + var(--gb-in) * 2); }
 
   /* a group */
@@ -721,16 +722,16 @@
   .strip { border-top: 0; padding: 0.75rem 0.25rem 0.25rem; }
   .said { margin-bottom: 0.5rem; border-radius: var(--gb-r); background: var(--gb-isl); font-size: 0.8125rem; }
   main.canvas { position: absolute; inset: 0; background: none; overflow: clip; } /* clip: tabbing to a frame must not scroll it */
-  .cv-in { position: absolute; inset: var(--gb-bar) 0; }
-  .grid { position: absolute; inset: 0; padding-block: calc(var(--gb-bar) + 0.5rem) calc(var(--gb-bar) + 1rem); }
+  .cv-in { position: absolute; inset: var(--gb-top) 0 var(--gb-bot); }
+  .grid { position: absolute; inset: 0; padding-block: calc(var(--gb-top) + 0.5rem) calc(var(--gb-bot) + 1rem); }
   .colh { position: static; background: none; }
   .card[data-kind="across"] { grid-row: 1 / -1; margin-inline: 0; }
-  .across { padding-block: calc(var(--gb-bar) + 0.5rem) calc(var(--gb-bar) + 1rem); }
+  .across { padding-block: calc(var(--gb-top) + 0.5rem) calc(var(--gb-bot) + 1rem); }
   .banners { position: absolute; top: var(--gb-bar); left: 50%; translate: -50% 0; width: max-content; max-width: 80vw; }
   .banner { border: 0; border-radius: var(--gb-R); background: color-mix(in oklab, var(--gb-error) 10%, var(--gb-isl)); box-shadow: var(--gb-lift); font-size: 0.8125rem; }
   .pair2, .preason { padding-inline: 0; } .preason { padding-bottom: 0; }
 
-  .btoast { position: fixed; z-index: 60; left: 50%; bottom: calc(var(--gb-bar) + 0.5rem); translate: -50% 0; display: flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0.25rem 0.25rem 0.875rem; border-radius: var(--gb-R); background: var(--ui-foreground); color: var(--ui-background); box-shadow: var(--ui-shadow); font-size: 0.8125rem; font-weight: 500; }
+  .btoast { position: fixed; z-index: 60; left: 50%; bottom: calc(var(--gb-bot) + 0.5rem); translate: -50% 0; display: flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0.25rem 0.25rem 0.875rem; border-radius: var(--gb-R); background: var(--ui-foreground); color: var(--ui-background); box-shadow: var(--ui-shadow); font-size: 0.8125rem; font-weight: 500; }
   .btoast > span { margin-right: 0.5rem; }
   .btoast [data-slot="button"]:hover { background: color-mix(in oklab, var(--ui-background) 18%, transparent) !important; }
 
@@ -780,4 +781,40 @@
   .pin.more { background: var(--ui-background); color: var(--gb-mark); }
   .anow { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 1rem; }
   .anow .atile, .anow .th { width: 100%; } .anow .th.none { display: grid; place-items: center; }
+
+  /* ==== A phone: the same controls. Where you are takes a second row, the tools are bigger icons without
+     their words, menus and panels take the width. Zooming is two fingers. ==== */
+  .marks[data-marking] { touch-action: none; }
+  @media (max-width: 699px) {
+    .board { height: 100dvh; --gb-bot: calc(3.25rem + var(--gb-in) * 2); }
+    .board:has(.stepper) { --gb-top: calc(var(--gb-bar) + var(--gb-h) + 0.5rem); }
+    .top { flex-wrap: wrap; row-gap: 0.5rem; }
+    .top :is(.where, .place) { display: contents; }
+    .top :is(.where, .place) > .isl.isl-t { order: 1; flex: 1 1 0; min-width: 0; } .top .corner { order: 2; }
+    .top .stepper { order: 3; flex: 1 0 100%; justify-content: space-between; } .top .tag { order: 4; }
+    .stepper .scn { flex: 1 1 0; justify-content: center; }
+    .isl-t .ctitle, .isl-t .wh, .ctitle > .wh { flex: 0 1 auto; min-width: 0; } .ctitle > .t-main { flex: 0 1 auto; }
+    .wh > :is(b, .t-main), .cv-dir, .top-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wh-n, .ctitle .t-sub { display: none; }
+    .scn-b .unit { display: none; } .scn-b > b { max-width: 15rem; }
+    .corner .isl { gap: 0; }
+
+    .dock { display: flex; justify-content: center; gap: 0.375rem; }
+    .dock .isl { height: 3.25rem; }
+    .dock .dk:is(*, [data-slot="button"], [data-slot="popover-trigger"], [data-slot="menu-trigger"]) { justify-content: center; width: 2.75rem; min-width: 2.75rem; height: 2.75rem; padding: 0; }
+    .dock .dk > span { display: none; } .dock :is(.dk, .ib) > .ic { width: 1.375rem; height: 1.375rem; }
+    .dock .dk > .ic:last-child:not(:first-child), .dock kbd { display: none; }
+    .dock .ib:is(*, [data-slot="button"]) { height: 2.75rem; width: 2.75rem; }
+    .dock [data-testid="cv-tools"] { display: none; }
+    .dock .isl > [data-variant="solid"]:only-child { padding-inline: 0.75rem; }
+
+    .pop, .scn-pop, .run-pop, .slot-pop { max-width: calc(100vw - var(--gb-in) * 2); }
+    .arrival { width: calc(100vw - var(--gb-in) * 2); }
+    .pop .ways > :is(button, a), .run-pop .start-item { min-height: 2.75rem; }
+    :is(.scrim, .body)[data-panel] :is(.card, .grid, .cv-in) { margin-right: 0; }
+    .scrim[data-panel] .card { margin-right: var(--gb-in); }
+    .side { left: var(--gb-in); width: auto; top: auto; height: min(62dvh, 34rem); }
+    .grid { grid-template-columns: minmax(0, 1fr); }
+    :is(input, textarea, [contenteditable]) { font-size: 1rem !important; } /* smaller and Safari zooms the page in on it */
+  }
 }

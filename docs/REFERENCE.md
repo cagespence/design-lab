@@ -105,7 +105,7 @@ floors, and subjective exemplar loops. Instead:
 | `rivals.mjs` | Assembles light & dark rival benchmarks from `references/` for F3 visual polish |
 | `gate.mjs` | Builds `gate.json` from `synthesis.json` OR raw stage folders, live-refreshes variations, records feedback |
 | `words.mjs` | Finds titles, captions and descriptions on a gate that are too long, or use lab ids (run by `gate.mjs build`) |
-| `board.mjs` | Local HTTP + SSE server for the Gate Board, prototypes, crops, variations, and local voice |
+| `board.mjs` | Local HTTP + SSE server for the Gate Board, prototypes, crops, variations, and local voice. `--share` also opens it through a throwaway Cloudflare tunnel, behind a key in the link, for a phone. Only when the owner asks: whoever has the link can read the gates and leave notes |
 | `walker.mjs` | Private headless browser driver with `goto <hash>` and `profile <name>` for grouped persona walks |
 | `walks-summary.mjs` | Aggregates grouped per-persona (and single-scenario) walk logs + dead-click counts |
 | `jobs.mjs` | Generates Claude Workflow run files and multi-family CLI batch files + `verify` turn-cap checker |
@@ -141,5 +141,5 @@ as well as running `audit`, `critic`, and `interrogate-static`.
 PLAYWRIGHT_FROM=board-app/package.json node test/smoke.mjs
 
 # Board app build & Playwright UI tests
-cd board-app && npm run build && npm run test:canvas && npm run test:tools && npm run test:variations && npm run test:voice && npm run test:v2
+cd board-app && npm run build && npm run test:canvas && npm run test:tools && npm run test:phone && npm run test:variations && npm run test:voice && npm run test:v2
 ```

@@ -14,7 +14,7 @@ export function Scenario({ g, scn, at, unit, others = [], go, tell = true }) {
     <span className="scn">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger className="scn-b" data-testid="where-scn" aria-label={`Scenario: ${g.scenarioName(scn)}`}>
-          <b>{s.title ?? s.who}</b>{at && <span className="pos"><span data-testid="pos">{at}</span>{unit && ` ${unit}`}</span>}<Icon name="down" />
+          <b>{s.title ?? s.who}</b>{at && <span className="pos"><span data-testid="pos">{at}</span>{unit && <span className="unit">{` ${unit}`}</span>}</span>}<Icon name="down" />
         </PopoverTrigger>
         <PopoverContent className="pop scn-pop" align="center" sideOffset={10} data-testid="scenario">
           <PopoverTitle className="sr">Scenario</PopoverTitle>

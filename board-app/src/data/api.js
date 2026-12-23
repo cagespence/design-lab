@@ -46,8 +46,37 @@ export const fileUrl = (path) => (path ? `/files/${String(path).replace(/^\/+/, 
 // A prototype runs at its own address on the board's origin, so its DOM can be read (D37).
 export const protoUrl = (path) => (path ? '/' + String(path).replace(/^\/+/, '') : null);
 
+// The board's events. On this computer they stream; over a shared link, which holds streams back, the
+// page asks for them again and again (board.mjs, --share).
+function eventsFrom(path) {
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) return new EventSource(path);
+  const on = new EventTarget(), id = Math.random().toString(36).slice(2), stop = new AbortController();
+  let up = false, rest = '';
+  (async () => {
+    while (!stop.signal.aborted) {
+      try {
+        const r = await fetch(`${path}?poll=${id}`, { cache: 'no-store', signal: stop.signal });
+        if (!r.ok) throw new Error(String(r.status));
+        if (!up) { up = true; on.dispatchEvent(new Event('open')); }
+        const parts = (rest + await r.text()).split('\n\n');
+        rest = parts.pop();
+        for (const part of parts) {
+          const get = (k) => part.split('\n').filter((l) => l.startsWith(`${k}:`)).map((l) => l.slice(k.length + 1).trim()).join('\n');
+          if (get('data')) on.dispatchEvent(new MessageEvent(get('event') || 'message', { data: get('data') }));
+        }
+      } catch {
+        if (stop.signal.aborted) return;
+        if (up) { up = false; on.dispatchEvent(new Event('error')); }
+        await new Promise((done) => { setTimeout(done, 1500); });
+      }
+    }
+  })();
+  on.close = () => stop.abort();
+  return on;
+}
+
 export function feedbackEvents(gate, { onFeedback, onGate, onVariations, onOpen, onError }) {
-  const es = new EventSource(`/api/gates/${gate}/feedback/events`);
+  const es = eventsFrom(`/api/gates/${gate}/feedback/events`);
   es.addEventListener('feedback', (e) => { try { onFeedback?.(JSON.parse(e.data)); } catch { /* skip a bad event */ } });
   es.addEventListener('gate', (e) => { try { onGate?.(JSON.parse(e.data)); } catch { /* skip */ } });
   es.addEventListener('variations', (e) => { try { onVariations?.(JSON.parse(e.data)); } catch { /* skip */ } });
@@ -85,7 +114,7 @@ export async function cleanVoice(gate, body) {
   })).json();
 }
 export function voiceEvents(gate, { onEvent, onOpen, onError }) {
-  const es = new EventSource(`/api/gates/${gate}/voice/events`);
+  const es = eventsFrom(`/api/gates/${gate}/voice/events`);
   es.addEventListener('voice', (e) => { try { onEvent(JSON.parse(e.data)); } catch { /* skip */ } });
   es.addEventListener('open', () => onOpen?.());
   es.addEventListener('error', () => onError?.());
