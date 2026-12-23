@@ -141,7 +141,7 @@ try {
   await check('F2 combine round: a mix opens on its live prototype, with Frames beside it', async () => {
     await at('#edge-combine-open');
     await page.locator('.scrim iframe').first().waitFor();
-    assert(await page.getByRole('radio', { name: /Frames/ }).count() + await page.getByText(/^Frames/).count() > 0, 'Frames switch');
+    assert(await T('to-frames').count() === 1, 'its frames are one press away');
   });
   await check('D5 + row 99 (again here): parts on a frame as regions; a tag starts a note on the part', async () => {
     await at('#s03-thread');

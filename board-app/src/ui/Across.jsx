@@ -71,7 +71,7 @@ export function Across({ g, view, set, doc }) {
                     <div key={f.id} className="atile">
                       <button className="th" onClick={() => go(d, (v) => showFrame(v, d.id, scn, f.id))} aria-label={`Open ${f.caption}`}>
                         <FrameImage frame={f} fit="cover" />
-                        {n > 0 && <span className="cnt"><Icon name="notes" />{n}</span>}
+                        {n > 0 && <span className="cnt"><Icon name="notes16" />{n}</span>}
                       </button>
                       <span className="lb" title={f.caption}>{f.key && <span className="key">key</span>}{f.caption}</span>
                     </div>

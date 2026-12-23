@@ -61,7 +61,7 @@ export function Grid({ g, view, set, doc, tw, inert }) {
         <div key={d.id} className="tile" data-dir={d.id} data-last={last ? '' : undefined}>
           <button className="th" onClick={() => openCard({ t: 'sketch', dir: d.id })} aria-label={`Open ${d.name}`}>
             <FrameImage frame={d.frames[0]} fit="cover" />
-            {n > 0 && <span className="cnt" title={`${n} ${n === 1 ? 'note' : 'notes'}`}><Icon name="notes" />{n}</span>}
+            {n > 0 && <span className="cnt" title={`${n} ${n === 1 ? 'note' : 'notes'}`}><Icon name="notes16" />{n}</span>}
             {last && <span className="lasttag">Last viewed</span>}
           </button>
           <div className="nm" title={d.name}>{d.name}</div>

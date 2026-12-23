@@ -64,7 +64,7 @@ function place(groups, ratios, z0, tight) {
 }
 
 export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
-  const port = useRef(null), world = useRef(null), over = useRef(null);
+  const port = useRef(null), inner = useRef(null), world = useRef(null), over = useRef(null);
   const cam = useRef(view.cam ?? null);
   const fly = useRef(0);
   const before = useRef(null);
@@ -144,7 +144,7 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
   };
 
   useLayoutEffect(() => {
-    const el = port.current;
+    const el = inner.current;
     const f = () => setSize((o) => (o?.w === el.clientWidth && o.h === el.clientHeight ? o : { w: el.clientWidth, h: el.clientHeight }));
     const ro = new ResizeObserver(f); ro.observe(el); f();
     return () => { ro.disconnect(); cancelAnimationFrame(fly.current); };
@@ -183,7 +183,7 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
       cancelAnimationFrame(fly.current);
       const c = cam.current;
       if (e.ctrlKey || e.metaKey) {
-        const r = el.getBoundingClientRect();
+        const r = inner.current.getBoundingClientRect();
         cam.current = zoomAt(c.z * Math.exp(-clamp(e.deltaY, -60, 60) * 0.01), e.clientX - r.left, e.clientY - r.top);
       } else {
         const { map: m, size: s } = live.current;
@@ -249,6 +249,7 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
 
   return (
     <main className="canvas" ref={port} onPointerDown={down} aria-label="Everything at this gate" data-testid="canvas" data-all={all ? '' : undefined} data-drag={dragging ? '' : undefined} data-in={cur ? '' : undefined} data-comment={view.marking && !cur ? '' : undefined}>
+      <div className="cv-in" ref={inner}>
       <div className="cv-w" ref={world}>
         {map.labels.map((l) => (
           <div key={l.id} className={l.row ? 'cv-l' : 'cv-l cv-g'} style={{ left: l.x, top: l.y }}>
@@ -277,28 +278,35 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
             notes={marksOn(doc, t)} onPoint={(r) => act.open(newMark(t, r))} onBox={(r) => act.open(newMark(t, r))} />}
         </div>
       )}
+      </div>
       <InDock when={!cur && !view.card}>
-        <div className="ctl" data-testid="cv-tools" role="group" aria-label="Size">
+        <div className="isl" data-testid="cv-tools" role="group" aria-label="Size">
           <IconButton icon="zoomout" label="Zoom out" onClick={() => go(zoomAt(cam.current.z / 1.5, size.w / 2, size.h / 2), 160)} />
           <Button className="cv-pc" title="Back to the opening size" data-testid="cv-zoom" onClick={() => show(false)}>{pc}%</Button>
           <IconButton icon="zoomin" label="Zoom in" onClick={() => go(zoomAt(cam.current.z * 1.5, size.w / 2, size.h / 2), 160)} />
-          <Button data-testid="cv-fit" aria-pressed={all} onClick={() => show(!all)}>Fit all</Button>
+          <IconButton icon="fit" label={all ? 'Back to the opening size' : 'Fit everything'} data-testid="cv-fit" aria-pressed={all} onClick={() => show(!all)} />
         </div>
       </InDock>
       {cur && (
-        <InDock when={!view.card}>
-          <IconButton icon="back" label="Back out (Esc)" data-testid="cv-out" onClick={() => { act.settle(); set((v) => ({ ...v, cf: null, marking: false })); }} />
-          <Button data-variant="solid" data-testid="cv-run" onClick={() => run(cur)} title="Enter">
-            {startFor(cur) || cur.row.start ? <><Icon name="play" /><span>{startFor(cur) ? 'Run from here' : 'Run prototype'}</span></> : <span>Open</span>}
-          </Button>
+        <InDock to="place" when={!view.card}>
+          <div className="isl isl-t">
+            <IconButton icon="back" label="Back out (Esc)" data-testid="cv-out" onClick={() => { act.settle(); set((v) => ({ ...v, cf: null, marking: false })); }} />
+            <span className="ctitle" data-testid="cv-bar"><b className="t-main cv-dir">{cur.row.d.name}</b><span className="t-sub cv-cur" title={cur.f.caption}>{cur.f.caption ?? cur.f.label}</span></span>
+          </div>
           {cur.row.frames.length > 1 && (
-            <span className="ctl stepper">
+            <span className="isl stepper">
               <IconButton icon="left" label="Previous frame (←)" disabled={cur.i === 0} onClick={() => step(-1, 0)} />
               <span className="pos">{cur.i + 1} of {cur.row.frames.length}</span>
               <IconButton icon="right" label="Next frame (→)" disabled={cur.i === cur.row.frames.length - 1} onClick={() => step(1, 0)} />
             </span>
           )}
-          <span className="cap-t" data-testid="cv-bar"><b className="cv-dir">{cur.row.d.name}</b><span className="cv-cur" title={cur.f.caption}>{cur.f.caption ?? cur.f.label}</span></span>
+        </InDock>
+      )}
+      {cur && (
+        <InDock to="right" when={!view.card}>
+          <span className="isl"><Button data-variant="solid" data-testid="cv-run" onClick={() => run(cur)} title="Enter">
+            {startFor(cur) || cur.row.start ? <><Icon name="play" /><span>{startFor(cur) ? 'Run from here' : 'Run prototype'}</span></> : <span>Open</span>}
+          </Button></span>
         </InDock>
       )}
     </main>

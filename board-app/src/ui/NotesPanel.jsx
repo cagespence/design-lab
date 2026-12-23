@@ -92,17 +92,9 @@ export function CardPanel({ g, view, set, state, store }) {
   }
   return (
     <div className="panel" data-testid="notes-panel">
-      {agents.length ? (
-        <div className="phead">
-          <div className="ctl" role="tablist" aria-label="Whose notes">
-            <button role="tab" aria-selected={tab === 'mine'} data-testid="tab-mine" onClick={() => set((v) => ({ ...v, ptab: 'mine' }))}>{ro ? 'Notes' : 'Your notes'} <span data-count="notes">{counts(doc).notes}</span></button>
-            <button role="tab" aria-selected={tab === 'agents'} data-testid="tab-agents" onClick={() => set((v) => ({ ...v, ptab: 'agents' }))}>Agents <span>{agents.length}</span></button>
-          </div>
-          <span className="spacer" />
-          {!ro && tab === 'mine' && <CleanButton prefix="card" />}
-          <IconButton icon="close" label="Hide the notes" onClick={() => set((v) => ({ ...v, panelCard: false }))} />
-        </div>
-      ) : <Head title={ro ? 'Notes' : 'Your notes'} n={counts(doc).notes} onClose={() => set((v) => ({ ...v, panelCard: false }))} label="Hide the notes">{!ro && <CleanButton prefix="card" />}</Head>}
+      {tab === 'agents'
+        ? <Head title="What the agents said" n={agents.length} onClose={() => set((v) => ({ ...v, panelCard: false }))} label="Hide what the agents said" />
+        : <Head title={ro ? 'Notes' : 'Your notes'} n={counts(doc).notes} onClose={() => set((v) => ({ ...v, panelCard: false }))} label="Hide the notes">{!ro && <CleanButton prefix="card" />}</Head>}
       <div className="pscroll" data-scroll="card" key={tab}>
         {tab === 'agents' ? <AgentList g={g} d={dirById(g, c.dir)} view={view} set={set} store={store} doc={doc} ro={ro} /> : body}
         {tab === 'mine' && elsewhere > 0 && (

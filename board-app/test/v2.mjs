@@ -439,6 +439,7 @@ try {
 
   await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
   const page = await ctx.newPage();
+  const pickProfile = async (id) => { await page.getByTestId('profile').click(); await page.locator(`.prof-b[data-profile="${id}"]`).click(); };
   page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
 
   // ---- 1. Multi-frame visual gate (desktop + phone + dark ordering & Strip navigation) ----
@@ -608,38 +609,38 @@ try {
     await page.keyboard.press('Escape');
 
     // Profile switcher: 3 valid { id, label } buttons, malformed entries dropped (zero "[object Object]").
-    const profBtns = page.locator('[data-testid=profile-switch] .prof-b');
+    await page.getByTestId('profile').click();
+    const profBtns = page.locator('.prof-b');
     await profBtns.first().waitFor();
     assert((await profBtns.count()) === 3, `expected 3 profile buttons, got ${await profBtns.count()}`);
     const labels = await profBtns.allTextContents();
     assert(labels.join('|') === 'Typical (12 items)|Empty state|Stress (200 rows)', `profile labels: ${labels.join('|')}`);
     assert(!labels.some((l) => l.includes('[object Object]')), 'no [object Object]');
 
-    // :focus-visible keyboard outline check on .prof-b.
-    await profBtns.nth(2).focus();
+    await page.keyboard.press('Escape');
+    // :focus-visible keyboard outline check on the menu's button.
+    const trigger = page.getByTestId('profile');
+    await trigger.focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
-    const focusOutline = await profBtns.nth(2).evaluate((el) => {
-      const st = getComputedStyle(el);
-      return { style: st.outlineStyle, width: st.outlineWidth };
-    });
-    assert(focusOutline.style !== 'none' && focusOutline.width !== '0px', `prof-b focus outline: ${JSON.stringify(focusOutline)}`);
+    const focusOutline = await trigger.evaluate((el) => { const st = getComputedStyle(el); return { style: st.outlineStyle, width: st.outlineWidth }; });
+    assert(focusOutline.style !== 'none' && focusOutline.width !== '0px', `focus outline: ${JSON.stringify(focusOutline)}`);
 
     // Switch to Stress -> persists across scenario stepping (Prev to s02_review), Frames->Prototype toggle, AND SSE rev++!
-    await page.locator('.prof-b[data-profile="stress"]').click();
+    await pickProfile('stress');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 2000, 'switched to stress');
-    assert((await page.locator('.prof-b[data-profile="stress"]').getAttribute('aria-pressed')) === 'true', 'stress pressed');
+    assert((await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'stress', 'stress pressed');
 
     // Step Prev from Edge cases -> Scenario 2 (#s02_review) -> stress persists!
     await page.getByTestId('prev').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#s02_review', 3000, 'stepped to #s02_review');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 3000, 'stress persisted across scenario step');
-    assert((await page.locator('.prof-b[data-profile="stress"]').getAttribute('aria-pressed')) === 'true', 'stress pill stayed pressed');
+    assert((await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'stress', 'stress pill stayed pressed');
 
     // Toggle Frames -> Prototype -> stress persists!
-    await page.locator('.switch [data-slot=segmented-control-item]', { hasText: 'Frames' }).click();
+    await page.getByTestId('to-frames').click();
     await page.getByTestId('frame-stage').waitFor();
-    await page.locator('.switch [data-slot=segmented-control-item]', { hasText: 'Prototype' }).click();
+    await page.getByTestId('to-proto').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 3000, 'stress persisted across Frames->Prototype toggle');
 
     // Trigger SSE rev++ -> stress persists!
@@ -651,7 +652,7 @@ try {
     // Switch to Scenario 1 (#s01-start), switch to Empty state, make a comment note (records screen "#s01-start;profile=empty").
     await page.getByTestId('prev').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#s01-start', 3000, 'stepped to #s01-start');
-    await page.locator('.prof-b[data-profile="empty"]').click();
+    await pickProfile('empty');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:empty', 2000, 'switched to empty');
     await sleep(80);
     await page.getByTestId('comment').click();
@@ -667,12 +668,12 @@ try {
     await page.getByTestId('comment').click();
 
     // Switch back to Typical, open NotesPanel, click the Empty-state note -> goNote replays gateApplyScreen AND syncs aria-pressed to empty!
-    await page.locator('.prof-b[data-profile="typical"]').click();
-    await waitFor(async () => (await page.locator('.prof-b[data-profile="typical"]').getAttribute('aria-pressed')) === 'true', 2000, 'back on typical');
+    await pickProfile('typical');
+    await waitFor(async () => (await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'typical', 2000, 'back on typical');
     await page.getByTestId('card-count').click();
     await page.locator('[data-testid=note] button.lnk').first().click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:empty', 3000, 'goNote replayed empty profile');
-    await waitFor(async () => (await page.locator('.prof-b[data-profile="empty"]').getAttribute('aria-pressed')) === 'true', 3000, 'profile pill synced to empty after goNote');
+    await waitFor(async () => (await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'empty', 3000, 'profile pill synced to empty after goNote');
 
     // Now pick #s02_review from the Start menu while screens[k] was set by goNote -> must NOT yank back to #s01-start!
     await page.getByTestId('start').click();
@@ -725,7 +726,7 @@ try {
     await waitFor(async () => (await page.getByTestId('pin').count()) === 1, 2000, 'typical note pin shown');
 
     // Switch to stress -> typical pin hides because screen changed to "#s01-start;profile=stress".
-    await page.locator('.prof-b[data-profile="stress"]').click();
+    await pickProfile('stress');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 2000, 'switched to stress');
     await waitFor(async () => (await page.getByTestId('pin').count()) === 0, 2000, 'typical pin hidden under stress');
 
@@ -733,11 +734,11 @@ try {
     await page.getByTestId('card-count').click();
     await page.locator('[data-testid=note]', { hasText: 'Typical CTA spacing is great' }).locator('button.lnk').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:typical', 3000, 'goNote restored typical without gateDataProfile');
-    await waitFor(async () => (await page.locator('.prof-b[data-profile="typical"]').getAttribute('aria-pressed')) === 'true', 3000, 'typical pill pressed after goNote');
+    await waitFor(async () => (await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'typical', 3000, 'typical pill pressed after goNote');
     await waitFor(async () => (await page.getByTestId('pin').count()) === 1, 3000, 'typical note pin visible after goNote');
 
     // Leave a second note in empty profile on s01 (records screen "#s01-start;profile=empty").
-    await page.locator('.prof-b[data-profile="empty"]').click();
+    await pickProfile('empty');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:empty', 2000, 'switched to empty');
     await sleep(80);
     await page.getByTestId('comment').click();
@@ -748,20 +749,20 @@ try {
     await page.getByTestId('comment').click();
 
     // Replay the empty note via NotesPanel (sets view.screens['r2-a|s01'] = '#s01-start;profile=empty').
-    await page.locator('.prof-b[data-profile="typical"]').click();
-    await waitFor(async () => (await page.locator('.prof-b[data-profile="typical"]').getAttribute('aria-pressed')) === 'true', 2000, 'back to typical');
+    await pickProfile('typical');
+    await waitFor(async () => (await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'typical', 2000, 'back to typical');
     await page.locator('[data-testid=note]', { hasText: 'Empty CTA is clean' }).locator('button.lnk').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:empty', 3000, 'replayed empty note');
 
     // Step Next to s02 -> switch profile to stress -> step Prev back to s01 -> MUST stay on stress (stale screens[k] cleared by step)!
     await page.getByTestId('next').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#s02-review', 3000, 'stepped to s02');
-    await page.locator('.prof-b[data-profile="stress"]').click();
+    await pickProfile('stress');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 2000, 'switched s02 to stress');
     await page.getByTestId('prev').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#s01-start', 3000, 'stepped back to s01');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 3000, 's01 stayed on stress after stepping back');
-    assert((await page.locator('.prof-b[data-profile="stress"]').getAttribute('aria-pressed')) === 'true', 'stress pill stayed pressed on s01');
+    assert((await page.getByTestId('profile-switch').getAttribute('data-profile')) === 'stress', 'stress pill stayed pressed on s01');
 
     // Verify close() + open() also clears stale screens[k]: replay empty note -> close to grid -> open s02 -> switch to stress -> close -> open s01 -> stays stress!
     await page.locator('[data-testid=note]', { hasText: 'Empty CTA is clean' }).locator('button.lnk').click();
@@ -769,7 +770,7 @@ try {
     await page.getByTestId('back').click();
     await page.locator('.tile[data-dir="r2-a"][data-scn="s02"] .th').click();
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#route-label').textContent()) === 'ROUTE:#s02-review', 3000, 'opened s02 from grid');
-    await page.locator('.prof-b[data-profile="stress"]').click();
+    await pickProfile('stress');
     await waitFor(async () => (await page.frameLocator('[data-testid=proto]').locator('#profile-banner').textContent()) === 'PROFILE:stress', 2000, 's02 stress from grid');
     await page.getByTestId('back').click();
     await page.locator('.tile[data-dir="r2-a"][data-scn="s01"] .th').click();

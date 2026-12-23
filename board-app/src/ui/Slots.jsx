@@ -99,28 +99,27 @@ const pct = (r) => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w
 // the area it changes; the area itself is never tinted.
 export function SlotDock({ state, notes = [], onNote, readOnly, justReady }) {
   const { mounted, near, point, setSlot, stepSlot } = state;
-  // Names go first when there isn't room for every control, then the longest options are cut short.
+  // When there isn't room for every control, names go first, then the way back, then long options are cut short.
   const ref = useRef(null);
   const names = mounted.map((s) => `${s.id}${s.options.length}`).join();
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
-    const fit = () => { for (const n of ['0', '1', '2']) { el.dataset.tight = n; if (el.scrollWidth <= el.clientWidth + 1) break; } };
+    const fit = () => { for (const n of ['0', '1', '2', '3']) { el.dataset.tight = n; if (el.scrollWidth <= el.clientWidth + 1) break; } };
     const ro = new ResizeObserver(fit); ro.observe(el.parentElement); fit();
     return () => ro.disconnect();
   }, [names]);
   if (!mounted.length) return null;
   return (
-    <div ref={ref} className="vdock" role="group" aria-label="Variations on this screen" data-testid="slots-dock" data-ready={justReady ? '' : undefined}>
+    <div ref={ref} className="isl vdock" role="group" aria-label="Variations on this screen" data-testid="slots-dock" data-ready={justReady ? '' : undefined}>
       {mounted.map((s) => {
         const cur = s.options[s.index] ?? s.options[0];
         const mine = notes.filter((n) => n.about?.slot === s.id);
         return (
-          <div key={s.id} className="ctl vd" role="group" aria-label={`${s.label}: ${cur.label}, ${s.index + 1} of ${s.options.length}`} data-testid="slot" data-slot-id={s.id} data-variant={s.active}
+          <div key={s.id} className="vd" role="group" aria-label={`${s.label}: ${cur.label}, ${s.index + 1} of ${s.options.length}`} data-testid="slot" data-slot-id={s.id} data-variant={s.active}
             data-near={near === s.id ? '' : undefined} onPointerEnter={() => point(s.id)} onPointerLeave={() => point(null)} onFocus={() => point(s.id)}
             onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) point(null); }}>
             <IconButton icon="left" label="Previous option ([)" onClick={() => stepSlot(s.id, -1)} data-testid="slot-prev" />
-            <IconButton icon="right" label="Next option (])" onClick={() => stepSlot(s.id, 1)} data-testid="slot-next" />
             <Menu onAction={(id) => setSlot(s.id, id)}>
               <MenuTrigger className="vd-o" data-testid="slot-label" title={`${s.label}: ${cur.label}`}>
                 <span className="vd-l">{s.label}</span>
@@ -135,6 +134,7 @@ export function SlotDock({ state, notes = [], onNote, readOnly, justReady }) {
                 })}
               </MenuContent>
             </Menu>
+            <IconButton icon="right" label="Next option (])" onClick={() => stepSlot(s.id, 1)} data-testid="slot-next" />
             {!readOnly && <IconButton icon="addcomment" label={`Note on ${cur.label}`} onClick={() => onNote(s)} data-testid="slot-note" />}
           </div>
         );
@@ -160,7 +160,7 @@ export function VariationsAction({ g, doc, varStatus, onRequest, readOnly, reque
   if (status === 'requested' || status === 'building') {
     const n = varStatus?.requests?.length || pending.length;
     return (
-      <span className="var-status" data-status={status} data-testid={tid('variations-status')} role="status"
+      <span className="isl var-status" data-status={status} data-testid={tid('variations-status')} role="status"
         title="Your variations are being generated right inside this gate. Keep reviewing — they will appear automatically when ready.">
         <span className="var-dot" aria-hidden="true" />
         <span>{status === 'building' ? 'Building variations…' : `Variations requested${n ? ` (${n})` : ''}…`}</span>
@@ -169,7 +169,7 @@ export function VariationsAction({ g, doc, varStatus, onRequest, readOnly, reque
   }
   if (!pending.length) return null;
   return (
-    <Button
+    <span className="isl"><Button
       className="varb"
       data-testid={tid('request-variations')}
       disabled={requesting}
@@ -179,6 +179,6 @@ export function VariationsAction({ g, doc, varStatus, onRequest, readOnly, reque
       <Icon name="k-variations" />
       <span>{requesting ? 'Requesting…' : 'Request variations'}</span>
       <span className="var-n">{pending.length}</span>
-    </Button>
+    </Button></span>
   );
 }

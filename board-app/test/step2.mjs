@@ -119,7 +119,7 @@ try {
     const frame = page.frameLocator('[data-testid=proto]');
     await frame.locator('.list-head').waitFor({ timeout: 5000 });
     assert((await frame.locator('.list-head').textContent()).includes('9 waiting'), 'the prototype runs from its start');
-    assert(await page.locator('.switch [data-checked]').textContent() === 'Prototype', 'switch on Prototype');
+    assert(await page.getByTestId('to-frames').count() === 1, 'switch on Prototype');
     assert((await page.getByTestId('start').textContent()).startsWith('Monday'), 'names its start');
     assert(await page.getByTestId('restart').isVisible(), 'restart');
     await page.getByTestId('start').click();
@@ -147,7 +147,7 @@ try {
 
   await check('row 17 s02-frames: only this scenario\'s frames in the strip, labels on two lines', async () => {
     await at('#s02-frames');
-    assert(await page.locator('.switch [data-checked]').textContent() === 'Frames 3', 'switch on Frames');
+    assert(await page.getByTestId('to-proto').count() === 1, 'switch on Frames');
     const n = await page.locator('.strip .st').count();
     assert(n === 3, `${n} frames in the strip (Ledger has three for s02)`);
     const clamp = await page.locator('.strip .lb').first().evaluate((e) => getComputedStyle(e).webkitLineClamp);
@@ -213,7 +213,7 @@ try {
 
   await check('row 85 s02-switch: the switch moved to Frames shows only this scenario\'s frames', async () => {
     await at('#s02-monday');
-    await page.locator('.switch [data-slot=segmented-control-item]', { hasText: 'Frames' }).click();
+    await page.getByTestId('to-frames').click();
     assert(await page.locator('.strip .st').count() === 4, 'four frames');
     assert(await page.getByTestId('live-stage').count() === 0, 'no live prototype');
   });
@@ -260,7 +260,7 @@ try {
     await at('#s02-across');
     await page.locator('.arow').nth(1).locator('.atile:not(.lead) .th').nth(1).click();
     assert((await page.getByTestId('back').getAttribute('aria-label')).includes('every direction'), 'Back to every direction');
-    assert((await page.locator('.switch [data-checked]').textContent()).startsWith('Frames'), 'on Frames');
+    assert(await page.getByTestId('to-proto').count() === 1, 'on Frames');
     assert((await page.getByTestId('pos').textContent()).startsWith('2 of'), 'on the frame clicked');
     await page.getByTestId('back').click();
     assert(await page.getByTestId('across').isVisible(), 'back in the across view');
@@ -280,7 +280,7 @@ try {
 
   await check('C9: narrow the grid and across view to some directions, then Show everything', async () => {
     await at('#s02-start');
-    await page.getByTestId('filter').click();
+    await page.getByTestId('display').click();
     await page.getByRole('checkbox', { name: 'Approval inbox' }).click();
     await page.keyboard.press('Escape');
     assert(await page.locator('.dsec').count() === 1, 'one direction');
@@ -339,7 +339,7 @@ try {
     await page.locator('.grid .tile .th').nth(0).click();
     // Its starts and frames share scenarios, so it opens live; the switch shows the frames.
     assert(await page.getByTestId('live-stage').isVisible(), 'the real prototype runs');
-    await page.locator('.switch [data-slot=segmented-control-item]', { hasText: 'Frames' }).click();
+    await page.getByTestId('to-frames').click();
     const img = page.getByTestId('frame-stage').locator('img');
     await img.waitFor();
     await page.waitForFunction(() => document.querySelector('[data-testid=frame-stage] img')?.complete);

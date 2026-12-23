@@ -8,16 +8,17 @@ import { targetOf } from '../model/marks.js';
 import { answered, answerOf } from '../model/notes.js';
 import { homeOf } from '../model/view.js';
 import { AgentButton, agentsOpen } from './AgentNotes.jsx';
-import { SaveStatus } from './Header.jsx';
+import { Display } from './Display.jsx';
+import { SaveStatus, SubmitControl } from './Header.jsx';
 import { Icon } from './icons.jsx';
 import { VariationsAction } from './Slots.jsx';
 import { TalkButton, VoiceSlot } from './VoiceBar.jsx';
 
-// The one bar of tools, in the same place on every view, so Talk, Comment and Notes never move. On
-// its left is what the view itself offers (zoom, the variations on this screen), which each view
-// puts there with <InDock>. The bar above says where you are; this one is what you do.
-export const DockContext = createContext({ mid: null, top: null });
-export function InDock({ to = 'mid', when = true, children }) {
+// The tools float in three places that never move: the ones you hold in the middle (use the design,
+// comment, talk), what this view offers to its left, what's running to its right. Reading the notes
+// and Submit are in the top corner. A view puts its own controls there with <InDock>.
+export const DockContext = createContext({ left: null, right: null, place: null });
+export function InDock({ to = 'left', when = true, children }) {
   const el = useContext(DockContext)[to];
   return el && when ? createPortal(children, el) : null;
 }
@@ -26,42 +27,61 @@ export function DockButton({ icon, label, tip, keys, children, className = '', .
   return (
     <Tooltip>
       <TooltipTrigger render={<Button className={`dk ${className}`} aria-label={rest['aria-label'] ?? label} {...rest} />}>
-        <Icon name={icon} /><span className="dk-w">{label}</span>{children}
+        <Icon name={icon} on={!!rest['aria-pressed']} /><span className="dk-w">{label}</span>{children}
       </TooltipTrigger>
       <TooltipContent>{tip ?? label}{keys && <kbd>{keys}</kbd>}</TooltipContent>
     </Tooltip>
   );
 }
 
-export function Dock({ g, view, set, state, act, varCtrl, setMid }) {
+export function Dock({ g, view, set, state, act, setLeft, setRight }) {
+  const c = view.card;
+  const ro = state.readOnly;
+  const home = g.kind !== 'pairs' && !c;
+  const canComment = c ? !!targetOf(g, view) : home && homeOf(g, view) === 'canvas';
+  return (
+    <footer className="dock" data-testid="dock">
+      <div className="dock-l">
+        {home && !view.cf && <Display g={g} view={view} set={set} />}
+        <div className="dock-s" ref={setLeft} />
+      </div>
+      {!ro && (
+        <div className="isl tools" role="toolbar" aria-label="Tools">
+          {g.kind !== 'pairs' && (
+            <>
+              <DockButton icon="use" label={c?.t === 'item' ? 'Use the design' : 'Look around'} keys="V" data-testid="use" aria-pressed={!view.marking} onClick={() => { if (view.marking) act.toggle(); }} />
+              <DockButton icon="addcomment" label="Comment" keys="C" className="cmb" data-testid={c ? 'comment' : 'cv-comment'} aria-pressed={view.marking && canComment} disabled={!canComment}
+                tip={canComment ? 'Comment: click anything, or drag a box. Or hold ⌥ and click any time' : 'Open a screen to comment on it'} onClick={() => act.toggle()} />
+            </>
+          )}
+          <TalkButton prefix={c ? 'card' : ''} />
+        </div>
+      )}
+      <div className="dock-r">
+        {!ro && <VoiceSlot />}
+        <span className="spacer" />
+        <div className="dock-s" ref={setRight} />
+      </div>
+    </footer>
+  );
+}
+
+// The top corner, the same on every view: the agents' notes, yours, and Submit.
+export function Corner({ g, view, set, state, store, act, varCtrl }) {
   const c = view.card;
   const ro = state.readOnly;
   const on = !c && !!view.cf ? targetOf(g, view) : null; // the frame moved in on, on the canvas
   const d = c?.dir ? dirById(g, c.dir) : on?.dir ?? null;
-  const canvas = !c && homeOf(g, view) === 'canvas' && g.kind !== 'pairs';
-  const canComment = !ro && (c ? !!targetOf(g, view) : canvas);
-  const pre = c ? 'card' : '';
   return (
-    <footer className="dock" data-testid="dock">
-      <div className="dock-m" ref={setMid} />
+    <div className="corner">
       {!ro && <SaveStatus state={state} />}
-      {!ro && <VoiceSlot />}
-      {!ro && <VariationsAction g={g} doc={state.doc} varStatus={varCtrl?.status} onRequest={varCtrl?.request} readOnly={ro} requesting={varCtrl?.requesting} prefix={pre} />}
-      {/* From the corner in, so what one view adds never moves what every view has. */}
-      <div className="ctl dock-t" role="group" aria-label="Read the notes">
+      {!ro && <VariationsAction g={g} doc={state.doc} varStatus={varCtrl?.status} onRequest={varCtrl?.request} readOnly={ro} requesting={varCtrl?.requesting} prefix={c ? 'card' : ''} />}
+      <div className="isl">
         {d && c?.t !== 'pair' && <AgentButton g={g} d={d} view={view} set={set} frame={on?.frame} />}
         <NotesButton g={g} view={view} set={set} doc={state.doc} />
+        {!ro && <SubmitControl state={state} onSubmit={() => { act.settle(); store.submit(); }} />}
       </div>
-      {(canComment || !ro) && (
-        <div className="ctl dock-t" role="group" aria-label="Leave a note">
-          {canComment && (
-            <DockButton icon="addcomment" label="Comment" keys="C" className="cmb" data-testid={c ? 'comment' : 'cv-comment'} aria-pressed={view.marking}
-              tip={view.marking ? 'Stop commenting' : 'Click anything to note it, or hold ⌥ and click any time'} onClick={() => act.toggle()} />
-          )}
-          {!ro && <TalkButton prefix={pre} />}
-        </div>
-      )}
-    </footer>
+    </div>
   );
 }
 

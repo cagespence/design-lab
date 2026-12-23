@@ -12,9 +12,13 @@ prototypes, on one origin at `http://127.0.0.1:4317/`.
 - `src/pick/` element picking on a live prototype through the same-origin iframe, keeping marks on what they're about
 - `src/model/` what the board shows: the gate, the view, marks, and the agents' notes
 - `src/voice/` talking: `timeline.js` decides which note words belong to, by what was open when they were said (never by the mouse)
-- `src/ui/` the board's parts. `Dock.jsx` is the bottom bar; a view puts its own controls there with `<InDock>`
-- `src/board.css`: the bars have one height, one control height and one corner, and two shapes: a plain button, and
-  `.ctl`, a quiet track holding buttons that belong together. New controls use one of those two
+- `src/ui/` the board's parts. `Dock.jsx` holds the floating groups along the top and bottom; a view puts its own
+  controls in one with `<InDock to="left|right|place">`. `Display.jsx` is the View menu
+- `src/ui/icons.jsx`: Microsoft's Fluent icons (MIT), only the ones the board uses, at the size each was drawn for. A
+  control that is on shows the filled one
+- `src/board.css`: controls sit in floating groups (`.isl`) on a neutral surface, clear of the window's edge, and the
+  design lies between them. One group height, one control height, one corner. A choice of view goes in the View menu,
+  not in another switch
 - `scripts/fixture-lab.mjs` makes a throwaway lab from a handoff folder's fixture data
 - `test/step1.mjs`, `step2.mjs`, `step3.mjs`, `step4.mjs`, `step5.mjs`: one per build step. All of them: `GATE_BOARD_LAB=<lab with handoff/> npm test`
 - `test/canvas.mjs`, `tools.mjs`, `variations.mjs`, `voice.mjs`, `v2.mjs`: one per feature, each on its own throwaway lab. `npm run test:canvas` and so on

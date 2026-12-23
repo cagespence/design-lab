@@ -134,7 +134,7 @@ function AgentNote({ g, d, a, view, set, store, doc, ro }) {
         {!ro && (
           <span className="ag-act" role="group" aria-label="Your answer">
             <IconButton icon="agree" className="ib sm" label="Agree" aria-pressed={said === 'agree'} onClick={() => answer('agree')} data-testid="agent-agree" />
-            <IconButton icon="close" className="ib sm" label="Disagree" aria-pressed={said === 'disagree'} onClick={() => answer('disagree')} data-testid="agent-disagree" />
+            <IconButton icon="close16" className="ib sm" label="Disagree" aria-pressed={said === 'disagree'} onClick={() => answer('disagree')} data-testid="agent-disagree" />
             <IconButton icon="reply" className="ib sm" label="Reply" onClick={() => (note ? document.querySelector(`textarea[data-nid="${note.id}"]`)?.focus() : setReply(true))} data-testid="agent-reply" />
           </span>
         )}

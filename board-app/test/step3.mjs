@@ -138,18 +138,18 @@ try {
     assert(await page.locator('.pin.flash').count() === 1, 'flashed');
   });
 
-  await check('D3 a drag draws a box: the note card carries the four kinds (row 32)', async () => {
+  await check('D3 a drag draws a box: the note card carries what should happen (row 32)', async () => {
     await at('#s04-comment');
     await page.mouse.move(500, 200); await page.mouse.down(); await page.mouse.move(600, 260, { steps: 5 }); await page.mouse.move(700, 330, { steps: 5 }); await page.mouse.up();
     assert(await page.locator('.boxm.drawing.sel').count() === 1, 'a box');
     const kinds = await T('notecard').locator('.kb').allTextContents();
-    assert(kinds.join(',') === 'Remove,Rework,Variations,Note', `kinds ${kinds}`);
+    assert(kinds.join(',') === 'Remove,Rework,Variations', `kinds ${kinds}`);
   });
 
-  await check('row 32 s04-kinds: the four kinds, Note on; a plain note box needs words', async () => {
+  await check('row 32 s04-kinds: what should happen, none on; a plain note box needs words', async () => {
     await at('#s04-kinds');
-    assert(await T('notecard').locator('.kb').count() === 4, 'four');
-    assert(await T('notecard').locator('.kb[aria-pressed=true]').textContent() === 'Note', 'Note on');
+    assert(await T('notecard').locator('.kb').count() === 3, 'three');
+    assert(await T('notecard').locator('.kb[aria-pressed=true]').count() === 0, 'none on: a plain note');
     assert(await T('note-save').isDisabled(), 'Save waits for words');
     await T('notecard').locator('.kb[data-k=remove]').click();
     assert(!(await T('note-save').isDisabled()), 'a Remove box needs no words (D4)');
@@ -180,7 +180,7 @@ try {
     await at('#s04-select');
     const box = page.locator('[data-testid=box]');
     assert(await box.locator('.hnd').count() === 4, 'four handles');
-    assert(await box.locator('.kinds .kb').count() === 4, 'kinds');
+    assert(await box.locator('.kinds .kb').count() === 3, 'kinds');
     assert(await T('notecard').count() === 0, 'no note card (chair problem 3)');
   });
 
@@ -343,9 +343,9 @@ try {
     assert(await screenNow() !== s0, 'the prototype reacts again');
   });
 
-  await check('D10: comment mode is not offered in the across view', async () => {
+  await check('D10: comment mode waits for a screen in the across view', async () => {
     await at('#s02-across');
-    assert(await T('comment').count() === 0, 'no Comment control');
+    assert(await T('comment').isDisabled(), 'Comment is there, off');
   });
 
   await check('read only: no Comment control; numbers still show', async () => {
@@ -358,7 +358,7 @@ try {
   await check('gate 3c on disk: a box on a full-resolution frame saves with its region, kind and a PNG crop', async () => {
     await page.goto(`${BASE}/`); await page.locator('.grid .tile').first().waitFor();
     await page.locator('.grid .tile .th').first().click();
-    await page.locator('.switch [data-slot=segmented-control-item]', { hasText: 'Frames' }).click();
+    await page.getByTestId('to-frames').click();
     await page.waitForFunction(() => document.querySelector('[data-testid=frame-stage] img')?.complete);
     await T('comment').click();
     const img = await T('frame-stage').locator('img').boundingBox();
@@ -381,7 +381,7 @@ try {
   });
 
   await check('gate 3c on disk: an element picked in the real F2 prototype saves element, region, state, url and a crop', async () => {
-    await T('switch').locator('[data-slot=segmented-control-item]', { hasText: 'Prototype' }).click();
+    await T('to-proto').click();
     const f = page.locator('[data-testid=proto]');
     await f.waitFor(); await sleep(800);
     const target = await f.evaluate((fr) => {

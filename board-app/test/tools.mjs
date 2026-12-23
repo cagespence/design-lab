@@ -90,10 +90,10 @@ try {
     await run('s01-swap');
     await T('where-dir').click(); await page.getByRole('menuitem', { name: 'Ask first' }).click();
     await waitFor(async () => /s01-swap/.test(await T('proto').evaluate((f) => f.contentWindow.location.hash)), 'the same screen in the other direction');
-    await page.locator('.switch [data-slot=segmented-control-item]', { hasText: 'Frames' }).click();
+    await page.getByTestId('to-frames').click();
     await waitFor(async () => await T('pos').textContent() === '3 of 4', 'the same screen as a frame');
     await T('next').click();
-    await page.locator('.switch [data-slot=segmented-control-item]', { hasText: 'Prototype' }).click();
+    await page.getByTestId('to-proto').click();
     await waitFor(async () => /s01-shared/.test(await T('proto').evaluate((f) => f.contentWindow.location.hash)), 'and back to it running');
   });
 
@@ -217,7 +217,7 @@ try {
     for (const [w, panel] of [[1180, false], [1180, true], [1024, false]]) {
       await page.setViewportSize({ width: w, height: 760 });
       await run(); if (panel) await T('card-count').click();
-      const bad = await page.evaluate(() => { const o = []; for (const bar of document.querySelectorAll('.cbar, .dock')) { const kids = [...bar.querySelectorAll('button, a')].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0).sort((a, b) => a[1].x - b[1].x); kids.forEach(([e, r], i) => { const name = e.getAttribute('aria-label') ?? e.textContent; if (r.right > innerWidth + 1) o.push(`off: ${name}`); if (i && r.left < kids[i - 1][1].right - 1) o.push(`over: ${name}`); }); } return o; });
+      const bad = await page.evaluate(() => { const o = []; for (const bar of document.querySelectorAll('.top, .dock')) { const kids = [...bar.querySelectorAll('button, a')].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0).sort((a, b) => a[1].x - b[1].x); kids.forEach(([e, r], i) => { const name = e.getAttribute('aria-label') ?? e.textContent; if (r.right > innerWidth + 1) o.push(`off: ${name}`); if (i && r.left < kids[i - 1][1].right - 1) o.push(`over: ${name}`); }); } return o; });
       assert(!bad.length, `${w}px${panel ? ' with notes' : ''}: ${bad.join('; ')}`);
     }
     await page.setViewportSize({ width: 1440, height: 900 });

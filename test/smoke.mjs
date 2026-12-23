@@ -625,10 +625,12 @@ try {
   await page.locator('.tile[data-dir="take-1"] .th').first().click();
   await page.waitForSelector('[data-testid="profile-switch"]', { timeout: 6000 });
   const profBefore = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
-  await page.locator('[data-testid="profile-switch"] button[data-profile="stress"]').click();
+  await page.locator('[data-testid="profile"]').click();
+  await page.locator('.prof-b[data-profile="stress"]').click();
   await page.waitForTimeout(150);
   const profAfter = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
-  await page.locator('[data-testid="profile-switch"] button[data-profile="empty"]').click();
+  await page.locator('[data-testid="profile"]').click();
+  await page.locator('.prof-b[data-profile="empty"]').click();
   await page.waitForTimeout(150);
   const profEmpty = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
   ok(profBefore.includes('Fjord') && profAfter.includes('Room 12 North') && profEmpty.includes('No rooms available'), 'live Gate Board toggles typical / stress / empty data profiles inside prototype iframe');

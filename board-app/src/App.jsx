@@ -10,10 +10,11 @@ import { close, homeOf, initialView, step } from './model/view.js';
 import { stateFromHash } from './states/fixture.js';
 import { Banners } from './ui/Banners.jsx';
 import { Canvas } from './ui/Canvas.jsx';
-import { Card } from './ui/Card.jsx';
-import { Dock, DockContext } from './ui/Dock.jsx';
+import { Card, CardBar } from './ui/Card.jsx';
+import { Corner, Dock, DockContext, InDock } from './ui/Dock.jsx';
 import { Grid } from './ui/Grid.jsx';
 import { Header } from './ui/Header.jsx';
+import { SizeControl } from './ui/SizeControl.jsx';
 import { CardPanel, HomePanel } from './ui/NotesPanel.jsx';
 import { Toast } from './ui/Toast.jsx';
 import { VoiceStatus } from './ui/VoiceBar.jsx';
@@ -99,10 +100,11 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
   const [requestingVars, setRequestingVars] = useState(false);
   const [justReady, setJustReady] = useState(false);
   const fitTw = useFitWidth(g, view.panelHome);
-  // Where each view puts its own controls: in the dock, and at the end of the card's top bar.
-  const [mid, setMid] = useState(null);
-  const [top, setTop] = useState(null);
-  const rooms = useMemo(() => ({ mid, top }), [mid, top]);
+  // Where each view puts its own controls: either side of the tools, and beside where you are.
+  const [left, setLeft] = useState(null);
+  const [right, setRight] = useState(null);
+  const [place, setPlace] = useState(null);
+  const rooms = useMemo(() => ({ left, right, place }), [left, right, place]);
   const draft = useRef(null);
   const slotNavRef = useRef(null);
   const syncedVariants = useRef(false);
@@ -203,7 +205,7 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
         if (t instanceof HTMLElement && t.closest('[data-slot="slider"], [data-slot="segmented-control"], [role="menu"]')) return;
         e.preventDefault();
         set((v) => step(g, v, e.key === 'ArrowRight' ? 1 : -1));
-      } else if (!typing && !readOnly && !e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && /^[ctn]$/i.test(e.key) && !(t instanceof HTMLElement && t.closest('[role="menu"], [data-slot="popover-content"]'))) {
+      } else if (!typing && !readOnly && !e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && /^[ctnv]$/i.test(e.key) && !(t instanceof HTMLElement && t.closest('[role="menu"], [data-slot="popover-content"]'))) {
         quick(e.key.toLowerCase());
         e.preventDefault();
       } else if (!typing && view.card && (e.key === '[' || e.key === ']') && !e.metaKey && !e.altKey && !e.ctrlKey) {
@@ -252,11 +254,12 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
     return () => { removeEventListener('pointerdown', down); un(); };
   }, [readOnly]);
 
-  // C comments, T talks, N shows the notes; the same from inside the prototype as outside it.
+  // V uses the design, C comments, T talks, N shows the notes; the same from inside the prototype as outside it.
   function quick(k, own) {
     if (k === 'Escape') { escape(own); return; }
     if (readOnly) return;
     if (k === 'c') { if (targetOf(g, view) || (!view.card && home === 'canvas')) act.toggle(); }
+    else if (k === 'v') { if (view.marking) act.toggle(); }
     else if (k === 't') { if (voice.available) voice.toggle(); }
     else set((v) => (v.card ? { ...v, panelCard: !(v.panelCard && v.ptab !== 'agents'), ptab: 'mine' } : { ...v, panelHome: !v.panelHome }));
   }
@@ -272,17 +275,23 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
     <div className="board" data-card={view.card ? '' : undefined}>
       <div className="views">
       <div className="page" inert={view.card ? true : undefined}>
-        <Header g={g} view={view} set={set} state={state} store={store} list={demo ? null : list} readOnly={readOnly} fitTw={fitTw} />
         <Banners state={state} store={store} />
         <div className="body" data-panel={view.panelHome ? '' : undefined}>
           {proto ? <PickCheck gate={{ items: [] }} state={state} store={store} /> : home === 'canvas' ? <Canvas g={g} view={view} set={set} doc={state.doc} act={act} draft={draft} readOnly={readOnly} />
             : <Grid g={g} view={view} set={set} doc={state.doc} tw={view.tw ?? fitTw} />}
+          {home === 'grid' && g.kind !== 'pairs' && (
+            <InDock when={!view.card}><SizeControl label="Tile size" target="#ov" value={view.tw ?? fitTw} min={110} max={480} onChange={(tw) => set((v) => ({ ...v, tw }))} /></InDock>
+          )}
           {view.panelHome && <aside className="side" aria-label="Your notes" data-testid="home-panel">{homePanel}</aside>}
         </div>
       </div>
-      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} voice={voice} varCtrl={varCtrl} setTop={setTop} />}
+      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} voice={voice} varCtrl={varCtrl} />}
       </div>
-      <Dock g={g} view={view} set={set} state={state} act={act} varCtrl={varCtrl} setMid={setMid} />
+      <div className="top">
+        {view.card ? <CardBar g={g} view={view} set={set} readOnly={readOnly} /> : <Header g={g} view={view} set={set} list={demo ? null : list} readOnly={readOnly} setPlace={setPlace} />}
+        <Corner g={g} view={view} set={set} state={state} store={store} act={act} varCtrl={varCtrl} />
+      </div>
+      <Dock g={g} view={view} set={set} state={state} act={act} setLeft={setLeft} setRight={setRight} />
       <VoiceStatus />
       {view.toast && <Toast toast={view.toast} store={store} set={set} />}
     </div>

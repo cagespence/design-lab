@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
+import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox';
 import { Textarea } from '@ui-sdk/react/textarea';
 import { compSub, compTitle, dragRegion, isBox, KIND_ORDER, KINDS, placeBeside, says } from '../model/marks.js';
 import { Icon } from './icons.jsx';
@@ -150,14 +151,14 @@ export function MarkLayer({ t, box, canvas, view, act, notes, parts = [], onPoin
   );
 }
 
-// The four kinds, one click each (D4, D26).
+// What should happen here, one click each (D4, D26). None on is a plain note; clicking one again turns it off.
 export function Kinds({ value, onPick, inCard }) {
   return (
-    <span className={`ctl kinds${inCard ? ' wide' : ''}`} role="group" aria-label="What should happen here" data-testid="kinds">
-      {KIND_ORDER.map((k) => (
+    <span className={`kinds${inCard ? '' : ' isl'}`} role="group" aria-label="What should happen here" data-testid="kinds">
+      {KIND_ORDER.filter((k) => k !== 'note').map((k) => (
         <Button key={k} className="kb" data-k={k} aria-pressed={value === k} title={KINDS[k].label}
-          onPointerDown={(e) => e.stopPropagation()} onClick={() => onPick(k)}>
-          <Icon name={`k-${k}`} /><span>{KINDS[k].word}</span>
+          onPointerDown={(e) => e.stopPropagation()} onClick={() => onPick(value === k ? 'note' : k)}>
+          <Icon name={`k-${k}`} on={value === k} /><span>{KINDS[k].word}</span>
         </Button>
       ))}
     </span>
@@ -223,19 +224,18 @@ function NoteCard({ t, comp, note, box, canvas, act, partName, draft }) {
           {!note && comp.wider && <IconButton icon="wider" className="ib sm" label="Choose what's around it" data-testid="note-wider" onClick={() => { const w = comp.wider(); if (w) act.patchComp(w); field()?.focus({ preventScroll: true }); }} />}
         </div>
       )}
+      <Textarea autoResize rows={1} value={text} aria-label="Your note" data-testid="note-text"
+        placeholder={listening ? 'Listening…' : isbox && comp.kind !== 'note' ? 'Words, if you like' : 'Your note'}
+        onChange={(e) => change(e.target.value)} onKeyDown={onKey} />
       {comp.scopes && (
-        <div className="ctl wide" role="group" aria-label="What this note is about" data-testid="note-scope">
-          {comp.scopes.map((s) => (
-            <button key={s.id} type="button" aria-pressed={(comp.about.slot_scope ?? 'one') === s.id} data-scope={s.id}
-              onClick={() => { if ((comp.about.slot_scope ?? 'one') !== s.id) act.scope(s); field()?.focus({ preventScroll: true }); }}>{s.label}</button>
-          ))}
-        </div>
+        <label className="check nc-all" data-testid="note-scope" data-scope="all">
+          <Checkbox checked={comp.about.slot_scope === 'all'} onCheckedChange={(on) => { act.scope(comp.scopes.find((s) => s.id === (on ? 'all' : 'one'))); field()?.focus({ preventScroll: true }); }}><CheckboxIndicator /></Checkbox>
+          <span>{comp.scopes[1].label} options, not just this one</span>
+        </label>
       )}
-      {isbox && <Kinds value={comp.kind} inCard onPick={(k) => { act.patchComp({ kind: k }); field()?.focus({ preventScroll: true }); }} />}
       <div className="nc-row">
-        <Textarea autoResize rows={1} value={text} aria-label="Your note" data-testid="note-text"
-          placeholder={listening ? 'Listening…' : isbox && comp.kind !== 'note' ? 'Words, if you like' : 'Your note'}
-          onChange={(e) => change(e.target.value)} onKeyDown={onKey} />
+        {isbox && <Kinds value={comp.kind} inCard onPick={(k) => { act.patchComp({ kind: k }); field()?.focus({ preventScroll: true }); }} />}
+        <span className="spacer" />
         <MicButton focus={() => field()?.focus({ preventScroll: true })} testid="note-mic" />
         <Button data-variant="solid" disabled={!can} onClick={() => act.commit()} title="Save (Enter)" data-testid="note-save">Save</Button>
       </div>

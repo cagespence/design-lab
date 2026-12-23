@@ -15,7 +15,7 @@ export function TalkButton({ prefix = '' }) {
     <Tooltip>
       <TooltipTrigger render={<Button className="dk talkb" aria-pressed={live} aria-label={live ? 'Stop talking' : 'Talk'} data-testid={prefix ? `${prefix}-talk` : 'talk'}
         onClick={() => (voice.once ? voice.stop() : voice.toggle())} />}>
-        {live ? <span className="vdot" aria-hidden="true" /> : <Icon name="mic" />}
+        {live ? <span className="vstopi" aria-hidden="true" /> : <Icon name="mic" />}
         <span className="dk-w">{live ? 'Stop' : 'Talk'}</span>
       </TooltipTrigger>
       <TooltipContent>{live ? 'Stop talking' : 'Talk while you look around, or hold ⌥ and click to talk about one thing'}<kbd>T</kbd></TooltipContent>
@@ -85,7 +85,7 @@ export function VoiceStatus() {
   }
   const { dest } = voice;
   const pill = (
-    <div className={`voice-pill${voice.slot ? ' docked' : ''}`} role="status" data-voice-ui="" data-to={dest?.kind} data-testid="voice-pill">
+    <div className={`voice-pill${voice.slot ? ' isl' : ''}`} role="status" data-voice-ui="" data-to={dest?.kind} data-testid="voice-pill">
       <span className="vdot" aria-hidden="true" />
       <Meter />
       {voice.loading && !voice.ready ? <span className="vmsg">Getting ready, keep talking…</span> : (

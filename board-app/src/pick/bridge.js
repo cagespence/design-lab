@@ -25,7 +25,7 @@ export function attachBridge(iframe) {
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
-    if (/^[[\]ctn]$/.test(e.key) && !e.repeat && !e.defaultPrevented) send({ type: 'key', key: e.key });
+    if (/^[[\]ctnv]$/.test(e.key) && !e.repeat && !e.defaultPrevented) send({ type: 'key', key: e.key });
   }, true);
   doc.addEventListener('keyup', (e) => { if (e.key === 'Alt') send({ type: 'alt', on: false }); }, true);
   doc.addEventListener('pointermove', (e) => {

@@ -168,19 +168,19 @@ try {
 
   await check('rows by direction, and the grid when wanted; both remembered where it matters', async () => {
     if (await T('cv-bar').count()) await page.keyboard.press('Escape');
-    await T('cv-by-dir').click(); await sleep(100);
+    await T('display').click(); await T('way-by-dir').click(); await sleep(100);
     const [a, b] = [await box('f2-a-s01-start'), await box('f2-a-s02-start')];
     assert(Math.abs(a.x - b.x) < 1 && b.y > a.y, 'one direction\'s scenarios together');
-    await T('home-grid').click();
+    await T('way-grid').click();
     assert(await page.locator('.grid .tile').count() === 4, 'the grid');
     await page.reload();
     await page.locator('.grid .tile').first().waitFor();
-    await T('home-canvas').click();
+    await T('display').click(); await T('way-by-dir').click();
     await T('canvas').waitFor();
   });
 
   await check('agree with an agent from its list, and it is recorded as an answer to that note', async () => {
-    if (await T('cv-by-scn').count()) await T('cv-by-scn').click();
+    await T('way-by-scn').click(); await page.keyboard.press('Escape');
     await sleep(100);
     await frame('f2-a-s01-draft').click();
     await T('cv-run').click();

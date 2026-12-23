@@ -7,7 +7,7 @@ export function IconButton({ icon, label, tip, children, className = 'ib', ...re
   return (
     <Tooltip>
       <TooltipTrigger render={<Button className={className} aria-label={label} {...rest} />}>
-        <Icon name={icon} />{children}
+        <Icon name={icon} on={!!rest['aria-pressed']} />{children}
       </TooltipTrigger>
       <TooltipContent>{tip ?? label}</TooltipContent>
     </Tooltip>

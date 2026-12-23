@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
-import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from '@ui-sdk/react/segmented-control';
 import { fileUrl, protoUrl } from '../data/api.js';
 import { dirById, groupOf, keyOf } from '../model/gate.js';
 import { canStep, close, currentFrame, currentStart, effMode, navList, navPos, open, momentOf, sameMoment, showFrame, step, ZOOMS } from '../model/view.js';
@@ -26,42 +25,13 @@ import { NoteText } from './NoteText.jsx';
 import { SlotDock, SlotOutline, useIframeSlots } from './Slots.jsx';
 import { FrameImage, StandIn } from './Thumb.jsx';
 
-// One direction and scenario, filling the page: where you are on top, the design, and the tools in
-// the dock under it (Dock.jsx).
-export function Card({ g, view, set, state, store, panel, act, draft, voice, varCtrl, setTop }) {
+// One direction and scenario: the design, lying on the board's surface. Where it is and the tools
+// float around it (CardBar, Dock.jsx).
+export function Card({ g, view, set, state, store, panel, act, draft, voice, varCtrl }) {
   const c = view.card;
-  const d = c.dir ? dirById(g, c.dir) : null;
-  const at = stepAt(g, view);
-  const label = (x) => itemLabel(g, x);
-  const backTo = view.back ? (view.back.t === 'across' ? 'every direction' : view.back.t === 'item' ? dirById(g, view.back.dir)?.name : g.words.items) : g.words.items;
-  const t = targetOf(g, view);
-  const mk = { t, act, draft, doc: state.doc };
-
-  // Where you are, in two menus: the direction, and what of it. Either one moves you straight there.
-  let title;
-  if (c.t === 'pair') { const i = g.pairs.findIndex((x) => x.id === c.pair); title = <b className="t-main">{i + 1}. {g.pairs[i].question}</b>; }
-  else if (c.t === 'across') title = <><b className="t-main">{g.scenarioShort(c.scn)}</b><span className="t-sub">in every direction</span></>;
-  else title = <Where g={g} d={d} c={c} set={set} view={view} />;
-
+  const mk = { t: targetOf(g, view), act, draft, doc: state.doc };
   return (
-    <div className="scrim" role="region" aria-label={label(c)} data-testid="card" data-panel={panel ? '' : undefined}>
-        <div className="cbar">
-          <IconButton icon="back" className="ib backb" label={`Back to ${backTo} (Esc)`} onClick={() => set((v) => close(v))} data-testid="back" />
-          <div className="ctitle" title={label(c)}>
-            {title}
-            {d && <InfoPopover g={g} d={d} view={view} set={set} />}
-          </div>
-          <div className="ctl stepper" role="group" aria-label="Previous and next">
-            <IconButton icon="left" label={canStep(g, view, -1) ? `Previous: ${stepLabel(g, view, -1)}` : 'Previous'} disabled={!canStep(g, view, -1)}
-              onClick={() => set((v) => step(g, v, -1))} data-testid="prev" />
-            {at && <span className="pos" data-testid="pos">{at}</span>}
-            <IconButton icon="right" label={canStep(g, view, 1) ? `Next: ${stepLabel(g, view, 1)}` : 'Next'} disabled={!canStep(g, view, 1)}
-              onClick={() => set((v) => step(g, v, 1))} data-testid="next" />
-          </div>
-          <span className="spacer" />
-          <span className="ctl ctop" ref={setTop} />
-          {c.t === 'item' && g.proto && <Switch g={g} view={view} set={set} />}
-        </div>
+    <div className="scrim" role="region" aria-label={itemLabel(g, c)} data-testid="card" data-panel={panel ? '' : undefined}>
       <section className="card" data-kind={c.t} data-commenting={view.marking ? '' : undefined}>
         <div className="cbody">
           {c.t === 'across' ? <Across g={g} view={view} set={set} doc={state.doc} />
@@ -70,6 +40,37 @@ export function Card({ g, view, set, state, store, panel, act, draft, voice, var
         </div>
       </section>
       {panel && <aside className="side card-panel" aria-label="Your notes" data-testid="card-panel">{panel}</aside>}
+    </div>
+  );
+}
+
+// Where you are: back, the direction, what of it, and the one before and after.
+export function CardBar({ g, view, set, readOnly }) {
+  const c = view.card;
+  const d = c.dir ? dirById(g, c.dir) : null;
+  const at = stepAt(g, view);
+  const backTo = view.back ? (view.back.t === 'across' ? 'every direction' : view.back.t === 'item' ? dirById(g, view.back.dir)?.name : g.words.items) : g.words.items;
+  let title;
+  if (c.t === 'pair') { const i = g.pairs.findIndex((x) => x.id === c.pair); title = <b className="t-main">{i + 1}. {g.pairs[i].question}</b>; }
+  else if (c.t === 'across') title = <><b className="t-main">{g.scenarioShort(c.scn)}</b><span className="t-sub">in every direction</span></>;
+  else title = <Where g={g} d={d} c={c} set={set} view={view} />;
+  return (
+    <div className="where cbar">
+      <div className="isl isl-t">
+        <IconButton icon="back" className="ib backb" label={`Back to ${backTo} (Esc)`} onClick={() => set((v) => close(v))} data-testid="back" />
+        <div className="ctitle" title={itemLabel(g, c)}>
+          {title}
+          {d && <InfoPopover g={g} d={d} view={view} set={set} />}
+        </div>
+      </div>
+      <div className="isl stepper" role="group" aria-label="Previous and next">
+        <IconButton icon="left" label={canStep(g, view, -1) ? `Previous: ${stepLabel(g, view, -1)}` : 'Previous'} disabled={!canStep(g, view, -1)}
+          onClick={() => set((v) => step(g, v, -1))} data-testid="prev" />
+        {at && <span className="pos" data-testid="pos">{at}</span>}
+        <IconButton icon="right" label={canStep(g, view, 1) ? `Next: ${stepLabel(g, view, 1)}` : 'Next'} disabled={!canStep(g, view, 1)}
+          onClick={() => set((v) => step(g, v, 1))} data-testid="next" />
+      </div>
+      {readOnly && <span className="isl tag" data-kind="readonly"><Icon name="eye" />Read only</span>}
     </div>
   );
 }
@@ -140,22 +141,15 @@ function stepLabel(g, v, dd) {
   return itemLabel(g, navList(g, v)[navPos(g, v) + dd]);
 }
 
-// Two ways of seeing one scenario, never one mixed strip, and the switch is plain (C6, D35).
-function Switch({ g, view, set }) {
+// A scenario runs, or is looked at as its captured frames (C6, D35). One button goes to the other,
+// at the same moment; there's nothing to press where the scenario has only one of them.
+function OtherWay({ g, view, set }) {
+  if (view.card.t !== 'item' || !g.proto) return null;
   const gr = groupOf(g, view.card.dir, view.card.scn);
-  const m = effMode(g, view);
-  return (
-    <SegmentedControl aria-label="What to show" value={m} className="ctl switch" data-testid="switch"
-      onValueChange={(x) => x && set((v) => sameMoment(g, v, { ...v, mode: x }).view)}>
-      <SegmentedControlIndicator />
-      <SegmentedControlItem value="proto" disabled={!gr.start} title={gr.start ? 'Run the prototype' : 'This scenario has no prototype start'}>
-        <Icon name="play" />Prototype
-      </SegmentedControlItem>
-      <SegmentedControlItem value="frames" disabled={!gr.frames.length} title={gr.frames.length ? 'The captured frames' : 'This scenario has no captured frames'}>
-        <Icon name="frames" />Frames{gr.frames.length ? ` ${gr.frames.length}` : ''}
-      </SegmentedControlItem>
-    </SegmentedControl>
-  );
+  if (!gr?.start || !gr.frames.length) return null;
+  const to = (mode) => set((v) => sameMoment(g, v, { ...v, mode }).view);
+  if (effMode(g, view) === 'proto') return <IconButton icon="frames" label={`See its ${gr.frames.length} captured frames`} data-testid="to-frames" onClick={() => to('frames')} />;
+  return <Button data-variant="solid" data-testid="to-proto" title="Run the prototype from this moment" onClick={() => to('proto')}><Icon name="play" /><span>Run</span></Button>;
 }
 
 function ItemBody({ g, view, set, doc, mk, varCtrl }) {
@@ -167,7 +161,7 @@ function ItemBody({ g, view, set, doc, mk, varCtrl }) {
     const i = multi ? d.frames.indexOf(f) : 0;
     const cap = multi
       ? <><span>{i + 1} of {d.frames.length}</span><span className="dot">·</span><span className="ct">{f.label ?? f.caption}</span>{f.shows ? <><span className="dot">·</span><span className="muted">{f.shows}</span></> : null}</>
-      : f.shows;
+      : f.shows ? <span className="ct" title={f.shows}>{f.shows}</span> : null;
     return (
       <>
         <FrameStage g={g} d={d} frame={f} view={view} set={set} caption={cap} mk={mk} varCtrl={varCtrl} />
@@ -297,12 +291,15 @@ function FrameStage({ g, d, frame, view, set, caption, mk, varCtrl }) {
         {isHtml && (slotState.slots.length > 0 || d?.slots?.length > 0) && (
           <SlotDock state={slotState} notes={dirNotes(mk?.doc, dirId)} onNote={placing.slotNote} readOnly={mk?.act.readOnly || !t} justReady={varCtrl?.justReady} />
         )}
-        <span className="ctl" role="group" aria-label="Frame size">
+        <span className="cap-t">{caption}</span>
+      </InDock>
+      <InDock to="right">
+        <span className="isl" role="group" aria-label="Frame size">
           <IconButton icon="zoomout" label={z ? `Zoom out: ${ZOOMS[z - 1].toLowerCase()}` : 'Zoom out'} disabled={z <= 0} onClick={() => set((v) => ({ ...v, zoom: Math.max(0, z - 1) }))} />
           <span className="zl" data-testid="zoom">{ZOOMS[z]}</span>
           <IconButton icon="zoomin" label={z < 2 ? `Zoom in: ${ZOOMS[z + 1].toLowerCase()}` : 'Zoom in'} disabled={z >= 2} onClick={() => set((v) => ({ ...v, zoom: Math.min(2, z + 1) }))} />
         </span>
-        <span className="cap-t">{caption}</span>
+        {view.card.t === 'item' && g.proto && <span className="isl"><OtherWay g={g} view={view} set={set} /></span>}
       </InDock>
     </>
   );
@@ -435,8 +432,8 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   const screen = view.screens?.[k];
   const stage = useRef(null);
   const { w: W, h: H } = useSize(stage);
-  // Notes open beside it: the design is shown smaller, not squeezed into another layout.
-  const k0 = view.panelCard && W > 0 ? Math.min(1, W / innerWidth) : 1;
+  // Notes open beside it: the design is shown smaller, not squeezed into another layout. (20: its margins, --gb-in twice)
+  const k0 = view.panelCard && W > 0 ? Math.min(1, W / (innerWidth - 20)) : 1;
   // The screen the prototype says it's on, so its marks show only there (data-contract.md).
   const [now, setNow] = useState(null);
   // Live switchable data profiles (typical / empty / stress) exposed by hardened & F3 prototypes.
@@ -581,7 +578,18 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
             </div>
           )}
       </div>
-      <InDock to="top">
+      <InDock to="right">
+        {profiles.length > 1 && (
+          <div className="isl" data-testid="profile-switch" data-profile={activeProfile}>
+            <Menu onAction={switchProfile}>
+              <MenuTrigger className="wh prof-t" data-testid="profile" title="The sample data it runs on"><span className="muted">Data</span><span>{profiles.find((x) => x.id === activeProfile)?.label}</span><Icon name="down" /></MenuTrigger>
+              <MenuContent>
+                {profiles.map((pr) => <MenuItem key={pr.id} value={pr.id} className="prof-b" data-profile={pr.id} aria-current={activeProfile === pr.id ? 'true' : undefined}>{pr.label}</MenuItem>)}
+              </MenuContent>
+            </Menu>
+          </div>
+        )}
+        <div className="isl" role="group" aria-label="What's running">
         <Menu onAction={(hash) => set((v) => ({ ...v, starts: { ...v.starts, [k]: hash }, screens: { ...(v.screens ?? {}), [k]: null }, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 } }))}>
           <MenuTrigger className="wh start-b" data-testid="start" title={`Started from: ${start?.caption ?? 'its start'}. Choose another place to start`}>
             <span>{onNow ?? (elsewhere ? 'Another screen' : start?.caption ?? 'its start')}</span><Icon name="down" />
@@ -602,17 +610,12 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
         <IconButton icon="restart" label={`Restart from: ${start?.caption ?? 'its start'}`} data-testid="restart"
           onClick={() => set((v) => ({ ...v, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 }, screens: { ...(v.screens ?? {}), [k]: null } }))} />
         <IconButton icon="external" label="Open the prototype on its own page" render={<a href={src} target="_blank" rel="noreferrer" />} />
+        <OtherWay g={g} view={view} set={set} />
+        </div>
       </InDock>
       <InDock>
         {(slotState.slots.length > 0 || d.slots.length > 0) && (
           <SlotDock state={slotState} notes={dirNotes(mk.doc, d.id)} onNote={placing.slotNote} readOnly={mk.act.readOnly} justReady={varCtrl?.justReady} />
-        )}
-        {profiles.length > 1 && (
-          <div className="ctl" role="group" aria-label="Sample data" data-testid="profile-switch">
-            {profiles.map((pr) => (
-              <button key={pr.id} type="button" className="prof-b" aria-pressed={activeProfile === pr.id} data-profile={pr.id} onClick={() => switchProfile(pr.id)}>{pr.label}</button>
-            ))}
-          </div>
         )}
       </InDock>
     </>

@@ -63,10 +63,12 @@ floors, and subjective exemplar loops. Instead:
     with DOM element picking, and optional local voice review (`Talk` via MLX Whisper + Silero VAD).
   - Scenario gates open on a **canvas**: every direction's frames in rows, by scenario or by
     direction. Click a frame to move in, arrows to walk the flow or compare directions, `Enter` to run
-    the prototype from there, `Esc` to go back out. `Grid` shows one tile per scenario instead.
-  - **Two bars, the same on every view.** The top one says where you are and what's shown. The bottom
-    one is what you do: the view's own controls (zoom, variations) on the left, then Agents and Notes,
-    then Comment and Talk in the corner, where they never move.
+    the prototype from there, `Esc` to go back out. The **View** menu holds the ways to look (canvas by scenario, canvas by
+    direction, or a grid with one tile per scenario) and which directions and scenarios show.
+  - **Floating groups, in the same places on every view.** Top left says where you are; top right has
+    Agents, Notes and Submit. Bottom centre has the three tools: use, comment and talk. The view's own
+    controls (View and zoom, or variations) are bottom left, and what the prototype runs on (sample
+    data, starting screen, restart, its frames) is bottom right.
   - Changing direction, or between prototype and frames, keeps the screen you were on when the other
     side has it, and says so when it doesn't.
   - **Talking never aims itself.** Words go to one running note on the scenario in view, wherever the
@@ -79,9 +81,9 @@ floors, and subjective exemplar loops. Instead:
   - **Agents' notes** (summary, critics, audit) are a list beside the design, the ones about the screen
     in view first and lettered on it (the owner's own notes are numbered). The owner agrees, disagrees or replies; `gate.mjs record` passes
     that on with the note it answers.
-  - **Variations** are flipped in the bottom bar. A note can be on the option showing or on
+  - **Variations** are flipped at the bottom left. A note can be on the option showing or on
     all of them (`about.slot_scope: "all"`).
-  - Keys: `C` comment, `T` talk, `N` notes, `[` / `]` options, `←` / `→` previous and next.
+  - Keys: `V` use, `C` comment, `T` talk, `N` notes, `[` / `]` options, `←` / `→` previous and next.
 
 ## Key tools (`plugins/design-lab-v2/engine/template/tools/`)
 
