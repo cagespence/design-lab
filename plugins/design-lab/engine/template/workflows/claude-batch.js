@@ -1,6 +1,6 @@
 export const meta = {
   name: 'design-lab-claude-batch',
-  description: 'Run up to 10 Claude agents from a v2 design lab, each following one lab prompt file',
+  description: 'Run up to 10 Claude agents from a design lab, each following one lab prompt file',
   whenToUse: 'Every Claude-side step of a design-lab loop. Args come from the run files tools/jobs.mjs writes.',
   phases: [{ title: 'Run', detail: 'one agent per task, in parallel' }],
 }

@@ -1,6 +1,6 @@
 # Phase 4: Visual direction micro-gate → Port + Parallel hi-fi polish → Gate 3 & Handoff
 
-Part of the v2 runbook. Sections 0 and 1 of [RUNBOOK.md](../RUNBOOK.md) apply here too.
+Part of the runbook. Sections 0 and 1 of [RUNBOOK.md](../RUNBOOK.md) apply here too.
 
 ## 4a. Visual direction micro-gate (when `design_system.source` is `null`; skip on `quick` track)
 

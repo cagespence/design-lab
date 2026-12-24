@@ -24,7 +24,7 @@ const ENGINE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = join(ENGINE, 'template');
 const LIBRARY = join(ENGINE, 'library');
 const PLUGIN_JSON = join(ENGINE, '..', '.claude-plugin', 'plugin.json');
-const VERSION = existsSync(PLUGIN_JSON) ? JSON.parse(readFileSync(PLUGIN_JSON, 'utf8')).version : '2.0.0';
+const VERSION = existsSync(PLUGIN_JSON) ? JSON.parse(readFileSync(PLUGIN_JSON, 'utf8')).version : '2.0.1';
 
 // Paths (relative to the lab) that the engine owns. Everything else belongs to the lab.
 const ENGINE_OWNED = [

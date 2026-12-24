@@ -96,7 +96,7 @@ try {
   for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab/.claude-plugin/plugin.json']) {
     const j = JSON.parse(readFileSync(join(REPO, f), 'utf8'));
     const ver = j?.version ?? j?.plugins?.[0]?.version;
-    ok(j?.name === 'design-lab' && ver === '2.0.0', `${f} is valid JSON (design-lab @ 2.0.0)`);
+    ok(j?.name === 'design-lab' && ver === '2.0.1', `${f} is valid JSON (design-lab @ 2.0.1)`);
   }
   for (const s of ['new', 'run']) {
     const md = readFileSync(join(REPO, `plugins/design-lab/skills/${s}/SKILL.md`), 'utf8');
@@ -169,13 +169,13 @@ try {
   const v1aRec = JSON.parse(v1a.text('.engine.json'));
   ok(v1aUp.status === 0 && v1a.text('tools/board.mjs') === boardSrc && !existsSync(v1a.at('board/app/assets/old.js')) && existsSync(v1a.at('board/app/index.html')), 'a v1 lab: upgrade brings the new board and clears the old one', v1aUp.stderr);
   ok(v1a.text('RUNBOOK.md') === 'version 1 runbook' && existsSync(v1a.at('tools/taste.mjs')) && !existsSync(v1a.at('critics')) && existsSync(v1a.at('board/gates/gate-2/gate.json')), 'a v1 lab: its loop and gates are left alone');
-  ok(v1aRec.engine_version === '0.7.0' && v1aRec.board_version === '2.0.0' && /--to-v2/.test(v1aUp.stdout), 'a v1 lab: still says version 1, and hears it could move');
+  ok(v1aRec.engine_version === '0.7.0' && v1aRec.board_version === '2.0.1' && /--to-v2/.test(v1aUp.stdout), 'a v1 lab: still says version 1, and hears it could move');
   ok(walk(v1a.at('.engine-backup')).some((p) => p.endsWith('tools/board.mjs')), 'a v1 lab: what it had changed is backed up');
   ok(v1a.up().status === 0 && !/had changed/.test(v1a.up().stdout), 'a v1 lab: upgrading again finds nothing of its own to back up');
   const v1aMove = v1a.up('--to-v2');
   ok(v1aMove.status === 0 && existsSync(v1a.at('stages/v1-gates/gate-2/board/gate.json')) && existsSync(v1a.at('stages/v1-gates/gate-2/gate-2.feedback.json')) && !existsSync(v1a.at('board/gates/gate-2')) && existsSync(v1a.at('stages/gates/gate-1.json')),
     '--to-v2 sets the open storyboard gate aside and keeps gate 1', v1aMove.stderr);
-  ok(v1a.text('RUNBOOK.md') !== 'version 1 runbook' && readdirSync(v1a.at('critics')).length > 3 && JSON.parse(v1a.text('.engine.json')).engine_version === '2.0.0', '--to-v2 brings the v2 loop and its critics');
+  ok(v1a.text('RUNBOOK.md') !== 'version 1 runbook' && readdirSync(v1a.at('critics')).length > 3 && JSON.parse(v1a.text('.engine.json')).engine_version === '2.0.1', '--to-v2 brings the v2 loop and its critics');
   ok(v1a.up('--to-v2').status === 1, '--to-v2 on a v2 lab is refused');
   for (const [name, gates, why] of [
     ['v1-early', [['calibration', 'Calibration', 'recorded'], ['gate-1', 'F0', 'opened']], /isn't recorded yet/],

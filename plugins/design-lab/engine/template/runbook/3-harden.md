@@ -1,6 +1,6 @@
 # Phase 3: Harden the ONE winner (automated verification — no owner gate unless blocked)
 
-Part of the v2 runbook. Sections 0 and 1 of [RUNBOOK.md](../RUNBOOK.md) apply here too.
+Part of the runbook. Sections 0 and 1 of [RUNBOOK.md](../RUNBOOK.md) apply here too.
 
 All heavy full-spec work happens ONCE, on the single design the owner locked in at Gate 2.
 

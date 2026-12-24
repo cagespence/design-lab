@@ -1,6 +1,6 @@
 # Phase 2: Deep decision scout + Sculpt (interactive backbones + swappable axes)
 
-Part of the v2 runbook. Sections 0 and 1 of [RUNBOOK.md](../RUNBOOK.md) apply here too.
+Part of the runbook. Sections 0 and 1 of [RUNBOOK.md](../RUNBOOK.md) apply here too.
 
 This phase replaces static F1 storyboards and bloated multi-app F2 builds. Instead of 60+ static
 HTML frames across all 14 scenarios, we build **1–2 thin clickable grayscale/neutral-kit prototypes**

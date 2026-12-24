@@ -1,4 +1,4 @@
-# Design lab (v2): rules for every agent
+# Design lab: rules for every agent
 
 You are working in an isolated design lab (`design-lab`). The lab designs one product experience
 from first principles: `lab.json` names it, and `brief/` describes it. These rules apply to every

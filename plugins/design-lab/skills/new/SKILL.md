@@ -30,7 +30,7 @@ before captures run; Playwright installs inside the lab (`npm install`).
      what existing material (`SOURCES`: spec, PRD, docs, tickets, screenshots, or the current
      product's repo path) to read, then work inside this folder.
    - **Otherwise:** in one message, ask what the lab designs (one sentence), where to create it
-     (default: `<short-name>-lab-v2` next to the current repository, never inside a product repo),
+     (default: `<short-name>-lab` next to the current repository, never inside a product repo),
      and what material exists (spec, PRD, docs, tickets, screenshots, or the current product's repo
      path). Then run `node "${CLAUDE_PLUGIN_ROOT}/engine/bin/lab.mjs" init <dir> --name "<name>"`
      and work inside that folder from now on.

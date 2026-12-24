@@ -1,4 +1,4 @@
-# Why the v2 loop has this shape
+# Why the loop has this shape
 
 `design-lab` is a first-principles, AI-native product design loop. It keeps the owner as the sole
 decision-maker while retiring five pieces of legacy ceremony that v1 runs proved slow or low-signal:

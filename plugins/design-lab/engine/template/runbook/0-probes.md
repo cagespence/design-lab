@@ -1,6 +1,6 @@
 # Phase 0: Framing probes & light paradigm scout
 
-Part of the v2 runbook. Sections 0 and 1 of [RUNBOOK.md](../RUNBOOK.md) apply here too.
+Part of the runbook. Sections 0 and 1 of [RUNBOOK.md](../RUNBOOK.md) apply here too.
 
 ## 0a. Framing probes (skip on `quick` track)
 

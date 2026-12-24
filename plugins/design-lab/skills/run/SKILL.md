@@ -34,7 +34,7 @@ owner opted into multi-agent orchestration by invoking this skill.
 - Follow `RUNBOOK.md` section 1 and the current `runbook/<n>-*.md` file exactly.
 - Use `node tools/pipeline.mjs post-build` after builds instead of hand-running capture + craft
   separately; progress finished directions without waiting on slower siblings.
-- Rely strictly on v2's verification stack: automated floors (`qa.json`, `craft-dom.json`,
+- Rely strictly on the verification stack: automated floors (`qa.json`, `craft-dom.json`,
   `craft.mjs`), binary spec audits, unscored critics, grouped persona walks, interrogation, and Gate
   Synthesis. Never invent numeric 1–10 scores, Borda leaderboards, or calibration runs.
 - Never patch agent outputs by hand; fix prompts and re-run.

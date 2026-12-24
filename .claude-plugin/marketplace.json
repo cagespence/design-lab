@@ -3,13 +3,13 @@
   "owner": { "name": "Cage Spence" },
   "metadata": {
     "description": "Explore many ways to design a product or feature, then turn your favorite into a polished, clickable prototype. Agents draw, build and test; you compare real screens and make the calls.",
-    "version": "2.0.0"
+    "version": "2.0.1"
   },
   "plugins": [
     {
       "name": "design-lab",
       "description": "Explore many ways to design a product or feature, then turn your favorite into a polished, clickable prototype. Agents draw, build and test; you compare real screens and make the calls.",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "author": { "name": "Cage Spence" },
       "source": "./plugins/design-lab"
     }
