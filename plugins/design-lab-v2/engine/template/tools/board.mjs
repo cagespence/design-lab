@@ -1,8 +1,10 @@
 // The gate board's local server. Serves the board app, every gate's data, full-resolution frames,
 // and live prototypes on one origin (127.0.0.1), and saves live gate feedback + crops + variations + voice.
 //
-//   node tools/board.mjs [--port 4317] [--lab <folder>] [--app <folder>] [--share]
+//   node tools/board.mjs [--port 4317] [--lab <folder>] [--app <folder>] [--network] [--share]
 //
+// --network also opens it to this computer's own network (Wi-Fi), with no key: anyone on it can read the lab's
+// gates and leave notes. A browser gives a page like that no microphone, so Talk isn't there.
 // --share also opens it to the internet through a throwaway Cloudflare tunnel (cloudflared), for a phone or
 // someone elsewhere. The link it prints carries a key; without it every request is refused. Whoever has the
 // link can read the lab's gates and leave notes. It ends with this process.
@@ -12,7 +14,7 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import zlib, { brotliCompressSync } from 'node:zlib';
 import { EventEmitter } from 'node:events';
 import { createVoice } from './voice.mjs';
@@ -23,6 +25,9 @@ const LAB = realpathSync(resolve(arg('lab', join(HERE, '..'))));
 const APP = resolve(arg('app', join(HERE, '..', 'board', 'app')));
 const START_PORT = Number(arg('port', process.env.BOARD_PORT ?? 4317));
 const HOST = '127.0.0.1';
+// This computer's address on its own network, not a VPN's: opened only with --network.
+const LAN = process.argv.includes('--network') ? Object.entries(networkInterfaces()).filter(([n]) => /^(en|eth|wl)/.test(n)).flatMap(([, x]) => x)
+  .find((x) => x.family === 'IPv4' && !x.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(x.address))?.address ?? null : null;
 
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const SERVED = ['stages', 'board'];
@@ -372,10 +377,11 @@ function allowed(req) {
     if (origin ? origin !== `https://${shared.host}` : req.method !== 'GET' && req.method !== 'HEAD') return false;
     return sameKey(/(?:^|;\s*)gate_key=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1]);
   }
-  if (host !== `${HOST}:${PORT}` && host !== `localhost:${PORT}`) return false;
+  const names = [HOST, 'localhost', ...(LAN ? [LAN] : [])].map((h) => `${h}:${PORT}`);
+  if (!names.includes(host)) return false;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = req.headers.origin;
-    if (origin && origin !== `http://${HOST}:${PORT}` && origin !== `http://localhost:${PORT}`) return false;
+    if (origin && !names.some((h) => origin === `http://${h}`)) return false;
   }
   return true;
 }
@@ -565,10 +571,18 @@ async function handle(req, res) {
   return pack(res, req, { 'content-type': TYPES['.html'], 'cache-control': 'no-store' }, Buffer.from(html), null, 4);
 }
 
+const serve = () => createServer((req, res) => {
+  handle(req, res).catch((e) => { if (!res.headersSent) fail(res, 500, e.message); else res.end(); });
+});
+function openToNetwork(port) {
+  if (!LAN) return console.error("board: this computer isn't on a network, so only it can open the board");
+  const server = serve();
+  server.on('error', (e) => console.error(`board: can't open it to the network: ${e.message}`));
+  server.listen(port, LAN, () => console.log(`network: http://${LAN}:${port}/`));
+}
+
 function listen(port, tries = 20) {
-  const server = createServer((req, res) => {
-    handle(req, res).catch((e) => { if (!res.headersSent) fail(res, 500, e.message); else res.end(); });
-  });
+  const server = serve();
   server.on('error', (e) => {
     if (e.code === 'EADDRINUSE' && tries > 0) return listen(port + 1, tries - 1);
     console.error(`board: ${e.message}`); process.exit(1);
@@ -577,6 +591,7 @@ function listen(port, tries = 20) {
     PORT = port;
     const { live } = listGates();
     console.log(`http://${HOST}:${port}/`);
+    if (process.argv.includes('--network')) openToNetwork(port);
     if (process.argv.includes('--share')) share(port);
     console.error(`board: serving ${LAB}${live ? `, live gate ${live}` : ', no gate live'}`);
   });

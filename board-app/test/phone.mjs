@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { chromium, devices } from 'playwright';
 import { ENGINE, makeLab } from '../look/lab.mjs';
@@ -172,6 +172,21 @@ try {
     const next = ask(path, { headers: mine }); await sleep(150);
     await fetch(`${BASE}/api/gates/gate-2/voice/mock`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'line', text: 'hello there', t0: 0, t1: 1 }) });
     const got = await Promise.race([next, sleep(3000).then(() => null)]); assert(got && /hello there/.test(got.text), `got ${got?.text}`);
+  });
+
+  await check('--network opens it on the network address, and only then', async () => {
+    const lan = Object.entries(networkInterfaces()).filter(([n]) => /^(en|eth|wl)/.test(n)).flatMap(([, x]) => x).find((x) => x.family === 'IPv4' && !x.internal)?.address;
+    if (!lan) return;
+    const get = (port, headers = {}, method = 'GET') => fetch(`http://${lan}:${port}/api/gates/gate-2${method === 'PUT' ? '/feedback' : ''}`, { method, headers, body: method === 'PUT' ? '{' : undefined }).then((r) => r.status, () => 'closed');
+    assert(await get(PORT) === 'closed', 'closed without --network');
+    const port = PORT + 400, open = spawn(process.execPath, [join(ENGINE, 'template/tools/board.mjs'), '--lab', lab, '--port', String(port), '--network'], { env: { ...process.env, DESIGN_LAB_VOICE_MOCK: '1' }, stdio: ['ignore', 'pipe', 'ignore'] });
+    try {
+      let said = ''; open.stdout.on('data', (d) => { said += d; }); await waitFor(() => said.includes(`network: http://${lan}:${port}/`), 'the address is printed');
+      assert(await get(port) === 200, 'open with it');
+      assert(await get(port, { origin: 'http://elsewhere.example' }, 'PUT') === 403, 'another site cannot write');
+      assert(await get(port, { origin: `http://${lan}:${port}` }, 'PUT') === 400, 'the board can');
+      const p = await ctx.newPage(); await p.goto(`http://${lan}:${port}/`); await p.getByTestId('canvas').waitFor(); assert(!await p.getByTestId('talk').count(), 'no Talk where there is no microphone'); await p.close();
+    } finally { open.kill(); }
   });
 
   if (errors.length) { failed++; results.push(`FAIL page errors\n     ${errors.join('\n     ')}`); }

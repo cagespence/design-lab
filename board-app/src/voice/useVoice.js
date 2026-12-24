@@ -361,7 +361,7 @@ export function useVoice({ g, view, set, state, store, readOnly, demo, act, draf
   cleanRef.current = clean;
 
   return {
-    available: !disabled && status.available,
+    available: !disabled && status.available && window.isSecureContext, // no microphone on a plain network address
     ready: status.ready, loading: status.loading, claude: status.claude, mock: status.mock,
     recording, once, dest, meter, slot, setSlot,
     cleaning, cleanableCount: cleanable.length,
