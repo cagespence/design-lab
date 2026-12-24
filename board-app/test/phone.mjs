@@ -24,7 +24,7 @@ const ask = (path, { method = 'GET', headers = {}, body } = {}) => new Promise((
   const r = request({ host: '127.0.0.1', port: PORT, path, method, headers: { host: HOST, ...headers } }, (res) => { let text = ''; res.on('data', (d) => { text += d; }); res.on('end', () => ok({ status: res.statusCode, headers: res.headers, text })); });
   r.on('error', no); r.end(body);
 });
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 const lab = mkdtempSync(join(tmpdir(), 'design-lab-phone-'));
 let server; const errors = [];
 try {
@@ -37,7 +37,7 @@ try {
   const key = /\?key=([\w-]+)/.exec(out)[1];
 
   const { defaultBrowserType, ...iphone } = devices['iPhone 15'];
-  const ctx = await browser.newContext({ ...iphone, reducedMotion: 'reduce' });
+  const ctx = await browser.newContext({ ...iphone, reducedMotion: 'reduce', permissions: ['microphone'] });
   const page = await ctx.newPage(); page.setDefaultTimeout(6000);
   page.on('pageerror', (e) => errors.push(e.message));
   const touch = await ctx.newCDPSession(page);
@@ -140,6 +140,18 @@ try {
     const foot = await T('foot-note').boundingBox(); assert(foot.y + foot.height <= 660.5, 'the field for a note is in sight');
   });
 
+  await check('a swipe on a note scrolls the list; the handle takes only the strip it is in', async () => {
+    await run(); await T('card-count').tap(); const y = (await still('card-panel')).y; await swipe(y + 14, y - 220); await still('card-panel');
+    const list = page.locator('.dw .pscroll');
+    await list.evaluate((e) => { const l = e.querySelector('.note'), pad = document.createElement('div'); pad.style.height = '900px'; l.closest('.notes').after(pad); });
+    for (const [what, sel] of [['its words', '.dw .note textarea'], ['its place', '.dw .note button.lnk']]) {
+      await list.evaluate((e) => { e.scrollTop = 0; }); const b = await page.locator(sel).first().boundingBox();
+      await touch.send('Input.synthesizeScrollGesture', { x: b.x + 30, y: b.y + b.height / 2, yDistance: -150, speed: 900, gestureSourceType: 'touch' }); await sleep(300);
+      const got = await list.evaluate((e) => e.scrollTop); assert(got > 80, `a swipe of 150 on ${what} moved it ${Math.round(got)}`);
+    }
+    const r = await page.locator('.dw-h').boundingBox(), under = await page.evaluate(([x, yy]) => !!document.elementFromPoint(x, yy)?.closest('.dw-h'), [196, r.y + r.height + 6]); assert(!under, 'the handle ends where it is drawn');
+  });
+
   await check('pictures come small, once, and are there before the menu opens', async () => {
     await home(); await sleep(300); const got = [];
     page.on('response', (r) => { const u = new URL(r.url()); if (/\.(png|jpg)$/.test(u.pathname)) got.push(u); });
@@ -151,6 +163,26 @@ try {
     const full = await fetch(pics[0][1].replace('/small/320/', '/files/')); const [a, b] = [(await r.arrayBuffer()).byteLength, (await full.arrayBuffer()).byteLength];
     if (process.platform === 'darwin') assert(a < b, `small ${a}, whole ${b}`);
     for (const p of ['/small/320/lab.json', '/small/321/stages/x.png', '/small/320/..%2Flab.json', '/small/320/stages/../lab.json']) assert([403, 404].includes((await ask(p, { headers: { host: `127.0.0.1:${PORT}` } })).status), `${p} is refused`);
+  });
+
+  await check('Talk: a long sentence fits on the screen, and the button shows how to stop', async () => {
+    const inject = (body) => fetch(`${BASE}/api/gates/gate-2/voice/mock`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    let id = 900;
+    for (const width of [360, 393]) for (const [where, go] of [['canvas', home], ['prototype', run]]) {
+      await page.setViewportSize({ width, height: 660 }); await go();
+      const button = page.locator('.dock .talkb'); await button.tap(); await T('voice-pill').waitFor(); await sleep(250);
+      id++; await inject({ type: 'speech_start', t: 0.1 }); await inject({ type: 'speech_end', id, start: 0.1, end: 0.6 });
+      await inject({ type: 'line', id, start: 0.1, end: 0.6, text: 'This is a really long sentence, just to see how much of it fits on the screen before it runs out.' });
+      await T('voice-last').waitFor(); await sleep(250);
+      const pill = await T('voice-pill').boundingBox(), dock = await page.locator('.dock .tools').boundingBox(), stop = await button.locator('.vstopi').boundingBox();
+      assert(pill.x >= 0 && pill.x + pill.width <= width + 0.5, `${where} at ${width}: it runs from ${Math.round(pill.x)} to ${Math.round(pill.x + pill.width)}`);
+      assert(Math.abs(pill.x + pill.width / 2 - width / 2) < 2, `${where} at ${width}: in the middle`);
+      assert(pill.y + pill.height <= dock.y, `${where} at ${width}: above the tools`);
+      assert(stop?.width >= 12 && stop.height >= 12, `${where} at ${width}: the stop square shows`);
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `talk-${where}-${width}.png`) });
+      await button.tap(); await T('voice-pill').waitFor({ state: 'detached' });
+    }
+    await page.setViewportSize({ width: 393, height: 660 });
   });
 
   await check('the shared link opens nothing without its key', async () => {

@@ -23,14 +23,14 @@ export function TalkButton({ prefix = '' }) {
   );
 }
 
-// Fix mishearings and fillers in the voice notes nobody has edited. It sits with the notes it changes.
+// Voice notes are tidied by themselves when Talk stops. This is for ones that weren't: it failed, or they're from before.
 export function CleanButton({ prefix = '' }) {
   const voice = useVoiceControl();
-  if (!voice?.available || !voice.claude || voice.recording || !voice.cleanableCount) return null;
+  if (!voice?.available || !voice.claude || voice.recording || voice.cleaning || !voice.cleanableCount) return null;
   return (
-    <Button className="cleanb" disabled={voice.cleaning} data-testid={prefix ? `${prefix}-voice-clean` : 'voice-clean'} onClick={() => voice.clean()}
+    <Button className="cleanb" data-testid={prefix ? `${prefix}-voice-clean` : 'voice-clean'} onClick={() => voice.clean()}
       title="Fix misheard words and ums">
-      <Icon name="sparkle" /><span>{voice.cleaning ? 'Cleaning…' : `Clean up ${voice.cleanableCount}`}</span>
+      <Icon name="sparkle" /><span>{`Tidy up ${voice.cleanableCount}`}</span>
     </Button>
   );
 }

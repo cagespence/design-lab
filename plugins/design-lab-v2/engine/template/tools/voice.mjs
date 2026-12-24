@@ -3,7 +3,7 @@
 // Keeps one warm Python worker (tools/voice-worker.py: Silero VAD + MLX Whisper) per board server
 // process, streams 16 kHz mono PCM from the browser, relays VAD + transcription events over SSE,
 // logs raw utterances to stages/gates/<gate>.voice/<session>.jsonl (audio is never written to disk),
-// and runs explicit `claude -p` cleanup over untouched voice notes on request.
+// and runs `claude -p` over untouched voice notes to tidy them, which the page asks for each time Talk stops.
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';

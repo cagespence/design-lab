@@ -251,25 +251,35 @@ try {
     await page.getByTestId('voice-pill').waitFor({ state: 'detached', timeout: 4000 });
   });
 
-  await check('Clean up leaves edited voice notes alone, and Undo brings the exact words back', async () => {
-    await page.getByTestId('card-count').click();
-    await page.getByTestId('card-panel').waitFor();
-    const part = notes().find((x) => x.about?.part === 'p1');
-    const field = page.getByLabel(`Note ${part.number}`, { exact: true });
-    await field.fill('Edited by hand, keep exact text.');
-    await field.blur();
-    await waitFor(() => notes().find((n) => n.id === part.id)?.voice?.edited === true, 3000, 'edited by hand is remembered');
-
-    const clean = page.getByTestId('card-voice-clean');
-    await clean.waitFor();
-    const left = notes().filter((n) => n.voice && !n.voice.edited).length;
-    assert((await clean.textContent()).includes(`Clean up ${left}`), `count: ${await clean.textContent()} of ${left}`);
-    await clean.click();
-    const run = notes().find((x) => /write behaviour/.test(x.text)).id;
-    await waitFor(() => /write behavior/.test(notes().find((n) => n.id === run)?.text), 4000, 'cleaned text saved');
-    assert(notes().find((n) => n.id === part.id).text === 'Edited by hand, keep exact text.', 'edited note untouched');
+  await check('When Talk stops the words are tidied by themselves, and Undo brings them back for good', async () => {
+    const run = () => notes().find((n) => /write behaviou?r/.test(n.text));
+    await waitFor(() => /write behavior/.test(run()?.text), 6000, 'tidied without a press');
+    const { id } = run();
     await page.getByTestId('undo').click();
-    await waitFor(() => /write behaviour/.test(notes().find((n) => n.id === run)?.text), 3000, 'undo restored the words');
+    await waitFor(() => /write behaviour/.test(notes().find((n) => n.id === id)?.text), 3000, 'undo restored the words');
+    await talkOn(); await (await say('gate-3', 'Um, the filters could go on the left.'))(); await saved(/filters could go/);
+    await page.getByTestId('card-talk').click();
+    await waitFor(() => notes().some((n) => n.text === 'the filters could go on the left.'), 6000, 'the new words are tidied');
+    assert(/write behaviour/.test(notes().find((n) => n.id === id).text), 'what was undone stays as it was said');
+  });
+
+  await check('Whatever the owner does while it tidies wins, and a failure keeps the words', async () => {
+    const route = '**/voice/clean'; let release, asked = 0; const held = new Promise((ok) => { release = ok; });
+    await page.route(route, async (r) => { asked++; if (asked === 1) await held; await r.continue(); });
+    await talkOn(); await (await say('gate-3', 'Um, the header is too tall.'))(); await saved(/header is too tall/);
+    await page.getByTestId('card-talk').click(); await waitFor(() => asked === 1, 6000, 'tidying has begun');
+    const mine = notes().find((n) => /header is too tall/.test(n.text));
+    await page.getByTestId('card-count').click(); await page.getByTestId('card-panel').waitFor();
+    const field = page.locator(`[data-nid="${mine.id}"]`); await field.fill('My own words.'); await field.blur();
+    await saved(/^My own words\.$/); release(); await sleep(900);
+    assert(notes().find((n) => n.id === mine.id)?.text === 'My own words.', 'an edit made meanwhile stands');
+    await page.unroute(route); await page.route(route, (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no"}' }));
+    await talkOn(); await (await say('gate-3', 'Um, the footer is fine.'))(); await saved(/footer is fine/);
+    await page.getByTestId('card-talk').click();
+    await waitFor(async () => /Saved as you said it/.test(await page.getByTestId('toast').textContent()), 6000, 'it says so');
+    assert(notes().some((n) => n.text === 'Um, the footer is fine.'), 'the words are kept'); assert(!await page.getByTestId('voice-error').count(), 'no alarm');
+    await page.unroute(route); await page.getByTestId('card-voice-clean').click();
+    await waitFor(() => notes().some((n) => n.text === 'the footer is fine.'), 4000, 'and can be tidied after all');
   });
 
   await check('gate.mjs record ingests voice-created notes and crops cleanly', async () => {

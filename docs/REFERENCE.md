@@ -60,7 +60,7 @@ floors, and subjective exemplar loops. Instead:
     `F3`), scenario-by-scenario comparison (`Across`), in-place `data-var-slot` variation flipping
     (`[` / `]`) with live SSE mid-gate `Request variations`, live data-profile toggling
     (`typical` / `empty` / `stress`) on hardened/F3 prototypes, comment mode (or ⌥-click any time)
-    with DOM element picking, and optional local voice review (`Talk` via MLX Whisper + Silero VAD).
+    with DOM element picking, and optional local voice review (`Talk` via MLX Whisper + Silero VAD; when it stops, `claude -p` tidies the new notes' words, with Undo).
   - Scenario gates open on a **canvas**: every direction's frames in rows, by scenario or by
     direction. Click a frame to move in, arrows to walk the flow or compare directions, `Enter` to run
     the prototype from there, `Esc` to go back out. The **View** menu holds the ways to look (canvas by scenario, canvas by

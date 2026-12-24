@@ -7,7 +7,9 @@
 //   is over: something was said, it's gone quiet, and the mouse has left it.
 // - Words belong to what was open when they were said (timeline.js), however late they arrive.
 // - A mic pressed inside a note or a field listens for that one only (`once`).
-// - Clean up (claude -p via board.mjs) over untouched voice notes, with Undo.
+// - When Talk stops, what was said is tidied by itself (claude -p via board.mjs): misheard words, ums and split
+//   thoughts, in voice notes nobody has edited. Undo brings the words back as they were said, for good. Whatever the
+//   owner does meanwhile wins: if they touch one of those notes or submit, the tidied words are dropped.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../data/api.js';
 import { nextNoteId } from '../data/feedback.js';
@@ -88,7 +90,7 @@ export function useVoice({ g, view, set, state, store, readOnly, demo, act, draf
     for (let i = 0; i < 180 && (i < 2 || waiting.current.size) && es.current === stream; i++) await sleep(500);
     if (es.current !== stream || on.current) return;
     stream?.close(); es.current = null; waiting.current.clear(); busy();
-    if (!wasOnce) tidy.current?.();
+    tidy.current?.(wasOnce);
   }, []);
 
   // Follow what's open. Placing a note or putting it away mid-sentence cuts the sentence there, so
@@ -270,92 +272,81 @@ export function useVoice({ g, view, set, state, store, readOnly, demo, act, draf
 
   useEffect(() => () => { mic.current?.stop(); es.current?.close(); }, []);
 
-  // Untouched voice notes eligible for explicit cleanup.
-  const cleanable = useMemo(
-    () => (state?.doc?.notes ?? []).filter((n) => n.voice && !n.voice.edited && (n.text ?? '').trim()),
-    [state?.doc?.notes],
-  );
+  // Voice notes nobody has edited, so theirs to tidy.
+  const untouched = (doc) => (doc?.notes ?? []).filter((n) => n.voice && !n.voice.edited && (n.text ?? '').trim());
+  const cleanable = useMemo(() => untouched(state?.doc), [state?.doc]);
+  // A note that's open or has the caret in it is still being written.
+  const writing = (id) => document.activeElement?.dataset?.nid === id || latest.current.view.comp?.noteId === id;
+  // Never over a message with something to press in it.
+  const say = (toast) => set((v) => (v.toast?.restoreNotes || v.toast?.undo || v.toast?.unpick || v.toast?.action ? v : { ...v, toast }));
 
-  const clean = useCallback(async () => {
-    if (disabled || !g || cleaning || !cleanable.length) return;
-    setCleaning(true);
-    setVoiceError(null);
-    set((v) => ({ ...v, toast: null }));
-    const snapshot = cleanable.map((n) => structuredClone(n));
-    const existingAnswers = new Map();
-    for (const q of g.questions) {
-      const a = store.get().doc.notes.find((n) => n.id === answerId(q.id));
-      if (a) existingAnswers.set(a.id, structuredClone(a));
-    }
-
+  const tidying = useRef(false), again = useRef(false);
+  const clean = useCallback(async (retry = 0) => {
+    if (tidying.current) { again.current = true; return; }
+    const { g: gg, store: st } = latest.current;
+    const doc = st.get().doc, sent = doc.submitted;
+    const snapshot = untouched(doc).filter((n) => !writing(n.id)).map((n) => structuredClone(n));
+    if (disabled || !gg || !snapshot.length) return;
+    tidying.current = true; again.current = false;
+    setCleaning(true); setVoiceError(null);
+    let stale = false;
     try {
-      const res = await api.cleanVoice(g.id, { notes: snapshot });
+      const res = await api.cleanVoice(gg.id, { notes: snapshot });
+      if (latest.current.store !== st) return; // another gate by now
+      const cur = st.get().doc, find = (id) => cur.notes.find((n) => n.id === id);
+      if (cur.submitted !== sent) return;
+      stale = snapshot.some((o) => { const n = find(o.id); return !n || n.text !== o.text || n.voice?.edited || writing(o.id); });
+      if (stale) return;
+
+      // An answer the owner already gave stands, and what they said about it stays a note.
+      const given = (q) => { const a = find(answerId(q)); return !!(a?.text?.trim() || a?.choice); };
+      const answers = (res.answers ?? []).filter((a) => !given(a.question));
+      const kept = new Set((res.answers ?? []).filter((a) => given(a.question)).flatMap((a) => a.from_notes ?? []));
+      const deletes = (res.removals ?? []).filter((id) => !kept.has(id));
+      const updates = new Map((res.updates ?? []).map((u) => [u.id, u]));
       const puts = [];
-      const deletes = [];
-      const removedSet = new Set(res.removals ?? []);
-      const updatedMap = new Map((res.updates ?? []).map((u) => [u.id, u]));
-
-      for (const id of removedSet) deletes.push(id);
-      for (const orig of snapshot) {
-        if (removedSet.has(orig.id)) continue;
-        const u = updatedMap.get(orig.id);
-        const patch = {
-          text: u?.text ?? orig.text,
-          voice: { ...orig.voice, cleaned: true, edited: true },
-        };
-        if (u?.kind) patch.kind = u.kind;
-        puts.push({ id: orig.id, patch });
+      let changed = deletes.length + answers.length;
+      for (const o of snapshot) {
+        if (deletes.includes(o.id)) continue;
+        const u = updates.get(o.id);
+        if (u && (u.text !== o.text || (u.kind && u.kind !== o.kind))) changed++;
+        puts.push({ id: o.id, patch: { text: u?.text ?? o.text, voice: { ...o.voice, cleaned: true, edited: true }, ...(u?.kind ? { kind: u.kind } : {}) } });
       }
-
-      const createdAnswerIds = [];
-      for (const ans of res.answers ?? []) {
-        const aid = answerId(ans.question);
-        const prevAns = store.get().doc.notes.find((n) => n.id === aid);
-        if (!prevAns) createdAnswerIds.push(aid);
-        const qObj = g.questions.find((q) => q.id === ans.question);
-        puts.push({
-          id: aid,
-          patch: {
-            about: { question: ans.question },
-            question: qObj?.question ?? '',
-            text: ans.text || prevAns?.text || '',
-            choice: ans.choice ?? (ans.text ? null : prevAns?.choice ?? null),
-          },
-        });
+      const blank = [], made = [];
+      for (const a of answers) {
+        const id = answerId(a.question), was = find(id);
+        if (was) blank.push(structuredClone(was)); else made.push(id);
+        puts.push({ id, patch: { about: { question: a.question }, question: gg.questions.find((q) => q.id === a.question)?.question ?? '', text: a.text || '', choice: a.choice ?? null } });
       }
-
-      store.batchNotes({ puts, deletes });
-      set((v) => ({
-        ...v,
-        toast: {
-          text: res.summary || `Cleaned up ${snapshot.length} voice ${snapshot.length === 1 ? 'note' : 'notes'}.`,
-          restoreNotes: {
-            puts: [
-              ...snapshot.map(({ id, ...rest }) => ({ id, patch: rest })),
-              ...[...existingAnswers.entries()].map(([id, { id: _i, ...rest }]) => ({ id, patch: rest })),
-            ],
-            deletes: createdAnswerIds,
-          },
-        },
-      }));
-    } catch (e) {
-      setVoiceError(e.message || 'Cleanup failed');
+      st.batchNotes({ puts, deletes });
+      const n = snapshot.length;
+      if (!changed) { say({ text: `${n} ${n === 1 ? 'note' : 'notes'} saved.` }); return; }
+      say({
+        text: answers.length ? 'Tidied up, and used as an answer.' : `Tidied up ${n === 1 ? 'your note' : `${n} notes`}.`,
+        // As it was said, and from now on left that way.
+        restoreNotes: { puts: [...snapshot, ...blank].map(({ id, ...rest }) => ({ id, patch: rest.voice ? { ...rest, voice: { ...rest.voice, edited: true } } : rest })), deletes: made },
+      });
+    } catch {
+      say({ text: "Saved as you said it. It couldn't be tidied up." });
     } finally {
-      setCleaning(false);
+      tidying.current = false; setCleaning(false);
+      set((v) => (v.toast?.wait ? { ...v, toast: null } : v)); // dropped: nothing more to say
+      // Once more for what was said, or changed, while it was away. While they talk, the next stop does it.
+      if ((again.current || (stale && !retry)) && !on.current) cleanRef.current(retry + 1);
     }
-  }, [disabled, g, cleaning, cleanable, store, set]);
+  }, [disabled, set]);
 
-  // Once the last words are in, say what this recording came to, and offer to tidy up.
+  // Once the last words are in: say what this recording came to, and tidy it.
   const tidy = useRef(null);
-  tidy.current = () => {
-    // Never over a message with an Undo in it.
-    if (cleaning || view.toast?.restoreNotes || view.toast?.undo || view.toast?.action) return;
-    if (!made.current.size) { set((v) => ({ ...v, toast: { text: 'Nothing heard.' } })); return; }
-    const ids = new Set([...made.current].map((x) => (typeof x === 'number' ? pins.current.get(x)?.noteId : x)));
-    const n = store.get().doc.notes.filter((x) => ids.has(x.id)).length;
-    if (!n) return; // still in an open note
-    const action = cleanable.length && status.claude ? { action: { label: 'Clean up', run: () => cleanRef.current() } } : {};
-    set((v) => ({ ...v, toast: { text: `${n} ${n === 1 ? 'note' : 'notes'} saved.`, ...action } }));
+  tidy.current = (one) => {
+    const can = status.claude && untouched(store.get().doc).length > 0;
+    if (!one) {
+      if (!made.current.size) { say({ text: 'Nothing heard.' }); return; }
+      const ids = new Set([...made.current].map((x) => (typeof x === 'number' ? pins.current.get(x)?.noteId : x)));
+      const n = store.get().doc.notes.filter((x) => ids.has(x.id)).length;
+      if (n) say({ text: `${n} ${n === 1 ? 'note' : 'notes'} saved.${can ? ' Tidying up…' : ''}`, wait: can });
+    }
+    if (can) clean();
   };
   const cleanRef = useRef(clean);
   cleanRef.current = clean;
