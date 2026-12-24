@@ -186,6 +186,9 @@
   .fbox > .standin { position: absolute; inset: 0; }
   .live-stage { position: relative; display: block; overflow: hidden; }
   .live-box { position: absolute; inset: 0; }
+  .until { position: absolute; inset: 0; overflow: hidden; background: white; pointer-events: none; }
+  .until .fimg { height: auto; }
+  .until[data-gone] { opacity: 0; visibility: hidden; transition: opacity .14s, visibility 0s .14s; }
   .stage[data-comment] { outline: 2px solid var(--gb-comment); }
 
   .marks { position: absolute; inset: 0; pointer-events: none; }
@@ -493,7 +496,13 @@
   .cv-f:hover { box-shadow: 0 0 0 calc(2px / var(--z)) color-mix(in oklab, var(--ui-foreground) 35%, transparent); }
   .cv-f:focus-visible, .cv-n[data-last] .cv-f { box-shadow: 0 0 0 calc(2px / var(--z)) var(--gb-comment); }
   .canvas[data-in] .cv-n[data-on] .cv-f { box-shadow: 0 0 0 calc(1px / var(--z)) var(--gb-edge), 0 calc(6px / var(--z)) calc(24px / var(--z)) color-mix(in oklab, var(--ui-foreground) 12%, transparent); }
-  .canvas[data-in] .cv-n:not([data-on]) { opacity: .45; }
+  /* Each picture is a layer of its own, drawn once at its own size, so zooming only scales it. The canvas isn't one:
+     drawn at the size of an open design, zooming out runs out of memory and shows black. */
+  .cv-f .fimg { will-change: transform; }
+  .cv-f .fimg-full { position: absolute; inset: 0; }
+  /* The others step back behind a cover that fades: fading each of them would redraw them all. */
+  .cv-n::after { content: ""; position: absolute; inset: calc(-2px / var(--z)) calc(-2px / var(--z)) calc(-28px / var(--z)); pointer-events: none; background: transparent; transition: background-color .18s; }
+  .canvas[data-in] .cv-n:not([data-on])::after { background: color-mix(in srgb, var(--gb-surface) 55%, transparent); }
   .cv-f .standin { font-size: calc(11px / var(--z)); padding: calc(8px / var(--z)); gap: calc(4px / var(--z)); }
   .cv-cap { position: absolute; left: 0; top: 100%; transform-origin: 0 0; scale: calc(1 / var(--z)); width: calc(100% * var(--z)); padding-top: 5px; font-size: 0.75rem; color: var(--ui-muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
   .cv-n:hover { z-index: 2; }

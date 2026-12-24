@@ -16,7 +16,8 @@ async function ask(path, init) {
 const first = (() => { try { return JSON.parse(document.getElementById('first')?.textContent ?? 'null'); } catch { return null; } })();
 const once = (key) => { const x = first?.[key]; if (first) first[key] = null; return x; };
 let files = {}; // each picture's version, or null when it isn't on disk
-const known = (gate) => { files = gate?.files ?? {}; return gate; };
+let shapes = {}; // and its height over its width, when the server could tell
+const known = (gate) => { files = gate?.files ?? {}; shapes = gate?.shapes ?? {}; return gate; };
 export const listGates = async () => once('list') ?? (await ask('/api/gates')).json();
 export const getGate = async (gate) => known((first?.id === gate && once('gate')) || await (await ask(`/api/gates/${gate}`)).json());
 export const getFeedback = async (gate) => (await ask(`/api/gates/${gate}/feedback`)).json();
@@ -53,6 +54,7 @@ export const fileUrl = (path, width) => {
   const p = String(path).replace(/^\/+/, ''), v = files[path];
   return `/${width ? `small/${width}` : 'files'}/${p}${v ? `?v=${v}` : ''}`;
 };
+export const shapeOf = (path) => shapes[path] ?? null;
 export const isMissing = (path) => files[path] === null;
 // Pictures about to be needed, fetched while nothing else is going on.
 const ready = new Set();

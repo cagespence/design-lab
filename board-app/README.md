@@ -23,6 +23,9 @@ prototypes, on one origin at `http://127.0.0.1:4317/`.
   not in another switch. Something used now and then goes in the menu of the thing it belongs to, not in the bar
 - `src/ui/Pop.jsx`: a menu or panel that is a popover or side panel on a computer and a drawer on a phone. Use it instead
   of the library's popover, so both keep working
+- `src/ui/Canvas.jsx`: each picture is a layer of its own, drawn once and only scaled. Don't put `will-change` on the whole
+  canvas or change a picture's file while it moves: both show black for a moment. The full-size file goes on top, once
+  it's ready, and only for what is open or zoomed in on
 - `scripts/fixture-lab.mjs` makes a throwaway lab from a handoff folder's fixture data
 - `test/step1.mjs`, `step2.mjs`, `step3.mjs`, `step4.mjs`, `step5.mjs`: one per build step. All of them: `GATE_BOARD_LAB=<lab with handoff/> npm test`
 - `test/canvas.mjs`, `tools.mjs`, `variations.mjs`, `voice.mjs`, `v2.mjs`: one per feature, each on its own throwaway lab. `npm run test:canvas` and so on

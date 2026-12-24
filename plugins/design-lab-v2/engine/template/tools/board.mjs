@@ -182,15 +182,31 @@ function next() { while (busy < 3 && queue.length) { busy++; queue.shift()(); } 
 
 // Each picture the gate names, with its version (null: it isn't on disk). The version goes in the
 // picture's address, so a browser keeps it for good and never asks for one that isn't there.
+// And its shape (height over width), so the canvas is laid out once and not again as each one arrives.
+const shapes = new Map(); // path and version → shape
+function shapeOf(path, version) {
+  const k = `${path}|${version}`;
+  if (!shapes.has(k)) {
+    let shape = null;
+    try {
+      const b = Buffer.alloc(24), fd = openSync(path, 'r');
+      try { readSync(fd, b, 0, 24, 0); } finally { closeSync(fd); }
+      if (b.toString('latin1', 1, 4) === 'PNG' && b.readUInt32BE(16)) shape = Math.round((b.readUInt32BE(20) / b.readUInt32BE(16)) * 1e4) / 1e4;
+    } catch { /* the page measures it */ }
+    shapes.set(k, shape);
+  }
+  return shapes.get(k);
+}
 function withFiles(data) {
-  const files = {};
+  const files = {}, shape = {};
   for (const [, p] of JSON.stringify(data).matchAll(/"([^"\\]+\.(?:png|jpe?g|webp|gif|avif))"/gi)) {
     if (p in files) continue;
     const f = labFile(p.replace(/^\/+/, ''));
     files[p] = f?.stat ? Math.round(f.stat.mtimeMs).toString(36) : null;
+    if (f?.stat) { const r = shapeOf(f.path, files[p]); if (r) shape[p] = r; }
     if (f?.stat) for (const w of WIDTHS) small(f.path, w).catch(() => {});
   }
-  return { ...data, files };
+  return { ...data, files, shapes: shape };
 }
 
 function writeWhole(path, data) {

@@ -191,6 +191,26 @@ try {
     await waitFor(() => fb().some((n) => n.about.agent_note?.response === 'agree'), 'saved');
   });
 
+  // Pictures that change file while the canvas moves, or a canvas drawn as one big layer, show black for a moment.
+  await check('nothing blinks: moving in and out keeps every picture, and a prototype has its picture until it is there', async () => {
+    await page.goto(BASE); await page.getByTestId('canvas').waitFor(); await sleep(600);
+    await page.evaluate(() => {
+      window.changed = [];
+      new MutationObserver((list) => { for (const m of list) if (!m.target.matches('.fimg-full')) window.changed.push(`${m.attributeName} of ${m.target.className}`); })
+        .observe(document.querySelector('.cv-w'), { subtree: true, attributes: true, attributeFilter: ['src'] });
+    });
+    await page.locator('[data-frame="f2-a-s01-draft-desktop"]').click(); await page.getByTestId('cv-run').waitFor(); await sleep(700);
+    assert(await page.locator('.fimg-full').count() <= 1, 'only the open one is shown at full size');
+    assert(await page.evaluate(() => getComputedStyle(document.querySelector('.cv-w')).willChange) === 'auto', 'the canvas is not one big layer');
+    await page.keyboard.press('Escape'); await sleep(700);
+    const changed = await page.evaluate(() => window.changed); assert(!changed.length, `pictures changed: ${changed.join(', ')}`);
+    await page.route('**/f2-a/app/index.html*', async (r) => { await sleep(500); await r.continue(); });
+    await page.locator('[data-frame="f2-a-s01-draft-desktop"]').click(); await page.getByTestId('cv-run').click();
+    await page.locator('.until:not([data-gone]) img').waitFor({ timeout: 400 });
+    await page.locator('.until[data-gone]').waitFor({ state: 'attached' });
+    await page.unrouteAll({ behavior: 'wait' });
+  });
+
   await check('no page errors', async () => assert(!errors.length, errors.join(' | ')));
 } finally {
   server.kill();

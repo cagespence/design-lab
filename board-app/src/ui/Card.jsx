@@ -573,6 +573,12 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   };
   // The Screens menu opens with its pictures already here.
   useEffect(() => preload(d.groups.flatMap((x) => x.frames).filter((f) => f.src && !isMissing(f.src)).map((f) => fileUrl(f.src, 320))), [d.id, rev]);
+  // What it's about to show, until it does: a page is blank while it loads.
+  const page = `${src}#${run}#${rev}`;
+  const [ready, setReady] = useState(null);
+  useEffect(() => { const id = setTimeout(() => setReady(page), 3000); return () => clearTimeout(id); }, [page]);
+  const first = screenKey(screen ?? start?.hash ?? '');
+  const waiting = d.frames.find((x) => x.src && !isMissing(x.src) && frameKey(d, x) === first);
   return (
     <>
       {astray && astray === at && <div className="said" data-testid="astray">The prototype can't open at “{start.caption}”, so it started somewhere else.</div>}
@@ -581,8 +587,9 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
           ? <p className="said">This prototype isn't where the gate says ({d.prototype}).</p>
           : (
             <div className="fbox live-box">
-              <iframe ref={frame} key={`${src}#${run}#${rev}`} src={src} title={`${d.name}, live from ${start?.caption ?? 'its start'}`} onLoad={onLoad} data-testid="proto"
+              <iframe ref={frame} key={page} src={src} title={`${d.name}, live from ${start?.caption ?? 'its start'}`} onLoad={() => { onLoad(); requestAnimationFrame(() => requestAnimationFrame(() => setReady(page))); }} data-testid="proto"
                 style={k0 < 1 ? { width: W / k0, height: H / k0, transform: `scale(${k0})`, transformOrigin: '0 0' } : undefined} />
+              {waiting && <div key={`until ${page}`} className="until" data-gone={ready === page ? '' : undefined} aria-hidden="true"><FrameImage frame={waiting} still under eager /></div>}
               {t && W > 0 && (
                 <MarkLayer t={t} box={{ x: 0, y: 0, w: W, h: H }} canvas={{ w: W, h: H }} view={view} act={mk.act} draft={mk.draft}
                   notes={marksOn(mk.doc, t, now, slotState.activeMap, fulfilled, (ab, strict) => placeNow(frame.current, ab, strict))}

@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
+import { fileUrl, isMissing, preload, shapeOf } from '../data/api.js';
 import { agentNotes, frameKey, screenKey } from '../model/agentNotes.js';
 import { dirById } from '../model/gate.js';
 import { marksOn, targetOf } from '../model/marks.js';
 import { says } from '../model/notes.js';
+import { isPhone } from '../model/phone.js';
 import { goNote } from '../model/view.js';
 import { Pick } from './Grid.jsx';
 import { Counts } from './Counts.jsx';
@@ -11,7 +13,7 @@ import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
 import { InDock } from './Dock.jsx';
 import { MarkLayer } from './Marks.jsx';
-import { FrameImage } from './Thumb.jsx';
+import { FrameImage, FullImage } from './Thumb.jsx';
 
 // Every flow at this gate on one canvas: a row per direction and scenario, its frames left to right.
 // Rows group by scenario, so the same moment in two directions sits one above the other, or by
@@ -77,10 +79,13 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
   const fingers = useRef(new Map());
   const before = useRef(null);
   const [size, setSize] = useState(null);
-  const [ratios, setRatios] = useState({});
+  const [measured, setRatios] = useState({}); // shapes the server couldn't tell
+  const ratios = useMemo(() => ({ ...Object.fromEntries(g.dirs.flatMap((d) => d.frames).map((f) => [f.id, shapeOf(f.src)]).filter((x) => x[1])), ...measured }), [g, measured]);
+  // All of them fetched once the board is up, so moving never waits for one. A phone gets them as they come near.
+  useEffect(() => (isPhone() ? undefined : preload(g.dirs.flatMap((d) => d.frames).filter((f) => f.src && !isMissing(f.src)).map((f) => fileUrl(f.src, 960)))), [g]);
   const [box, setBox] = useState(null);
-  const [sharp, setSharp] = useState(false); // zoomed in past what the small copies hold
-  const percent = useRef(null), rest = useRef(0), moving = useRef(false);
+  const [sharp, setSharp] = useState(''); // at rest: the frames shown bigger than the small copies hold
+  const percent = useRef(null), rest = useRef(0);
   const [dragging, setDragging] = useState(false);
   const [all, setAll] = useState(false);
   const group = view.group ?? 'scn';
@@ -112,8 +117,6 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
     const c = cam.current, el = world.current;
     if (!c || !el) return;
     el.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.z})`;
-    // Its own layer while it moves, so moving redraws nothing; let go at rest, so it's drawn sharp.
-    if (!moving.current) { moving.current = true; el.style.willChange = 'transform'; }
     clearTimeout(rest.current); rest.current = setTimeout(settle, 140);
     if (fingers.current.size < 2) sizes();
     const n = live.current.cur;
@@ -137,8 +140,11 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
   const settle = () => {
     if (!world.current) return;
     if (fingers.current.size > 1) { rest.current = setTimeout(settle, 140); return; }
-    moving.current = false; world.current.style.willChange = '';
-    sizes(); setSharp(cam.current.z * W * devicePixelRatio > 1200);
+    sizes();
+    const c = cam.current, { map: m, size: s, cur: n } = live.current;
+    if (c.z * W * devicePixelRatio <= 1200 || !s) { setSharp(''); return; }
+    const seen = (k) => c.x + k.x * c.z < s.w && c.x + (k.x + k.w) * c.z > 0 && c.y + k.y * c.z < s.h && c.y + (k.y + k.h) * c.z > 0;
+    setSharp((n ? [n] : [...m.nodes.values()].filter(seen).slice(0, 8)).map((k) => k.f.id).join('\n'));
   };
   useEffect(() => () => clearTimeout(rest.current), []);
   const go = (to, ms = 280) => {
@@ -298,7 +304,7 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
   const marking = (view.marking || view.alt) && !!cur;
 
   // Drawn again when something about a frame changes, never because the canvas moved.
-  const frames = useMemo(() => [...map.nodes.values()].map((n) => {
+  const frames = useMemo(() => { const big = new Set(sharp.split('\n')); return [...map.nodes.values()].map((n) => {
         const k = `${n.row.d.id}|${frameKey(n.row.d, n.f)}`;
         const mine = counts.mine.get(k) ?? 0, agents = counts.agents.get(k) ?? 0;
         return (
@@ -306,13 +312,14 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
             <button className="cv-f" data-testid="cv-frame" data-frame={n.f.id} aria-label={`${n.row.d.name}, ${n.f.caption ?? n.f.label ?? 'frame'}`}
               onFocus={(e) => { if (!live.current.cur && e.currentTarget.matches(':focus-visible')) reveal(n); }}
               onClick={() => { if (!moved.current) focus(n.f.id); }} onDoubleClick={() => run(n)}>
-              <FrameImage frame={n.f} fit="cover" named under width={sharp && (!view.cf || view.cf === n.f.id) ? 0 : 960} onSize={(r) => { if (r && Math.abs(r - (ratios[n.f.id] ?? 0.625)) > 0.004) setRatios((o) => ({ ...o, [n.f.id]: r })); }} />
+              <FrameImage frame={n.f} fit="cover" named under still onSize={(r) => { if (r && Math.abs(r - (ratios[n.f.id] ?? 0.625)) > 0.004) setRatios((o) => ({ ...o, [n.f.id]: r })); }} />
+              {big.has(n.f.id) && <FullImage frame={n.f} />}
             </button>
             <Counts mine={mine} agents={agents} />
             <span className="cv-cap">{n.f.caption ?? n.f.label}</span>
           </div>
         );
-      }), [map, counts, view.cf, last, sharp, ratios]);
+      }); }, [map, counts, view.cf, last, sharp, ratios]);
 
   return (
     <main className="canvas" ref={port} onPointerDown={down} aria-label="Everything at this gate" data-testid="canvas" data-all={all ? '' : undefined} data-drag={dragging ? '' : undefined} data-in={cur ? '' : undefined} data-comment={view.marking && !cur ? '' : undefined}>
