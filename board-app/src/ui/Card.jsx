@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
-import { fileUrl, protoUrl } from '../data/api.js';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger, SidePanel, usePhone } from './Pop.jsx';
+import { fileUrl, isMissing, preload, protoUrl } from '../data/api.js';
 import { dirById, groupOf, keyOf } from '../model/gate.js';
 import { canStep, close, currentFrame, currentStart, effMode, navList, navPos, open, momentOf, sameMoment, showFrame, step, ZOOMS } from '../model/view.js';
 import { marksOn, newComp, targetOf } from '../model/marks.js';
@@ -29,9 +29,10 @@ import { FrameImage, StandIn } from './Thumb.jsx';
 
 // One direction and scenario: the design, lying on the board's surface. Where it is and the tools
 // float around it (CardBar, Dock.jsx).
-export function Card({ g, view, set, state, store, panel, act, draft, voice, varCtrl }) {
+export function Card({ g, view, set, state, store, panel: notes, act, draft, voice, varCtrl }) {
   const c = view.card;
   const mk = { t: targetOf(g, view), act, draft, doc: state.doc };
+  const panel = view.panelCard;
   return (
     <div className="scrim" role="region" aria-label={itemLabel(g, c)} data-testid="card" data-panel={panel ? '' : undefined}>
       <section className="card" data-kind={c.t} data-commenting={view.marking ? '' : undefined}>
@@ -41,7 +42,7 @@ export function Card({ g, view, set, state, store, panel, act, draft, voice, var
             : <ItemBody g={g} view={view} set={set} doc={state.doc} mk={mk} varCtrl={varCtrl} />}
         </div>
       </section>
-      {panel && <aside className="side card-panel" aria-label="Your notes" data-testid="card-panel">{panel}</aside>}
+      <SidePanel open={panel} onClose={() => set((v) => ({ ...v, panelCard: false }))} className="card-panel" aria-label="Your notes" data-testid="card-panel">{notes}</SidePanel>
     </div>
   );
 }
@@ -356,7 +357,14 @@ function usePlacing({ iframeRef, t, act, view, doc, live = false }) {
   return { pick, draw, hover, wheel, slotNote, flipped };
 }
 
-const bringIn = (el) => { if (el) requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest' })); };
+// Only the list itself scrolls: scrollIntoView would move a drawer along with it.
+const bringIn = (el) => { if (el) requestAnimationFrame(() => {
+  let box = el.parentElement; while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY + getComputedStyle(box).overflowX)) box = box.parentElement;
+  if (!box) return;
+  const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+  if (r.top < b.top) box.scrollTop += r.top - b.top - 8; else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom + 8;
+  if (r.left < b.left) box.scrollLeft += r.left - b.left - 8; else if (r.right > b.right) box.scrollLeft += r.right - b.right + 8;
+}); };
 
 function placeOf(iframe) {
   const screen = screenOf(iframe);
@@ -389,7 +397,7 @@ function Strip({ g, d, frames, scn, cur, set, doc }) {
         return (
           <button key={f.id} className="st" aria-current={f.id === cur.id} title={lbl}
             onClick={() => set((v) => showFrame(v, d.id, scn, f.id))}>
-            <span className="st-th"><FrameImage frame={f} fit="cover" /><Counts mine={n} agents={said.filter((a) => onScreen(a, { key: frameKey(d, f) })).length} /></span>
+            <span className="st-th"><FrameImage frame={f} fit="cover" width={320} eager /><Counts mine={n} agents={said.filter((a) => onScreen(a, { key: frameKey(d, f) })).length} /></span>
             <span className="lb">{f.key && scn != null && <span className="key">key</span>}{lbl}</span>
           </button>
         );
@@ -422,7 +430,6 @@ function normalizeProfiles(raw) {
 // A live prototype, running on the board's own origin. It always looks unlike a captured frame (C6):
 // a "Live" bar under it names the start it ran from, picks another, and restarts (C7).
 // Two screen names made the same way, so that a difference means a different screen.
-const PHONE = 700; // as in board.css
 const family = (x) => x.replace(/\d+/g, '0').split('-')[0];
 
 function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
@@ -438,7 +445,7 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   const { w: W, h: H } = useSize(stage);
   // Notes open beside it: the design is shown smaller, not squeezed into another layout. (20: its margins, --gb-in twice)
   // On a phone a design made for a bigger window is shown whole, at that size: pinch to look closer.
-  const big = innerWidth < PHONE && !d.frames.some((f) => /phone|mobile/i.test(f.viewport ?? ''));
+  const big = usePhone() && !d.frames.some((f) => /phone|mobile/i.test(f.viewport ?? ''));
   const k0 = big && W > 0 ? Math.min(1, W / 1024) : view.panelCard && W > 0 ? Math.min(1, W / (innerWidth - 20)) : 1;
   // The screen the prototype says it's on, so its marks show only there (data-contract.md).
   const [now, setNow] = useState(null);
@@ -562,8 +569,10 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
     const sg = d.groups.find((x) => x.scn === s.scenario);
     const key = screenKey(s.hash);
     const fr = sg?.frames.find((x) => frameKey(d, x) === key);
-    return fr ? <span className="start-pic"><FrameImage frame={fr} fit="cover" /></span> : <span className="start-pic"><Icon name="play" /></span>;
+    return fr ? <span className="start-pic"><FrameImage frame={fr} fit="cover" width={320} eager /></span> : <span className="start-pic"><Icon name="play" /></span>;
   };
+  // The Screens menu opens with its pictures already here.
+  useEffect(() => preload(d.groups.flatMap((x) => x.frames).filter((f) => f.src && !isMissing(f.src)).map((f) => fileUrl(f.src, 320))), [d.id, rev]);
   return (
     <>
       {astray && astray === at && <div className="said" data-testid="astray">The prototype can't open at “{start.caption}”, so it started somewhere else.</div>}
@@ -675,7 +684,7 @@ function PairBody({ g, view, set, state, store, voice }) {
                 </Button>
               )}
             </div>
-            <div className="stage pstage"><div className="stage-in"><FrameImage frame={{ src: p[s].src, caption: p[s].caption, shows: p[s].shows }} eager /></div></div>
+            <div className="stage pstage"><div className="stage-in"><FrameImage frame={{ src: p[s].src, caption: p[s].caption, shows: p[s].shows }} width={0} eager /></div></div>
           </div>
         ))}
       </div>

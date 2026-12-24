@@ -1,6 +1,6 @@
 import { Button } from '@ui-sdk/react/button';
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox';
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from './Pop.jsx';
 import { filtered, homeOf } from '../model/view.js';
 import { Icon } from './icons.jsx';
 

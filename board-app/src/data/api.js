@@ -12,8 +12,13 @@ async function ask(path, init) {
   return res;
 }
 
-export const listGates = async () => (await ask('/api/gates')).json();
-export const getGate = async (gate) => (await ask(`/api/gates/${gate}`)).json();
+// The page is served with its gate inside (board.mjs); that is used once, and asked for after.
+const first = (() => { try { return JSON.parse(document.getElementById('first')?.textContent ?? 'null'); } catch { return null; } })();
+const once = (key) => { const x = first?.[key]; if (first) first[key] = null; return x; };
+let files = {}; // each picture's version, or null when it isn't on disk
+const known = (gate) => { files = gate?.files ?? {}; return gate; };
+export const listGates = async () => once('list') ?? (await ask('/api/gates')).json();
+export const getGate = async (gate) => known((first?.id === gate && once('gate')) || await (await ask(`/api/gates/${gate}`)).json());
 export const getFeedback = async (gate) => (await ask(`/api/gates/${gate}/feedback`)).json();
 export const getVariations = async (gate) => (await ask(`/api/gates/${gate}/variations`)).json();
 
@@ -42,7 +47,20 @@ export async function putCrop(gate, id, blob) {
 }
 
 // Lab-relative path → the URL the server serves it at.
-export const fileUrl = (path) => (path ? `/files/${String(path).replace(/^\/+/, '')}` : null);
+// `width` (320 or 960) asks for a small copy.
+export const fileUrl = (path, width) => {
+  if (!path) return null;
+  const p = String(path).replace(/^\/+/, ''), v = files[path];
+  return `/${width ? `small/${width}` : 'files'}/${p}${v ? `?v=${v}` : ''}`;
+};
+export const isMissing = (path) => files[path] === null;
+// Pictures about to be needed, fetched while nothing else is going on.
+const ready = new Set();
+export function preload(urls) {
+  const go = () => { for (const u of urls) if (u && !ready.has(u)) { ready.add(u); const i = new Image(); i.fetchPriority = 'low'; i.src = u; } };
+  const id = window.requestIdleCallback ? requestIdleCallback(go, { timeout: 1500 }) : setTimeout(go, 300);
+  return () => (window.cancelIdleCallback ? cancelIdleCallback(id) : clearTimeout(id));
+}
 // A prototype runs at its own address on the board's origin, so its DOM can be read (D37).
 export const protoUrl = (path) => (path ? '/' + String(path).replace(/^\/+/, '') : null);
 
@@ -78,13 +96,14 @@ function eventsFrom(path) {
 export function feedbackEvents(gate, { onFeedback, onGate, onVariations, onOpen, onError }) {
   const es = eventsFrom(`/api/gates/${gate}/feedback/events`);
   es.addEventListener('feedback', (e) => { try { onFeedback?.(JSON.parse(e.data)); } catch { /* skip a bad event */ } });
-  es.addEventListener('gate', (e) => { try { onGate?.(JSON.parse(e.data)); } catch { /* skip */ } });
+  es.addEventListener('gate', (e) => { try { onGate?.(known(JSON.parse(e.data))); } catch { /* skip */ } });
   es.addEventListener('variations', (e) => { try { onVariations?.(JSON.parse(e.data)); } catch { /* skip */ } });
   es.addEventListener('open', () => onOpen?.());
   es.addEventListener('error', () => onError?.());
   return es;
 }
 
+export const firstVoice = first?.voice ?? null;
 export const getVoiceStatus = async () => (await ask('/api/voice/status')).json();
 export const startVoice = async (gate) => (await ask(`/api/gates/${gate}/voice/start`, { method: 'POST' })).json();
 export const stopVoice = async (gate) => (await ask(`/api/gates/${gate}/voice/stop`, { method: 'POST' })).json();

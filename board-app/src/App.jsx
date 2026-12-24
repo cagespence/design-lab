@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './data/api.js';
 import { memoryIO } from './data/store.js';
 import { useFeedbackStore } from './data/useStore.js';
@@ -20,10 +20,12 @@ import { Toast } from './ui/Toast.jsx';
 import { VoiceStatus } from './ui/VoiceBar.jsx';
 import { onBridge } from './pick/bridge.js';
 import { nextNoteId } from './data/feedback.js';
-import { PickCheck } from './ui/PickCheck.jsx';
+
 import { VoiceContext } from './voice/context.js';
+import { SidePanel } from './ui/Pop.jsx';
 import { useVoice } from './voice/useVoice.js';
 
+const PickCheck = lazy(() => import('./ui/PickCheck.jsx').then((m) => ({ default: m.PickCheck })));
 const params = new URLSearchParams(location.search);
 // A named state (#s02-monday…) opens the board as the reference did, on a fixture lab only.
 const named = stateFromHash();
@@ -277,15 +279,15 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
       <div className="page" inert={view.card ? true : undefined}>
         <Banners state={state} store={store} />
         <div className="body" data-panel={view.panelHome ? '' : undefined}>
-          {proto ? <PickCheck gate={{ items: [] }} state={state} store={store} /> : home === 'canvas' ? <Canvas g={g} view={view} set={set} doc={state.doc} act={act} draft={draft} readOnly={readOnly} />
+          {proto ? <Suspense><PickCheck gate={{ items: [] }} state={state} store={store} /></Suspense> : home === 'canvas' ? <Canvas g={g} view={view} set={set} doc={state.doc} act={act} draft={draft} readOnly={readOnly} />
             : <Grid g={g} view={view} set={set} doc={state.doc} tw={view.tw ?? fitTw} />}
           {home === 'grid' && g.kind !== 'pairs' && (
             <InDock when={!view.card}><SizeControl label="Tile size" target="#ov" value={view.tw ?? fitTw} min={110} max={480} onChange={(tw) => set((v) => ({ ...v, tw }))} /></InDock>
           )}
-          {view.panelHome && <aside className="side" aria-label="Your notes" data-testid="home-panel">{homePanel}</aside>}
+          <SidePanel open={view.panelHome && !view.card} onClose={() => set((v) => ({ ...v, panelHome: false, left: false }))} aria-label="Your notes" data-testid="home-panel">{homePanel}</SidePanel>
         </div>
       </div>
-      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={view.panelCard ? panel : null} act={act} draft={draft} voice={voice} varCtrl={varCtrl} />}
+      {view.card && <Card g={g} view={view} set={set} state={state} store={store} panel={panel} act={act} draft={draft} voice={voice} varCtrl={varCtrl} />}
       </div>
       <div className="top">
         {view.card ? <CardBar g={g} view={view} set={set} readOnly={readOnly} /> : <Header g={g} view={view} set={set} list={demo ? null : list} readOnly={readOnly} setPlace={setPlace} />}

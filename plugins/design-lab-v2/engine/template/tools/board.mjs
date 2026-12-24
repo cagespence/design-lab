@@ -7,11 +7,13 @@
 // someone elsewhere. The link it prints carries a key; without it every request is refused. Whoever has the
 // link can read the lab's gates and leave notes. It ends with this process.
 import { createServer } from 'node:http';
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, watch, writeFileSync } from 'node:fs';
+import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, watch, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import zlib, { brotliCompressSync } from 'node:zlib';
 import { EventEmitter } from 'node:events';
 import { createVoice } from './voice.mjs';
 
@@ -28,6 +30,8 @@ const MAX_FEEDBACK = 20 * 1024 * 1024;
 const MAX_CROP = 15 * 1024 * 1024;
 const MAX_AUDIO = 2 * 1024 * 1024;
 const voice = createVoice({ lab: LAB, toolsDir: HERE });
+let voiceKnown = false; // whether talking works here, so the page can arrive with its Talk button
+voice.prepare().then(() => { voiceKnown = true; }, () => {});
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -112,15 +116,81 @@ function labFile(relPath) {
   return { path: real, stat: st };
 }
 
-function sendFile(res, path, { cache = 'no-cache' } = {}) {
+// Text goes out compressed when the browser takes it, kept so each version is compressed once.
+const TEXT = /^(text\/|application\/json|image\/svg)/;
+const packed = new Map(); let packedSize = 0;
+function pack(res, req, headers, body, key, level = 5) {
+  const br = body.length > 1400 && TEXT.test(headers['content-type']) && /\bbr\b/.test(req.headers['accept-encoding'] ?? '');
+  if (br) {
+    let out = key && packed.get(key);
+    if (!out) {
+      out = brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: level } });
+      if (key) { packed.set(key, out); packedSize += out.length; while (packedSize > 30e6) { const [k, v] = packed.entries().next().value; packed.delete(k); packedSize -= v.length; } }
+    }
+    body = out; headers['content-encoding'] = 'br';
+  }
+  res.writeHead(200, { ...headers, vary: 'accept-encoding', 'content-length': body.length });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+const sendJson = (req, res, body) => pack(res, req, { 'content-type': TYPES['.json'], 'cache-control': 'no-store' }, Buffer.from(JSON.stringify(body)), null, 4);
+
+const FOREVER = 'private, max-age=31536000, immutable'; // for an address that carries the file's version
+function sendFile(req, res, path, { cache = 'no-cache', level } = {}) {
   const st = statSync(path);
-  res.writeHead(200, {
-    'content-type': TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream',
-    'content-length': st.size,
-    'cache-control': cache,
-    'x-content-type-options': 'nosniff',
-  });
+  const type = TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream';
+  const etag = `W/"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`;
+  const headers = { 'content-type': type, 'cache-control': cache, etag, 'x-content-type-options': 'nosniff' };
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+  if (TEXT.test(type) && st.size < 8e6) return pack(res, req, headers, readFileSync(path), `${path}|${etag}`, level);
+  res.writeHead(200, { ...headers, 'content-length': st.size });
+  if (req.method === 'HEAD') return res.end();
   createReadStream(path).pipe(res);
+}
+
+// Small copies of the captures, for menus and the canvas: made on first use with macOS's own sips and
+// kept in the system's temporary folder. Where it can't be made, the capture itself is sent.
+const WIDTHS = [320, 960];
+const PICTURE = /\.(png|jpe?g|webp|gif|avif)$/i;
+const SMALL = join(tmpdir(), 'design-lab-pictures');
+const making = new Map(), queue = []; let busy = 0, canShrink = process.platform === 'darwin';
+function pngWidth(path) {
+  const fd = openSync(path, 'r');
+  try { const b = Buffer.alloc(24); return readSync(fd, b, 0, 24, 0) === 24 && b.toString('latin1', 1, 4) === 'PNG' ? b.readUInt32BE(16) : 0; } finally { closeSync(fd); }
+}
+function small(path, width) {
+  if (!canShrink || extname(path).toLowerCase() !== '.png') return Promise.resolve(null);
+  const st = statSync(path);
+  const out = join(SMALL, `${createHash('sha1').update(`${path}|${st.mtimeMs}|${st.size}|${width}`).digest('hex')}.jpg`);
+  if (existsSync(out)) return Promise.resolve(out);
+  if (making.has(out)) return making.get(out);
+  if (pngWidth(path) < width * 1.25) return Promise.resolve(null);
+  const p = new Promise((done) => {
+    queue.push(() => {
+      const tmp = `${out}.${randomBytes(4).toString('hex')}.jpg`;
+      mkdirSync(SMALL, { recursive: true, mode: 0o700 });
+      execFile('/usr/bin/sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', width > 400 ? '84' : '80', '--resampleWidth', String(width), path, '--out', tmp], { timeout: 15000 }, (e) => {
+        if (e?.code === 'ENOENT') canShrink = false;
+        let ok = false; try { if (!e) { renameSync(tmp, out); ok = true; } } catch { /* the capture is sent instead */ }
+        making.delete(out); busy--; next(); done(ok ? out : null);
+      });
+    });
+  });
+  making.set(out, p); next();
+  return p;
+}
+function next() { while (busy < 3 && queue.length) { busy++; queue.shift()(); } }
+
+// Each picture the gate names, with its version (null: it isn't on disk). The version goes in the
+// picture's address, so a browser keeps it for good and never asks for one that isn't there.
+function withFiles(data) {
+  const files = {};
+  for (const [, p] of JSON.stringify(data).matchAll(/"([^"\\]+\.(?:png|jpe?g|webp|gif|avif))"/gi)) {
+    if (p in files) continue;
+    const f = labFile(p.replace(/^\/+/, ''));
+    files[p] = f?.stat ? Math.round(f.stat.mtimeMs).toString(36) : null;
+    if (f?.stat) for (const w of WIDTHS) small(f.path, w).catch(() => {});
+  }
+  return { ...data, files };
 }
 
 function writeWhole(path, data) {
@@ -189,7 +259,7 @@ function announceGate(gate) {
   const path = join(gatesDir, gate, 'gate.json');
   if (!existsSync(path)) return;
   let compact;
-  try { compact = JSON.stringify(JSON.parse(readFileSync(path, 'utf8'))); } catch { return; }
+  try { compact = JSON.stringify(withFiles(JSON.parse(readFileSync(path, 'utf8')))); } catch { return; }
   if (lastGateSent.get(gate) === compact) return;
   lastGateSent.set(gate, compact);
   broadcastSse(gate, 'gate', compact);
@@ -315,7 +385,7 @@ async function handle(req, res) {
     try { data = gateData(gate); } catch (e) { return fail(res, 500, `gate.json can't be read: ${e.message}`); }
     if (!data) return fail(res, 404, `no gate ${gate}`);
 
-    if (parts.length === 3 && req.method === 'GET') return json(res, 200, data);
+    if (parts.length === 3 && req.method === 'GET') return sendJson(req, res, withFiles(data));
 
     if (parts[3] === 'feedback' && parts.length === 4) {
       if (req.method === 'GET') {
@@ -444,7 +514,14 @@ async function handle(req, res) {
     if (!f) return fail(res, 403, 'not served');
     if (f.missing) return fail(res, 404, 'not found');
     if (f.dir && !path.endsWith('/')) { res.writeHead(301, { location: path + '/' + url.search }); return res.end(); }
-    return sendFile(res, f.path);
+    return sendFile(req, res, f.path, url.searchParams.has('v') ? { cache: FOREVER } : {});
+  }
+
+  if (parts[0] === 'small') { // /small/<width>/<lab path>?v=<version>
+    const width = Number(parts[1]), f = labFile(parts.slice(2).join('/'));
+    if (!WIDTHS.includes(width) || !f || !PICTURE.test(parts.at(-1))) return fail(res, 403, 'not served');
+    if (f.missing || f.dir) return fail(res, 404, 'not found');
+    return sendFile(req, res, await small(f.path, width) ?? f.path, url.searchParams.has('v') ? { cache: FOREVER } : {});
   }
 
   let appRel;
@@ -455,13 +532,21 @@ async function handle(req, res) {
   }
   if (!appRel.split('/').some((p) => p === '..' || p.startsWith('.'))) {
     const abs = resolve(APP, appRel || 'index.html');
-    if (abs.startsWith(APP + sep) && existsSync(abs) && statSync(abs).isFile()) {
-      return sendFile(res, abs, { cache: appRel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' });
+    if (abs !== join(APP, 'index.html') && abs.startsWith(APP + sep) && existsSync(abs) && statSync(abs).isFile()) {
+      return sendFile(req, res, abs, { level: 9, cache: appRel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' });
     }
   }
   const index = join(APP, 'index.html');
   if (!existsSync(index)) return fail(res, 500, `the board isn't built: no ${index}`);
-  return sendFile(res, index);
+  // The page arrives with its gate, so it draws without asking for it.
+  let first = null;
+  try {
+    const list = listGates(), id = url.searchParams.get('gate') ?? list.live;
+    const data = id && NAME.test(id) ? gateData(id) : null;
+    first = { list, id, gate: data && withFiles(data), voice: voiceKnown ? voice.status() : null };
+  } catch { /* the page asks, and says what's wrong */ }
+  const html = readFileSync(index, 'utf8').replace('</head>', () => `<script type="application/json" id="first">${JSON.stringify(first).replace(/</g, '\\u003c')}</script>\n</head>`);
+  return pack(res, req, { 'content-type': TYPES['.html'], 'cache-control': 'no-store' }, Buffer.from(html), null, 4);
 }
 
 function listen(port, tries = 20) {

@@ -2,7 +2,7 @@
 // A frame mark is cut from the frame image. A mark on a live prototype is rendered from the
 // prototype's own DOM (same origin) when it's made: for a picked element, the element itself, not a
 // shrunk whole screen (chair defect 3).
-import { toCanvas } from 'html-to-image';
+const toCanvas = async (...a) => (await import('html-to-image')).toCanvas(...a); // only once something is marked
 import { fileUrl } from '../data/api.js';
 
 const MAX_W = 720;

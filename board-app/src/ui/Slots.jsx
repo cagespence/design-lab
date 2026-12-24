@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from './Pop.jsx';
 import { pendingVariationNotes } from '../model/notes.js';
 import { onBridge } from '../pick/bridge.js';
 import { activeSlotMap, applySlot, applySlotMap, attachSlotObserver, readSlots } from '../pick/slots.js';

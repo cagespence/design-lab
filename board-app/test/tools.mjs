@@ -39,9 +39,14 @@ try {
     catch (e) { failed++; results.push(`FAIL ${name}\n     ${String(e.message).split('\n')[0]}`); }
   }
 
+  await check('the page arrives with every button in place', async () => {
+    await page.route('**/api/voice/status', async (r) => { await sleep(700); await r.continue(); });
+    await home(); assert(await T('talk').count(), 'Talk is there from the start');
+    await page.unrouteAll({ behavior: 'wait' });
+  });
   await check('Talk, Comment and Notes sit in the same place on every view, talking or not', async () => {
     const at = async (c) => Object.fromEntries(await Promise.all([['talk', c ? 'card-talk' : 'talk'], ['comment', c ? 'comment' : 'cv-comment'], ['notes', c ? 'card-count' : 'count']].map(async ([k, id]) => { const b = await T(id).boundingBox(); return [k, `${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.width)}`]; })));
-    await home();
+    await home(); await T('talk').waitFor();
     const seen = { canvas: await at(false) };
     await page.locator('[data-frame="f2-plan-s01-draft-desktop"]').click(); await T('cv-run').waitFor();
     seen.frame = await at(false);

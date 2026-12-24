@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from './Pop.jsx';
 import { onBridge } from '../pick/bridge.js';
 import { Icon } from './icons.jsx';
 

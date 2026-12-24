@@ -19,9 +19,12 @@ prototypes, on one origin at `http://127.0.0.1:4317/`.
 - `src/board.css`: controls sit in floating groups (`.isl`) on a neutral surface, clear of the window's edge, and the
   design lies between them. One group height, one control height, one corner. A choice of view goes in the View menu,
   not in another switch. Something used now and then goes in the menu of the thing it belongs to, not in the bar
+- `src/ui/Pop.jsx`: a menu or panel that is a popover or side panel on a computer and a drawer on a phone. Use it instead
+  of the library's popover, so both keep working
 - `scripts/fixture-lab.mjs` makes a throwaway lab from a handoff folder's fixture data
 - `test/step1.mjs`, `step2.mjs`, `step3.mjs`, `step4.mjs`, `step5.mjs`: one per build step. All of them: `GATE_BOARD_LAB=<lab with handoff/> npm test`
 - `test/canvas.mjs`, `tools.mjs`, `variations.mjs`, `voice.mjs`, `v2.mjs`: one per feature, each on its own throwaway lab. `npm run test:canvas` and so on
+- `test/phone.mjs`: the board on a phone, with real touches, and the shared link's lock. `npm run test:phone`
 - `look/` judges how the board looks, on an invented lab. `npm run look -- shoot <round>` photographs eight states and
   counts the control styles; `npm run look -- judge <round> --vs <round>` has Jev compare two rounds (it sends those
   pictures to TypeSafe). Jev tells a clear mismatch from a match, but not two good versions apart: look at the pictures

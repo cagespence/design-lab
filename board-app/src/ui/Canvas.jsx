@@ -63,15 +63,24 @@ function place(groups, ratios, z0, tight) {
   return { nodes, labels, w: right, h: y };
 }
 
+// The zoom, said by itself so a new number doesn't draw the canvas again.
+function Percent({ say, from, title, ...rest }) {
+  const [pc, set] = useState(from);
+  useLayoutEffect(() => { say.current = set; return () => { say.current = null; }; }, []);
+  return <Button className="cv-pc" title={title()} data-testid="cv-zoom" {...rest}>{pc}%</Button>;
+}
+
 export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
   const port = useRef(null), inner = useRef(null), world = useRef(null), over = useRef(null);
   const cam = useRef(view.cam ?? null);
-  const fly = useRef(0);
+  const fly = useRef(0), drawn = useRef('');
+  const fingers = useRef(new Map());
   const before = useRef(null);
   const [size, setSize] = useState(null);
   const [ratios, setRatios] = useState({});
   const [box, setBox] = useState(null);
-  const [pc, setPc] = useState(12);
+  const [sharp, setSharp] = useState(false); // zoomed in past what the small copies hold
+  const percent = useRef(null), rest = useRef(0), moving = useRef(false);
   const [dragging, setDragging] = useState(false);
   const [all, setAll] = useState(false);
   const group = view.group ?? 'scn';
@@ -103,10 +112,10 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
     const c = cam.current, el = world.current;
     if (!c || !el) return;
     el.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.z})`;
-    el.style.setProperty('--z', c.z);
-    // Names keep their size on screen, until the frames get too small to leave them room.
-    el.style.setProperty('--l', Math.max(c.z, live.current.zl));
-    setPc(Math.round(c.z * 100));
+    // Its own layer while it moves, so moving redraws nothing; let go at rest, so it's drawn sharp.
+    if (!moving.current) { moving.current = true; el.style.willChange = 'transform'; }
+    clearTimeout(rest.current); rest.current = setTimeout(settle, 140);
+    if (fingers.current.size < 2) sizes();
     const n = live.current.cur;
     if (n) {
       const b = { x: c.x + n.x * c.z, y: c.y + n.y * c.z, w: n.w * c.z, h: n.h * c.z };
@@ -114,6 +123,24 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
       setBox((o) => (o && Math.abs(o.x - b.x) + Math.abs(o.y - b.y) + Math.abs(o.w - b.w) < 0.5 ? o : b));
     } else setBox(null);
   };
+  // What keeps its size on screen whatever the zoom. Under two fingers it waits until they let go:
+  // resizing every name at each step is what makes a pinch stutter.
+  const sizes = () => {
+    const c = cam.current, el = world.current;
+    if (!el || drawn.current === `${c.z}|${live.current.zl}`) return;
+    drawn.current = `${c.z}|${live.current.zl}`;
+    el.style.setProperty('--z', c.z);
+    // Names keep their size on screen, until the frames get too small to leave them room.
+    el.style.setProperty('--l', Math.max(c.z, live.current.zl));
+    percent.current?.(Math.round(c.z * 100));
+  };
+  const settle = () => {
+    if (!world.current) return;
+    if (fingers.current.size > 1) { rest.current = setTimeout(settle, 140); return; }
+    moving.current = false; world.current.style.willChange = '';
+    sizes(); setSharp(cam.current.z * W * devicePixelRatio > 1200);
+  };
+  useEffect(() => () => clearTimeout(rest.current), []);
   const go = (to, ms = 280) => {
     cancelAnimationFrame(fly.current);
     const from = cam.current;
@@ -131,7 +158,7 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
     fly.current = requestAnimationFrame(tick);
   };
   const home = () => ({ z: live.current.zl, x: 32, y: 24 });
-  const away = all || (cam.current && Math.abs(cam.current.z - z0) > 0.001); // zoomed from the size it opened at
+  const away = () => all || (cam.current && Math.abs(cam.current.z - z0) > 0.001); // zoomed from the size it opened at
   const show = (every) => { if (every === all) go(home()); else { setAll(every); cam.current = { ...cam.current, x: 32, y: 24, z: every ? zf : z0 }; } };
   const onto = (n) => {
     const { size: s } = live.current;
@@ -198,7 +225,6 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
   }, []);
 
   const moved = useRef(false);
-  const fingers = useRef(new Map());
   // Two fingers: zoom about the point between them, and move with it.
   const pinch = () => {
     const at = () => { const [a, b] = [...fingers.current.values()], r = inner.current.getBoundingClientRect(); return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top }; };
@@ -271,6 +297,23 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
   const last = !view.card && view.last ? lastFrame(g, view) : null;
   const marking = (view.marking || view.alt) && !!cur;
 
+  // Drawn again when something about a frame changes, never because the canvas moved.
+  const frames = useMemo(() => [...map.nodes.values()].map((n) => {
+        const k = `${n.row.d.id}|${frameKey(n.row.d, n.f)}`;
+        const mine = counts.mine.get(k) ?? 0, agents = counts.agents.get(k) ?? 0;
+        return (
+          <div key={n.f.id} className="cv-n" style={{ left: n.x, top: n.y, width: n.w, height: n.h }} data-on={view.cf === n.f.id ? '' : undefined} data-last={last === n.f.id ? '' : undefined}>
+            <button className="cv-f" data-testid="cv-frame" data-frame={n.f.id} aria-label={`${n.row.d.name}, ${n.f.caption ?? n.f.label ?? 'frame'}`}
+              onFocus={(e) => { if (!live.current.cur && e.currentTarget.matches(':focus-visible')) reveal(n); }}
+              onClick={() => { if (!moved.current) focus(n.f.id); }} onDoubleClick={() => run(n)}>
+              <FrameImage frame={n.f} fit="cover" named under width={sharp && (!view.cf || view.cf === n.f.id) ? 0 : 960} onSize={(r) => { if (r && Math.abs(r - (ratios[n.f.id] ?? 0.625)) > 0.004) setRatios((o) => ({ ...o, [n.f.id]: r })); }} />
+            </button>
+            <Counts mine={mine} agents={agents} />
+            <span className="cv-cap">{n.f.caption ?? n.f.label}</span>
+          </div>
+        );
+      }), [map, counts, view.cf, last, sharp, ratios]);
+
   return (
     <main className="canvas" ref={port} onPointerDown={down} aria-label="Everything at this gate" data-testid="canvas" data-all={all ? '' : undefined} data-drag={dragging ? '' : undefined} data-in={cur ? '' : undefined} data-comment={view.marking && !cur ? '' : undefined}>
       <div className="cv-in" ref={inner}>
@@ -280,21 +323,7 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
             {l.row ? <RowLabel g={g} row={l.row} group={group} run={run} node={map.nodes.get(l.row.frames[0].id)} /> : <h2>{l.grp.name}</h2>}
           </div>
         ))}
-        {[...map.nodes.values()].map((n) => {
-          const k = `${n.row.d.id}|${frameKey(n.row.d, n.f)}`;
-          const mine = counts.mine.get(k) ?? 0, agents = counts.agents.get(k) ?? 0;
-          return (
-            <div key={n.f.id} className="cv-n" style={{ left: n.x, top: n.y, width: n.w, height: n.h }} data-on={view.cf === n.f.id ? '' : undefined} data-last={last === n.f.id ? '' : undefined}>
-              <button className="cv-f" data-testid="cv-frame" data-frame={n.f.id} aria-label={`${n.row.d.name}, ${n.f.caption ?? n.f.label ?? 'frame'}`}
-                onFocus={(e) => { if (!cur && e.currentTarget.matches(':focus-visible')) reveal(n); }}
-                onClick={() => { if (!moved.current) focus(n.f.id); }} onDoubleClick={() => run(n)}>
-                <FrameImage frame={n.f} fit="cover" named onSize={(r) => { if (r && Math.abs(r - (ratios[n.f.id] ?? 0.625)) > 0.004) setRatios((o) => ({ ...o, [n.f.id]: r })); }} />
-              </button>
-              <Counts mine={mine} agents={agents} />
-              <span className="cv-cap">{n.f.caption ?? n.f.label}</span>
-            </div>
-          );
-        })}
+        {frames}
       </div>
       {cur && t && (
         <div className="cv-over" ref={over} data-comment={marking && !readOnly ? '' : undefined}>
@@ -306,7 +335,7 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
       <InDock to="right" when={!cur && !view.card}>
         <div className="isl" data-testid="cv-tools" role="group" aria-label="Size">
           <IconButton icon="zoomout" label="Zoom out" onClick={() => go(zoomAt(cam.current.z / 1.5, size.w / 2, size.h / 2), 160)} />
-          <Button className="cv-pc" title={away ? 'Back to the opening size' : 'Fit everything'} data-testid="cv-zoom" aria-pressed={all} onClick={() => show(!away)}>{pc}%</Button>
+          <Percent say={percent} from={Math.round((cam.current?.z ?? z0) * 100)} title={() => (away() ? 'Back to the opening size' : 'Fit everything')} aria-pressed={all} onClick={() => show(!away())} />
           <IconButton icon="zoomin" label="Zoom in" onClick={() => go(zoomAt(cam.current.z * 1.5, size.w / 2, size.h / 2), 160)} />
         </div>
       </InDock>

@@ -1,4 +1,4 @@
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from './Pop.jsx';
 import { fileUrl } from '../data/api.js';
 import { agentNotes } from '../model/agentNotes.js';
 import { frameById } from '../model/gate.js';
@@ -123,7 +123,7 @@ function PartCrop({ g, part }) {
   if (src && r) {
     pic = <span className="pc" style={{ backgroundImage: `url("${fileUrl(src)}")`, backgroundSize: `${100 / r.w}% ${100 / r.h}%`, backgroundPosition: `${(r.x / (1 - r.w || 1)) * 100}% ${(r.y / (1 - r.h || 1)) * 100}%`, aspectRatio: '16 / 10' }} />;
   } else if (src) {
-    pic = <span className="pc"><img src={fileUrl(src)} alt="" loading="lazy" /></span>;
+    pic = <span className="pc"><img src={fileUrl(src, 960)} alt="" loading="lazy" /></span>;
   } else {
     pic = <span className="pc"><StandIn title={part.name} /></span>;
   }

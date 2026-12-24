@@ -33,7 +33,7 @@ function anchorNow({ g, view }) {
 
 export function useVoice({ g, view, set, state, store, readOnly, demo, act, draft, pins }) {
   const disabled = readOnly || !!demo;
-  const [status, setStatus] = useState({ available: false, ready: false, loading: false, claude: false, mock: false, error: null });
+  const [status, setStatus] = useState(api.firstVoice ?? { available: false, ready: false, loading: false, claude: false, mock: false, error: null });
   const [recording, setRecording] = useState(false);
   const [once, setOnce] = useState(false);
   const [dest, setDest] = useState(null); // { kind, label, title }: where words go now

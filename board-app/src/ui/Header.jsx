@@ -1,5 +1,5 @@
 import { Button } from '@ui-sdk/react/button';
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@ui-sdk/react/popover';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from './Pop.jsx';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
 import { cap, countLabel, stageOf, stageWords, when } from '../data/words.js';
 import { Icon } from './icons.jsx';

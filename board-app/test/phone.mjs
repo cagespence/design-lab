@@ -108,18 +108,53 @@ try {
     await waitFor(() => notes().length === before + 1, 'the note is saved');
   });
 
-  await check('notes and menus take the width, and close again', async () => {
+  const swipe0 = async (from, to) => { for (let i = 1; i <= 8; i++) { await fingers('touchMove', [200, from + ((to - from) * i) / 8]); await sleep(12); } };
+  const swipe = async (from, to, { hold } = {}) => {
+    await fingers('touchStart', [200, from]);
+    // Whatever happens the finger is lifted, or every later touch fails too; and not before the page has drawn where it is.
+    try { await swipe0(from, to); if (hold) await hold(); await page.evaluate(() => new Promise((ok) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : ok()); f(); })); }
+    finally { await fingers('touchEnd'); await sleep(600); }
+  };
+  // Closed for good, or what it did instead.
+  const shut = async (sheet, how) => { try { await waitFor(async () => !(await T(sheet).count()), sheet, 3000); } catch { throw new Error(`${sheet} stayed open after ${how}, at ${Math.round((await T(sheet).boundingBox())?.y ?? -1)}`); } };
+  // At rest: the same place for a while.
+  const still = async (sheet) => { await T(sheet).waitFor(); let y = null, n = 0; await waitFor(async () => { const b = (await T(sheet).boundingBox())?.y; n = b === y && b < 600 ? n + 1 : 0; y = b; return n > 4; }, `${sheet} comes to rest`); return T(sheet).boundingBox(); };
+  await check('menus and notes open as a drawer: it follows the finger, and a swipe down or a press outside closes it', async () => {
     await run();
-    await T('card-count').tap(); let r = await T('card-panel').boundingBox(); assert(r.width > 360 && r.x >= 0 && r.x + r.width <= 393.5, `notes ${Math.round(r.width)} wide`);
-    await T('card-count').tap(); await T('card-panel').waitFor({ state: 'detached' });
-    for (const [id, pop] of [['where-scn', '.scn-pop'], ['start', '.run-pop']]) {
-      await T(id).tap(); r = await page.locator(pop).boundingBox(); assert(r.x >= 0 && r.x + r.width <= 393.5 && r.y >= 0 && r.y + r.height <= 660.5, `${id}: ${JSON.stringify(r)}`);
-      await page.keyboard.press('Escape'); await page.locator(pop).waitFor({ state: 'hidden' });
+    for (const [id, sheet] of [['start', 'running'], ['where-scn', 'scenario'], ['card-count', 'card-panel']]) {
+      const open = async () => { await sleep(300); await T(id).tap(); return still(sheet); };
+      const r = await open(); assert(r.x === 0 && Math.round(r.width) === 393 && r.y >= 90, `${id}: ${JSON.stringify(r)}`);
+      await swipe(r.y + 14, r.y + 114, { hold: async () => { await waitFor(async () => Math.abs((await T(sheet).boundingBox()).y - r.y - 100) < 30, `${id} follows a drag of 100`, 1500); await swipe0(r.y + 114, 655); } });
+      await shut(sheet, 'a swipe on its handle');
+      if (r.height > 300) { await open(); await swipe(r.y + 36, 655); await shut(sheet, 'a swipe on what it holds'); } // a short one, let go slowly half way, may stay
+      await open(); await page.touchscreen.tap(196, 40); await shut(sheet, 'a press outside');
+      const b = await T(id).boundingBox(), hit = () => page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+      await open(); await page.touchscreen.tap(196, 40); await sleep(80); await hit(); await sleep(900); assert(await T(sheet).count(), `${id}: a press while it was leaving was lost`);
+      await page.touchscreen.tap(196, 40); await shut(sheet, 'the last press');
     }
+  });
+  await check('the notes drawer drags up to full height, and a note in it leads to its place', async () => {
+    await run(); await T('card-count').tap();
+    const y = (await still('card-panel')).y; await swipe(y + 14, y - 220); const up = (await still('card-panel')).y;
+    assert(up < y - 120 && up >= 90, `from ${Math.round(y)} to ${Math.round(up)}`);
+    const foot = await T('foot-note').boundingBox(); assert(foot.y + foot.height <= 660.5, 'the field for a note is in sight');
+  });
+
+  await check('pictures come small, once, and are there before the menu opens', async () => {
+    await home(); await sleep(300); const got = [];
+    page.on('response', (r) => { const u = new URL(r.url()); if (/\.(png|jpg)$/.test(u.pathname)) got.push(u); });
+    await run(); await sleep(1800); got.length = 0;
+    await T('start').tap(); await page.locator('.start-pic img').first().waitFor();
+    const pics = await page.locator('.start-pic img').evaluateAll((l) => l.map((i) => [i.complete && i.naturalWidth > 0, i.currentSrc]));
+    assert(pics.length && pics.every(([ok, src]) => ok && /\/small\/320\/.*\?v=/.test(src)), JSON.stringify(pics[0])); assert(!got.length, `${got.length} fetched on opening`);
+    const r = await fetch(pics[0][1]); assert(/immutable/.test(r.headers.get('cache-control')) && !/public/.test(r.headers.get('cache-control')), r.headers.get('cache-control'));
+    const full = await fetch(pics[0][1].replace('/small/320/', '/files/')); const [a, b] = [(await r.arrayBuffer()).byteLength, (await full.arrayBuffer()).byteLength];
+    if (process.platform === 'darwin') assert(a < b, `small ${a}, whole ${b}`);
+    for (const p of ['/small/320/lab.json', '/small/321/stages/x.png', '/small/320/..%2Flab.json', '/small/320/stages/../lab.json']) assert([403, 404].includes((await ask(p, { headers: { host: `127.0.0.1:${PORT}` } })).status), `${p} is refused`);
   });
 
   await check('the shared link opens nothing without its key', async () => {
-    for (const path of ['/', '/?key=wrong', '/api/gates', '/api/gates/gate-2', '/stages/x']) assert((await ask(path)).status === 403, `${path} is refused`);
+    for (const path of ['/', '/?key=wrong', '/small/320/stages/x.png', '/api/gates', '/api/gates/gate-2', '/stages/x']) assert((await ask(path)).status === 403, `${path} is refused`);
     assert((await ask('/', { headers: { cookie: 'gate_key=wrong' } })).status === 403, 'a wrong cookie');
     assert((await ask('/api/gates', { headers: { host: 'other.trycloudflare.com', cookie: `gate_key=${key}` } })).status === 403, 'another address');
     const r = await ask(`/?key=${key}`); assert(r.status === 302 && r.headers.location === '/', 'the key is taken out of the address');

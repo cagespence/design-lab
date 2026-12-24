@@ -479,7 +479,7 @@
   .canvas { position: relative; min-width: 0; overflow: hidden; background: color-mix(in oklab, var(--ui-muted) 75%, var(--ui-background)); cursor: grab; touch-action: none; user-select: none; }
   .canvas[data-drag] { cursor: grabbing; }
   .canvas[data-drag] .cv-f { cursor: grabbing; }
-  .cv-w { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform; --z: .12; }
+  .cv-w { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; --z: .12; }
   .cv-l { position: absolute; transform-origin: 0 0; scale: calc(1 / var(--l, var(--z))); white-space: nowrap; height: 26px; display: flex; align-items: center; }
   .cv-g h2 { margin: 0; font-size: 0.9375rem; font-weight: 600; max-width: min(56rem, 80vw); overflow: hidden; text-overflow: ellipsis; }
   .cv-r { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; }
@@ -581,16 +581,16 @@
   .dock-s > * { flex: none; }
 
   /* a button, wherever it sits in a group or a panel */
-  :is(.isl, .phead, .btoast) :is([data-slot="button"], [data-slot="menu-trigger"], [data-slot="popover-trigger"]):not([data-variant="solid"]),
-  :is([data-slot="button"], [data-slot="menu-trigger"], [data-slot="popover-trigger"]).ib {
+  :is(.isl, .phead, .btoast) :is([data-slot="button"], [data-slot="menu-trigger"], [data-slot="popover-trigger"], [data-slot="drawer-trigger"]):not([data-variant="solid"]),
+  :is([data-slot="button"], [data-slot="menu-trigger"], [data-slot="popover-trigger"], [data-slot="drawer-trigger"]).ib {
     display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; box-sizing: border-box; min-width: 0;
     height: calc(var(--ui-spacing) * 8); padding-inline: 0.625rem; border: 0; border-radius: var(--gb-r); box-shadow: none;
     background: none; color: inherit; font: inherit; white-space: nowrap; cursor: pointer;
   }
   .isl [data-variant="solid"] { height: calc(var(--ui-spacing) * 8); padding-inline: 0.75rem; font: inherit; gap: 0.375rem; border-radius: var(--gb-r); }
-  :is(.isl, .phead, .btoast) .ib, :is([data-slot="button"], [data-slot="menu-trigger"], [data-slot="popover-trigger"]).ib { flex: none; width: calc(var(--ui-spacing) * 8); padding: 0 !important; }
-  :is(.isl, .phead) :is([data-slot="button"], [data-slot="menu-trigger"], [data-slot="popover-trigger"]):not([data-variant="solid"]):is(:hover, [data-open], [aria-pressed="true"]):not([data-disabled]),
-  :is([data-slot="button"], [data-slot="menu-trigger"], [data-slot="popover-trigger"]).ib:is(:hover, [data-open], [aria-pressed="true"]):not([data-disabled]) { background: var(--gb-hover); }
+  :is(.isl, .phead, .btoast) .ib, :is([data-slot="button"], [data-slot="menu-trigger"], [data-slot="popover-trigger"], [data-slot="drawer-trigger"]).ib { flex: none; width: calc(var(--ui-spacing) * 8); padding: 0 !important; }
+  :is(.isl, .phead) :is([data-slot="button"], [data-slot="menu-trigger"], [data-slot="popover-trigger"], [data-slot="drawer-trigger"]):not([data-variant="solid"]):is(:hover, [data-open], [aria-pressed="true"]):not([data-disabled]),
+  :is([data-slot="button"], [data-slot="menu-trigger"], [data-slot="popover-trigger"], [data-slot="drawer-trigger"]).ib:is(:hover, [data-open], [aria-pressed="true"]):not([data-disabled]) { background: var(--gb-hover); }
   :is(.isl, .phead) [data-disabled] { opacity: .35; cursor: default; }
   [data-slot="button"].ib.sm { width: calc(var(--ui-spacing) * 6); height: calc(var(--ui-spacing) * 6); }
   .isl :focus-visible:not(#_) { outline: 2px solid var(--ui-ring); outline-offset: -2px; }
@@ -669,7 +669,7 @@
 
   /* the scenario: a name in the bar, the whole of it when you arrive or ask */
   .scn { position: relative; display: inline-flex; min-width: 0; }
-  .isl .scn-b:is(*, [data-slot="popover-trigger"]) { min-width: 8.5rem; padding-inline: 0.5rem; }
+  .isl .scn-b:is(*, [data-slot="popover-trigger"], [data-slot="drawer-trigger"]) { min-width: 8.5rem; padding-inline: 0.5rem; }
   .told-w { margin: 0 0 0.375rem; color: var(--gb-quiet); font-size: 0.8125rem; } .told-w b { color: var(--ui-foreground); font-weight: 600; margin-right: 0.25rem; }
   .gate-pop summary { cursor: pointer; font-size: 0.8125rem; font-weight: 500; } .gate-pop [data-testid="intro"] ul { margin: 0; padding-left: 1.125rem; display: grid; gap: 0.25rem; }
   .scn-b > b { font-weight: 600; max-width: 15rem; overflow: hidden; text-overflow: ellipsis; } .scn-b > .ic { color: var(--gb-quiet); }
@@ -785,6 +785,21 @@
   /* ==== A phone: the same controls. Where you are takes a second row, the tools are bigger icons without
      their words, menus and panels take the width. Zooming is two fingers. ==== */
   .marks[data-marking] { touch-action: none; }
+  /* A drawer, sized as shadcn's: its content, up to 6rem from the top. */
+  .dw-back { background: none; }
+  .dw-back::before { content: ""; position: fixed; inset: 0; background: rgb(0 0 0 / .3); }
+  /* While it leaves, presses already go to what's under it: the dim is painted by ::before, so its own box can go. */
+  .dw-back[inert] { inset: 0 auto auto 0; width: 0; height: 0; }
+  .dw-back[inert]::before, [data-slot="drawer-viewport"]:has(> .dw):not([data-open]), [data-slot="drawer-viewport"]:not([data-open]) > .dw { pointer-events: none !important; }
+  .dw.dw { gap: 0; max-width: none; max-height: calc(100dvh - 6rem); padding: 0; border: 0; border-radius: 1rem 1rem 0 0; background: var(--gb-isl); box-shadow: none; }
+  .dw-h.dw-h { all: unset; flex: none; display: grid; place-items: center; width: 6rem; height: 1.75rem; margin: 0 auto; cursor: grab; }
+  .dw-h.dw-h::before { content: ""; width: 3rem; height: 0.25rem; border-radius: 1rem; background: color-mix(in oklab, var(--ui-foreground) 18%, transparent); }
+  .dw-h.dw-h:focus-visible { outline: 2px solid var(--ui-ring); outline-offset: -4px; border-radius: 1rem; }
+  .dw-b.dw-b { flex: 1 1 auto; min-height: 0; width: auto; max-width: none; max-height: none; overflow: hidden auto; padding: 0 1rem calc(1rem + env(safe-area-inset-bottom)); }
+  .dw-panel.dw-panel { height: calc(100dvh - 6rem); }
+  .dw-panel > .panel { flex: 1 1 0; height: auto; }
+  .dw .info-scroll { overflow: visible; }
+
   @media (max-width: 699px) {
     .board { height: 100dvh; --gb-bot: calc(3.25rem + var(--gb-in) * 2); }
     .board:has(.stepper) { --gb-top: calc(var(--gb-bar) + var(--gb-h) + 0.5rem); }
@@ -801,19 +816,17 @@
 
     .dock { display: flex; justify-content: center; gap: 0.375rem; }
     .dock .isl { height: 3.25rem; }
-    .dock .dk:is(*, [data-slot="button"], [data-slot="popover-trigger"], [data-slot="menu-trigger"]) { justify-content: center; width: 2.75rem; min-width: 2.75rem; height: 2.75rem; padding: 0; }
+    .dock .dk:is(*, [data-slot="button"], [data-slot="popover-trigger"], [data-slot="drawer-trigger"], [data-slot="menu-trigger"]) { justify-content: center; width: 2.75rem; min-width: 2.75rem; height: 2.75rem; padding: 0; }
     .dock .dk > span { display: none; } .dock :is(.dk, .ib) > .ic { width: 1.375rem; height: 1.375rem; }
     .dock .dk > .ic:last-child:not(:first-child), .dock kbd { display: none; }
     .dock .ib:is(*, [data-slot="button"]) { height: 2.75rem; width: 2.75rem; }
     .dock [data-testid="cv-tools"] { display: none; }
     .dock .isl > [data-variant="solid"]:only-child { padding-inline: 0.75rem; }
 
-    .pop, .scn-pop, .run-pop, .slot-pop { max-width: calc(100vw - var(--gb-in) * 2); }
     .arrival { width: calc(100vw - var(--gb-in) * 2); }
     .pop .ways > :is(button, a), .run-pop .start-item { min-height: 2.75rem; }
     :is(.scrim, .body)[data-panel] :is(.card, .grid, .cv-in) { margin-right: 0; }
     .scrim[data-panel] .card { margin-right: var(--gb-in); }
-    .side { left: var(--gb-in); width: auto; top: auto; height: min(62dvh, 34rem); }
     .grid { grid-template-columns: minmax(0, 1fr); }
     :is(input, textarea, [contenteditable]) { font-size: 1rem !important; } /* smaller and Safari zooms the page in on it */
   }

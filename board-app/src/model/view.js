@@ -1,5 +1,6 @@
 // Where the owner is on the board: the grid (home), or a fullscreen card over it (D34). Pure
 // functions over a plain object, so the named fixture states can set any of it.
+import { isPhone } from './phone.js';
 import { frameKey, screenKey } from './agentNotes.js';
 import { acrossItems, dirById, gridItems, groupOf, keyOf } from './gate.js';
 
@@ -197,7 +198,7 @@ export const filtered = (v) => !!(v.filter.dirs || v.filter.scns);
 export function goNote(v, target, id = null) {
   if (!target) return v;
   const { card, mode, frame, start, screen, slot, variant, variants } = target;
-  const nv = { ...open(v, card, null), panelCard: true, marking: false, comp: null, sel: null, flash: id ?? v.flash };
+  const nv = { ...open(v, card, null), panelCard: !isPhone(), /* there the panel would cover it */ marking: false, comp: null, sel: null, flash: id ?? v.flash };
   if (card.dir && (slot && variant || variants)) {
     const nextDirSlots = { ...(v.slots?.[card.dir] ?? {}), ...(variants ?? {}), ...(slot && variant ? { [slot]: variant } : {}) };
     nv.slots = { ...(v.slots ?? {}), [card.dir]: nextDirSlots };

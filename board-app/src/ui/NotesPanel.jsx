@@ -1,3 +1,4 @@
+import { isPhone } from '../model/phone.js';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { fileUrl } from '../data/api.js';
@@ -338,7 +339,7 @@ function Crop({ g, n, onGo }) {
       const r = a.region;
       inner = (
         <span className="cropf">
-          <FrameImage frame={f} fit="fill" />
+          <FrameImage frame={f} fit="fill" width={320} />
           {r && (isBox(r) ? <span className="cm" style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }} />
             : <span className="cdot" style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%` }} />)}
         </span>
@@ -346,7 +347,7 @@ function Crop({ g, n, onGo }) {
     }
   } else if (a.direction && a.scenario) {
     const gr = groupOf(g, a.direction, a.scenario);
-    if (gr) inner = <span className="cropf"><GroupPicture group={gr} /></span>;
+    if (gr) inner = <span className="cropf"><GroupPicture group={gr} width={320} /></span>;
   }
   if (!inner) return null;
   const card = noteCard(g, n);
@@ -418,7 +419,9 @@ function useScrollTo(id, set) {
     if (!id || done.current === id) return;
     done.current = id;
     const el = document.getElementById(id);
-    if (el) { el.scrollIntoView({ block: 'start' }); el.querySelector('textarea')?.focus({ preventScroll: true }); }
+    const box = el?.closest('.pscroll');
+    if (box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top; // not scrollIntoView, which would move a drawer too
+    if (el && !isPhone()) el.querySelector('textarea')?.focus({ preventScroll: true }); // on a phone the keyboard would cover it
     set((v) => ({ ...v, scrollTo: null }));
   }, [id]);
 }
