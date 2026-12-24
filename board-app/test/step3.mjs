@@ -5,14 +5,14 @@
 //
 //   GATE_BOARD_LAB=<a lab with handoff/ and board/build/> node test/step3.mjs
 import { spawn, execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SERVER = resolve(HERE, '../../plugins/design-lab/engine/template/tools/board.mjs');
+const SERVER = resolve(HERE, '../../plugins/design-lab-v2/engine/template/tools/board.mjs');
 const SRC_LAB = process.env.GATE_BOARD_LAB;
 if (!SRC_LAB) { console.error('Set GATE_BOARD_LAB to the lab folder that holds handoff/.'); process.exit(2); }
 const PORT = 4400 + Math.floor(Math.random() * 400);
@@ -49,6 +49,7 @@ const server = spawn('node', [SERVER, '--lab', lab, '--port', String(PORT)], { s
 await new Promise((ok) => server.stdout.once('data', ok));
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
@@ -137,18 +138,18 @@ try {
     assert(await page.locator('.pin.flash').count() === 1, 'flashed');
   });
 
-  await check('D3 a drag draws a box: the note card carries the four kinds (row 32)', async () => {
+  await check('D3 a drag draws a box: the note card carries what should happen (row 32)', async () => {
     await at('#s04-comment');
     await page.mouse.move(500, 200); await page.mouse.down(); await page.mouse.move(600, 260, { steps: 5 }); await page.mouse.move(700, 330, { steps: 5 }); await page.mouse.up();
     assert(await page.locator('.boxm.drawing.sel').count() === 1, 'a box');
     const kinds = await T('notecard').locator('.kb').allTextContents();
-    assert(kinds.join(',') === 'Remove,Rework,Variations,Note', `kinds ${kinds}`);
+    assert(kinds.join(',') === 'Remove,Rework,Variations', `kinds ${kinds}`);
   });
 
-  await check('row 32 s04-kinds: the four kinds, Note on; a plain note box needs words', async () => {
+  await check('row 32 s04-kinds: what should happen, none on; a plain note box needs words', async () => {
     await at('#s04-kinds');
-    assert(await T('notecard').locator('.kb').count() === 4, 'four');
-    assert(await T('notecard').locator('.kb[aria-pressed=true]').textContent() === 'Note', 'Note on');
+    assert(await T('notecard').locator('.kb').count() === 3, 'three');
+    assert(await T('notecard').locator('.kb[aria-pressed=true]').count() === 0, 'none on: a plain note');
     assert(await T('note-save').isDisabled(), 'Save waits for words');
     await T('notecard').locator('.kb[data-k=remove]').click();
     assert(!(await T('note-save').isDisabled()), 'a Remove box needs no words (D4)');
@@ -179,7 +180,7 @@ try {
     await at('#s04-select');
     const box = page.locator('[data-testid=box]');
     assert(await box.locator('.hnd').count() === 4, 'four handles');
-    assert(await box.locator('.kinds .kb').count() === 4, 'kinds');
+    assert(await box.locator('.kinds .kb').count() === 3, 'kinds');
     assert(await T('notecard').count() === 0, 'no note card (chair problem 3)');
   });
 
@@ -255,11 +256,10 @@ try {
     assert(await page.locator('.partr').first().evaluate((e) => getComputedStyle(e).borderTopStyle) === 'dashed', 'dashed');
   });
 
-  await check('row 99 s03-tagclick: a part tag starts a note on that part, comment mode on', async () => {
+  await check('row 99 s03-tagclick: a part tag starts a note on that part', async () => {
     await at('#s03-thread');
     const name = await T('part-tag').first().textContent();
     await T('part-tag').first().click();
-    assert(await pressed(), 'comment mode on');
     assert((await T('notecard').getAttribute('aria-label')) === name, `titled ${name}`);
     await T('note-text').fill('Keep this.');
     await T('note-text').press('Enter');
@@ -301,7 +301,7 @@ try {
     const s0 = await screenNow();
     await page.mouse.click(tot.x + 30, tot.y + tot.h / 2);
     assert(await T('notecard').isVisible(), 'note card');
-    const label = await T('note-element').textContent();
+    const label = await page.locator('.nc-t').textContent();
     assert(/waiting/.test(label), `names the element: ${label}`);
     assert(await screenNow() === s0, 'the prototype did not react');
   });
@@ -343,9 +343,10 @@ try {
     assert(await screenNow() !== s0, 'the prototype reacts again');
   });
 
-  await check('D10: comment mode is not offered in the across view', async () => {
+  await check('D10: no Comment in the across view, where there is no one screen to point at', async () => {
     await at('#s02-across');
-    assert(await T('comment').count() === 0, 'no Comment control');
+    await T('across').waitFor();
+    assert(await T('comment').count() === 0, 'no Comment');
   });
 
   await check('read only: no Comment control; numbers still show', async () => {
@@ -358,7 +359,7 @@ try {
   await check('gate 3c on disk: a box on a full-resolution frame saves with its region, kind and a PNG crop', async () => {
     await page.goto(`${BASE}/`); await page.locator('.grid .tile').first().waitFor();
     await page.locator('.grid .tile .th').first().click();
-    await page.locator('.switch [data-slot=segmented-control-item]', { hasText: 'Frames' }).click();
+    await T('start').click(); await T('to-frames').click();
     await page.waitForFunction(() => document.querySelector('[data-testid=frame-stage] img')?.complete);
     await T('comment').click();
     const img = await T('frame-stage').locator('img').boundingBox();
@@ -381,7 +382,7 @@ try {
   });
 
   await check('gate 3c on disk: an element picked in the real F2 prototype saves element, region, state, url and a crop', async () => {
-    await T('switch').locator('[data-slot=segmented-control-item]', { hasText: 'Prototype' }).click();
+    await T('to-proto').click();
     const f = page.locator('[data-testid=proto]');
     await f.waitFor(); await sleep(800);
     const target = await f.evaluate((fr) => {
@@ -392,7 +393,7 @@ try {
     });
     if (!(await pressed())) await T('comment').click();
     await page.mouse.click(target.x, target.y);
-    assert(/^Button/.test(await T('note-element').textContent()), 'a button picked');
+    assert(/^Button/.test(await page.locator('.nc-t').textContent()), 'a button picked');
     await page.keyboard.type('Clear what this does.');
     await page.keyboard.press('Enter');
     let n;
@@ -409,6 +410,7 @@ try {
 } finally {
   await browser.close();
   server.kill();
+  rmSync(lab, { recursive: true, force: true });
 }
 console.log(results.join('\n'));
 console.log(failed ? `\n${failed} failed` : `\nall ${results.length} passed`);

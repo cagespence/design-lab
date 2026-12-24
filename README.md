@@ -1,52 +1,71 @@
-# design-lab
+# design-lab-v2
 
-A first-principles design loop for Claude Code.
+An AI-native, first-principles design loop for Claude Code (with optional Codex & Gemini via `agy`).
 
-Bring an idea, a feature to redesign, or a problem worth solving, along with whatever material you have: docs, a spec, research, support tickets, the current product's repository. A few days later you have a clickable, high-fidelity prototype of a design you chose from many. It fits the product around it, and it holds up when simulated users try every task.
+Bring a problem, feature, redesign or product idea plus whatever context you have. `design-lab-v2`
+gets concrete UI in front of you fast, replaces static wireframes and noisy scoring councils with
+clickable backbones, swappable design axes, automated craft/verification floors, and parallel hi-fi
+polish—ending with a verified clickable prototype and a `<500-word` handoff for engineering.
 
-Many AI agents come up with ideas, build them and test them. You make the calls: at each step you review the work on a local gate board—comparing full-resolution screens, clicking live prototypes, circling parts, and leaving notes in your own words. Your picks and notes shape everything built after them, and they carry over to your next project.
+## What changed in v2
+
+- **Framing probes in Phase 0:** 3–4 ugly 1-screen grayscale probes test problem framing visually
+  before running 12 lenses or deep scouting.
+- **No static F1 storyboards:** Jumps straight from concise F0 sketches (~350–500 word theses) to
+  **Phase 2 (`sculpt`)**—1–2 thin, **clickable** grayscale/neutral-kit prototypes on hero scenarios
+  with pre-wired **swappable design axes** (`data-var-slot`, flip `‹ 1/3 ›` live with `[` / `]`).
+- **No calibration, no noise floor, no numeric 1–10 scoring councils:** Replaced with deterministic
+  prevent-at-build DOM craft checks (`craft-dom.json` inside `capture.mjs`), silent `craft.mjs`
+  heuristics, binary Spec Audits, 2–3 unscored opinionated Critics, and a Gate Synthesizer that
+  clusters mental models and extracts clickable parts.
+- **Harden the ONE winner (Phase 3):** All 14 scenarios, all `#edge-*` routes, **3 live switchable
+  data profiles** (`typical`, `empty`, `stress`), grouped per-persona walks, browser + static
+  interrogation, mandatory auto `fix-defects`, and an optional read-only Brownfield Reality Check
+  run ONCE on the locked winner.
+- **Visual Direction micro-gate → Parallel hi-fi takes (Phase 4):** Pick tone/density on 1 hero
+  screen before porting, then compare 2–3 parallel hi-fi polish takes across model families instead
+  of 4 blind sequential hill-climb rounds.
+- **Multi-family everywhere + cached references:** Codex and Gemini build across every stage via
+  orchestrator-side `tools/pipeline.mjs`, and `tools/refs-cache.mjs` reuses pattern research across
+  labs.
 
 ## Install
 
-In Claude Code:
+In Claude Code (from a local clone or marketplace):
 
 ```
-/plugin marketplace add cagespence/design-lab
-/plugin install design-lab@design-lab
+/plugin marketplace add /path/to/design-lab-v2
+/plugin install design-lab-v2@design-lab-v2
 ```
 
-Then start a project:
+Start a project:
 
 ```
-/design-lab:new
+/design-lab-v2:new
 ```
 
-It asks what you're designing, reads what you have, and sets up a project folder. Open Claude Code in that folder and run `/design-lab:run`. Run it again whenever you come back.
+Open Claude Code **inside the new lab folder** (so the fail-closed isolation guard loads) and run:
 
-You need Claude Code, Node.js 20 or later, and Chromium. `/design-lab:new` checks for them. Optional: Codex or Antigravity (`agy`) for multi-family councils, and TypeSafe Jev or Gemini Decision 2 API keys for fast pre-screening.
+```
+/design-lab-v2:run
+```
 
-## How it works
+## How the loop runs
 
 ```mermaid
 flowchart TD
-  A[You describe what you want to design] --> B[Claude writes up the problem<br/>and checks its guesses with you]
-  B --> C[Agents study real references<br/>and sketch about 16 different ideas]
-  C --> D{You pick the best few}
-  D --> E[Agents turn them into rough storyboards]
-  E --> F{You pick again}
-  F --> G[Agents build clickable prototypes,<br/>screen them, and simulated users try every task]
-  G --> H{You pick one}
-  H --> I[Agents polish it into a finished prototype<br/>and optional implementation handoff]
+  P0[Phase 0: Frame + 3–4 Ugly Probes<br/>+ Light Paradigm Scout / Cache] --> P1
+  P1[Phase 1: F0 Concepts 4–12 lenses<br/>DOM Craft Floor + Audit + Synthesize] --> G1{Gate 1:<br/>Pick 1–2 Backbones}
+  G1 --> P2[Phase 2: Deep Scout + Sculpt<br/>Clickable Hero Prototypes + Swappable Axes]
+  P2 --> G2{Gate 2:<br/>Click, Flip Axes & Lock 1}
+  G2 --> P3[Phase 3: Harden ONE Winner<br/>Subtract · Full Spec · 3 Data Profiles<br/>Grouped Walks · Interrogate · Auto Fix-Defects]
+  P3 --> P4[Phase 4: Visual Micro-Gate → Port<br/>+ 2–3 Parallel Hi-Fi Polish Takes]
+  P4 --> G3{Gate 3:<br/>Pick Final Prototype}
+  G3 --> HO[<500-word Engineering Handoff]
 ```
-
-Checks run in a fail-fast funnel before anything reaches your gate: automated DOM, contrast and overflow checks catch broken renders first; optional fast decision models (Jev and Gemini Decision 2, shadow mode by default) flag visual defects, taste drift and gate-note triage; simulated users walk the clickable prototypes and catch dead clicks; and blind multi-family reviewers catch broken flows and spec gaps.
-
-Whether a design is *good* stays your call: the loop is built around your taste, not a vote.
-
-The finished prototype is the spec, with an optional concise (`<500-word`) handoff for a coding agent. Building it for real comes next, outside this tool.
 
 ## More
 
-- [Reference](docs/REFERENCE.md): the loop in detail, the fail-fast eval funnel, settings, other AI models (Codex, Gemini), optional decision models (Jev, Gemini Decision 2), and how a project folder is laid out.
-- [PROCESS.md](plugins/design-lab/engine/template/PROCESS.md): why the loop works this way, and what its first real run taught.
-- [RUNBOOK.md](plugins/design-lab/engine/template/RUNBOOK.md): every step, as the orchestrating agent follows it.
+- [Reference](docs/REFERENCE.md): every tool, stage, track, guard, board feature, and `lab.json` setting.
+- [PROCESS.md](plugins/design-lab-v2/engine/template/PROCESS.md): why v2 is shaped this way.
+- [RUNBOOK.md](plugins/design-lab-v2/engine/template/RUNBOOK.md): orchestrator guide, split per phase in [runbook/](plugins/design-lab-v2/engine/template/runbook/).

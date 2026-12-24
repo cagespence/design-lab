@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SERVER = resolve(HERE, '../../plugins/design-lab/engine/template/tools/board.mjs');
+const SERVER = resolve(HERE, '../../plugins/design-lab-v2/engine/template/tools/board.mjs');
 const SRC_LAB = process.env.GATE_BOARD_LAB;
 if (!SRC_LAB) { console.error('Set GATE_BOARD_LAB to the lab folder that holds handoff/.'); process.exit(2); }
 const PORT = 4400 + Math.floor(Math.random() * 400);
@@ -47,6 +47,7 @@ const server = spawn('node', [SERVER, '--lab', lab, '--port', String(PORT)], { s
 await new Promise((ok) => server.stdout.once('data', ok));
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
@@ -60,7 +61,7 @@ try {
     const tops = await page.locator('.grid .tile').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
     assert(tops.filter((t) => t === tops[0]).length === 4, `four in the first row, got ${tops.filter((t) => t === tops[0]).length}`);
     assert(await page.locator('.grid .pick').count() === 1, 'judges\' pick on the top rank only (B2)');
-    assert(await page.title() === 'Tally · Sketches', `title ${await page.title()} (B4)`);
+    assert(await page.title() === 'Tally · Concepts', `title ${await page.title()} (B4)`);
   });
 
   await check('row 2 / C11 s01-all: home opens with the notes panel closed; the grid takes the width', async () => {
@@ -73,7 +74,7 @@ try {
   await check('row 3 s01-open: a sketch as a large card over the dimmed grid, Back to sketches, 1 of 8', async () => {
     await at('#s01-open');
     assert(await card().isVisible(), 'card open');
-    assert((await page.getByTestId('back').textContent()).includes('Back to sketches'), 'Back to sketches');
+    assert((await page.getByTestId('back').getAttribute('aria-label')).includes('Back to concepts'), 'Back to concepts');
     assert(await page.getByTestId('pos').textContent() === '1 of 8', 'position');
     const covers = await card().evaluate((e) => { const r = e.getBoundingClientRect(); return r.top === 0 && r.left === 0 && r.width >= innerWidth; });
     assert(covers, 'covers the whole page, header too (chair defect 4)');
@@ -108,7 +109,7 @@ try {
     assert(lw > fw * 1.2, 'prototype tile larger');
     const right = await page.locator('.atile').evaluateAll((els) => Math.max(...els.map((e) => e.getBoundingClientRect().right)));
     assert(right <= 1440, `a tile runs off the edge at ${right}px (chair defect 2)`);
-    await page.getByTestId('card').getByRole('button', { name: 'Bigger tiles' }).click();
+    await page.getByTestId('dock').getByRole('button', { name: 'Bigger tiles' }).click();
     const fw2 = await fr.evaluate((e) => e.getBoundingClientRect().width);
     assert(fw2 > fw, 'size control grows the frames (graft 2)');
   });
@@ -118,10 +119,10 @@ try {
     const frame = page.frameLocator('[data-testid=proto]');
     await frame.locator('.list-head').waitFor({ timeout: 5000 });
     assert((await frame.locator('.list-head').textContent()).includes('9 waiting'), 'the prototype runs from its start');
-    assert(await page.locator('.switch [data-checked]').textContent() === 'Prototype', 'switch on Prototype');
-    assert((await page.getByTestId('start').textContent()).startsWith('Monday'), 'names its start');
+    assert((await page.getByTestId('start').getAttribute('data-now')).startsWith('Monday'), 'names its start');
     assert(await page.getByTestId('restart').isVisible(), 'restart');
     await page.getByTestId('start').click();
+    assert(await page.getByTestId('to-frames').count() === 1, 'its screens as pictures, from the same menu');
     const items = page.locator('.start-item');
     assert(await items.count() === 6, 'every named start offered');
     assert(await items.first().locator('.start-pic').count() === 1, 'each with a picture');
@@ -146,7 +147,7 @@ try {
 
   await check('row 17 s02-frames: only this scenario\'s frames in the strip, labels on two lines', async () => {
     await at('#s02-frames');
-    assert(await page.locator('.switch [data-checked]').textContent() === 'Frames 3', 'switch on Frames');
+    assert(await page.getByTestId('to-proto').count() === 1, 'switch on Frames');
     const n = await page.locator('.strip .st').count();
     assert(n === 3, `${n} frames in the strip (Ledger has three for s02)`);
     const clamp = await page.locator('.strip .lb').first().evaluate((e) => getComputedStyle(e).webkitLineClamp);
@@ -212,29 +213,30 @@ try {
 
   await check('row 85 s02-switch: the switch moved to Frames shows only this scenario\'s frames', async () => {
     await at('#s02-monday');
-    await page.locator('.switch [data-slot=segmented-control-item]', { hasText: 'Frames' }).click();
+    await page.getByTestId('start').click(); await page.getByTestId('to-frames').click();
     assert(await page.locator('.strip .st').count() === 4, 'four frames');
     assert(await page.getByTestId('live-stage').count() === 0, 'no live prototype');
   });
 
   await check('rows 86 + C4: one stepper: next steps the frames, then rolls into the next item; previous lands on the last frame', async () => {
     await at('#s02-frames');
+    const where = () => page.getByTestId('where-scn').getAttribute('aria-label');
+    const pos = () => page.getByTestId('pos').textContent();
     await page.locator('.strip .st').nth(1).click(); // frame 2 of 3
-    const pos0 = await page.getByTestId('pos').textContent();
-    await page.getByTestId('next').click(); // frame 3 of 3
-    assert(await page.getByTestId('pos').textContent() === pos0, 'still the same item');
-    assert((await page.locator('.cap-t').textContent()).includes('3 of 3'), 'last frame');
-    await page.getByTestId('next').click(); // rolls into the next scenario
-    assert(await page.getByTestId('pos').textContent() !== pos0, 'next item');
-    assert((await page.locator('.cap-t').textContent()).includes('1 of'), 'its first frame');
-    await page.getByTestId('prev').click();
-    assert(await page.getByTestId('pos').textContent() === pos0 && (await page.locator('.cap-t').textContent()).includes('3 of 3'), 'back onto the last frame');
-    await page.keyboard.press('ArrowRight');
-    assert(await page.getByTestId('pos').textContent() !== pos0, 'arrow keys step too');
-    await at('#s02-monday');
-    const p = await page.getByTestId('pos').textContent();
+    const here = await where();
+    assert(await pos() === '2 of 3', 'counts this scenario\'s frames');
     await page.getByTestId('next').click();
-    assert(await page.getByTestId('pos').textContent() !== p, 'on Prototype, next goes to the next item');
+    assert(await where() === here && await pos() === '3 of 3', 'last frame, still the same scenario');
+    await page.getByTestId('next').click(); // rolls into the next scenario
+    assert(await where() !== here && /^1 of/.test(await pos()), 'the next scenario, its first frame');
+    await page.getByTestId('prev').click();
+    assert(await where() === here && await pos() === '3 of 3', 'back onto the last frame');
+    await page.keyboard.press('ArrowRight');
+    assert(await where() !== here, 'arrow keys step too');
+    await at('#s02-monday');
+    const w = await where();
+    await page.getByTestId('next').click();
+    assert(await where() !== w, 'on Prototype, next goes to the next scenario');
   });
 
   await check('row 87 s02-gateinfo: the info button in the header opens the ask and the catch-up', async () => {
@@ -257,9 +259,9 @@ try {
   await check('row 92 + C3/m17: a frame opened in the across view opens with Back to every direction, and Back returns there', async () => {
     await at('#s02-across');
     await page.locator('.arow').nth(1).locator('.atile:not(.lead) .th').nth(1).click();
-    assert((await page.getByTestId('back').textContent()).includes('every direction'), 'Back to every direction');
-    assert((await page.locator('.switch [data-checked]').textContent()).startsWith('Frames'), 'on Frames');
-    assert((await page.locator('.cap-t').textContent()).includes('2 of'), 'on the frame clicked');
+    assert((await page.getByTestId('back').getAttribute('aria-label')).includes('every direction'), 'Back to every direction');
+    assert(await page.getByTestId('to-proto').count() === 1, 'on Frames');
+    assert((await page.getByTestId('pos').textContent()).startsWith('2 of'), 'on the frame clicked');
     await page.getByTestId('back').click();
     assert(await page.getByTestId('across').isVisible(), 'back in the across view');
     await page.getByTestId('back').click();
@@ -278,13 +280,13 @@ try {
 
   await check('C9: narrow the grid and across view to some directions, then Show everything', async () => {
     await at('#s02-start');
-    await page.getByTestId('filter').click();
+    await page.getByTestId('display').click();
     await page.getByRole('checkbox', { name: 'Approval inbox' }).click();
     await page.keyboard.press('Escape');
     assert(await page.locator('.dsec').count() === 1, 'one direction');
     await page.locator('.tile .sn').first().click();
     assert(await page.locator('.arow').count() === 1, 'across view narrowed too');
-    await page.getByTestId('close').click();
+    await page.getByTestId('back').click();
     await page.getByTestId('show-everything').click();
     assert(await page.locator('.dsec').count() === 2, 'everything again');
   });
@@ -322,8 +324,8 @@ try {
     await page.locator('.grid').waitFor();
     assert(await page.locator('.tag[data-kind=readonly]').isVisible(), 'Read only');
     assert(await page.getByTestId('submit').count() === 0, 'no Submit');
-    await page.getByTestId('gates').click();
-    await page.getByRole('menuitem', { name: /open now/ }).click();
+    await page.getByTestId('gate-info').click();
+    await page.getByTestId('gates').getByRole('link', { name: /open now/ }).click();
     await page.waitForURL(`${BASE}/`);
     await page.waitForFunction(() => document.title === 'Tally · Prototypes', null, { timeout: 5000 });
     assert(await page.locator('.tag[data-kind=readonly]').count() === 0, 'writable');
@@ -337,7 +339,7 @@ try {
     await page.locator('.grid .tile .th').nth(0).click();
     // Its starts and frames share scenarios, so it opens live; the switch shows the frames.
     assert(await page.getByTestId('live-stage').isVisible(), 'the real prototype runs');
-    await page.locator('.switch [data-slot=segmented-control-item]', { hasText: 'Frames' }).click();
+    await page.getByTestId('start').click(); await page.getByTestId('to-frames').click();
     const img = page.getByTestId('frame-stage').locator('img');
     await img.waitFor();
     await page.waitForFunction(() => document.querySelector('[data-testid=frame-stage] img')?.complete);

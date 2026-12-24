@@ -1,17 +1,17 @@
 {
-  "name": "design-lab",
+  "name": "design-lab-v2",
   "owner": { "name": "Cage Spence" },
   "metadata": {
-    "description": "A first-principles design loop for Claude Code: many agents from two model families generate directions, blind councils judge them, and you decide at every gate.",
-    "version": "0.7.0"
+    "description": "A first-principles v2 design loop for Claude Code: framing probes, wide concept divergence, interactive grayscale backbones with swappable design axes, automated craft & verification floors, and parallel hi-fi finish.",
+    "version": "2.0.0"
   },
   "plugins": [
     {
-      "name": "design-lab",
-      "description": "Set up and run a design lab: brief intake, reference scouting, judge calibration, F0–F3 fidelity stages with blind councils, persona walks, and a gate board you decide on from your phone.",
-      "version": "0.7.0",
+      "name": "design-lab-v2",
+      "description": "Set up and run a v2 design lab: problem framing with concrete probes, two-stage cached reference scouting, wide F0 concepts, clickable backbones with live variation axes, automated hardening with multi-profile stress data and grouped persona walks, visual direction micro-gate, and parallel hi-fi finish.",
+      "version": "2.0.0",
       "author": { "name": "Cage Spence" },
-      "source": "./plugins/design-lab"
+      "source": "./plugins/design-lab-v2"
     }
   ]
 }

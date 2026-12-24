@@ -14,7 +14,7 @@ import { chromium } from 'playwright';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../..');
-const SERVER = join(REPO, 'plugins/design-lab/engine/template/tools/board.mjs');
+const SERVER = join(REPO, 'plugins/design-lab-v2/engine/template/tools/board.mjs');
 const SRC_LAB = process.env.GATE_BOARD_LAB;
 if (!SRC_LAB) { console.error('Set GATE_BOARD_LAB to the lab folder that holds handoff/.'); process.exit(2); }
 const HANDOFF = join(SRC_LAB, 'handoff');
@@ -76,6 +76,7 @@ try {
   const original = readFb(lab, 'gate-3');
   await startServer(lab);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -225,6 +226,7 @@ try {
   const lab2 = makeLab('gate-2'); labs.push(lab2);
   await startServer(lab2);
   const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx2.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
   const p2 = await ctx2.newPage();
 
   await check('row 67 edge-empty: a live gate with no notes', async () => {
@@ -266,6 +268,7 @@ try {
   writeFileSync(fbPath(lab3, 'gate-3'), '{ "format": 1, "gate": "gate-3", "notes": [ ');
   await startServer(lab3);
   const p3 = await browser.newPage();
+  await p3.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
   await check('row 71 edge-loadfail: saved notes failed to load: banner, Submit waits, nothing overwritten', async () => {
     await p3.goto(BASE);
     await p3.getByTestId('load-error').waitFor({ timeout: 4000 });
@@ -288,6 +291,7 @@ try {
   }
   await startServer(lab4);
   const p4 = await browser.newPage();
+  await p4.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
   await check('row 68 / B3 edge-nogate: says nothing waits and links to the last gate', async () => {
     await p4.goto(BASE);
     await p4.getByText('Nothing is waiting on you').waitFor();

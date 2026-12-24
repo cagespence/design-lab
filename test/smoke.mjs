@@ -1,30 +1,32 @@
-// End-to-end test of the engine's tools on a throwaway lab. No agents run: the test writes the
-// files agents would write (directions, judge reports, walks, decisions) and checks that every
-// tool reads and writes them correctly. The lab runs three model families (Claude, Codex and
-// Gemini) against fake codex and agy (Antigravity, the Gemini family's CLI) on PATH, then Claude alone.
+// End-to-end test of design-lab-v2 on a throwaway lab: every phase (0 Probes -> 1 F0 -> 2 Sculpt
+// + Swappable Axes -> 3 Harden + Data Profiles + Grouped Walks + Fix-Defects + Reality Check ->
+// 4 Visual Micro-Gate + Port + Parallel Polish Takes + Handoff), guards, multi-family builds,
+// refs-cache, pipeline, deduplicated screen-gate, craft-dom + craft exemptions, and live Board UI.
 //
-//   node test/smoke.mjs [--keep]
-//
-// Needs Playwright with Chromium. Set PLAYWRIGHT_FROM to a package.json that depends on
-// playwright or @playwright/test, or run `npm install` in test/.
+//   PLAYWRIGHT_FROM=board-app/package.json node test/smoke.mjs [--keep]
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ENGINE = join(REPO, 'plugins/design-lab/engine');
+const ENGINE = join(REPO, 'plugins/design-lab-v2/engine');
 const keep = process.argv.includes('--keep');
-const ROOT = mkdtempSync(join(tmpdir(), 'design-lab-smoke-'));
+const ROOT = mkdtempSync(join(tmpdir(), 'design-lab-v2-smoke-'));
 const LAB = join(ROOT, 'lab');
 const BIN = join(ROOT, 'bin');
-// Fake CLIs come first on PATH, so the real codex or agy never runs.
-const env = { ...process.env, PATH: `${BIN}:${process.env.PATH}`, PLAYWRIGHT_FROM: process.env.PLAYWRIGHT_FROM ?? join(REPO, 'test/package.json') };
+const REFS_CACHE = join(ROOT, 'refs-cache');
+const FAKE_REPO = join(ROOT, 'fake-product-repo');
 
-// A fake model CLI: logs each call to <BIN>/calls-<name>.jsonl and answers like the real one would.
-// It can read the probe's note and write the probe's file; it can't see images.
+const { CLAUDE_CODE_SESSION_ID: _session, ...parentEnv } = process.env;
+const env = {
+  ...parentEnv,
+  PATH: `${BIN}:${parentEnv.PATH}`,
+  PLAYWRIGHT_FROM: process.env.PLAYWRIGHT_FROM ? resolve(process.env.PLAYWRIGHT_FROM) : join(REPO, 'board-app/package.json'),
+  DESIGN_LAB_REFS: REFS_CACHE,
+};
+
 const FAKE = (name) => `#!/usr/bin/env node
 const fs = require('fs'); const path = require('path');
 const argv = process.argv.slice(2);
@@ -38,23 +40,25 @@ const make = prompt.match(/Create the file (\\S+) holding exactly the word (\\S+
 const writable = ${name === 'codex' ? "val('-s') === 'workspace-write'" : "argv.includes('--dangerously-skip-permissions')"};
 if (read) answer = fs.readFileSync(read[1], 'utf8').trim();
 else if (make && writable) fs.writeFileSync(make[1], make[2]);
-else if (!writable) answer = JSON.stringify({ spec_check: 'fake', scores: {}, ranking: [], notes: {} });
+else if (!writable) answer = JSON.stringify({ ok: true });
 ${name === 'codex' ? "fs.writeFileSync(val('-o'), answer);" : "console.log(JSON.stringify({ response: answer, stats: {} }));"}
 `;
+
 mkdirSync(BIN, { recursive: true });
-for (const [n, body] of [['codex', FAKE('codex')], ['agy', FAKE('agy')],
-  ['slowcli', '#!/usr/bin/env node\nif (process.argv[2] === \'--version\') process.exit(0);\nsetTimeout(() => {}, 60000);\n'],
-  ['echocli', '#!/usr/bin/env node\nif (process.argv[2] === \'--version\') process.exit(0);\nconsole.log(\'echo: \' + process.argv.slice(2).join(\' \').slice(0, 80));\n']]) {
+mkdirSync(FAKE_REPO, { recursive: true });
+writeFileSync(join(FAKE_REPO, 'README.md'), '# Existing Product\nAPI: /v1/rooms\n');
+for (const [n, body] of [['codex', FAKE('codex')], ['agy', FAKE('agy')]]) {
   writeFileSync(join(BIN, n), body);
   chmodSync(join(BIN, n), 0o755);
 }
-const calls = (n) => (existsSync(join(BIN, `calls-${n}.jsonl`)) ? readFileSync(join(BIN, `calls-${n}.jsonl`), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
 let failures = 0;
-let browser = null;
 let passes = 0;
+let browser = null;
+let boardProc = null;
 const ok = (cond, what, detail = '') => {
-  if (cond) { passes++; console.log(`  ok   ${what}`); } else { failures++; console.log(`  FAIL ${what}${detail ? `\n       ${detail}` : ''}`); }
+  if (cond) { passes++; console.log(`  ok   ${what}`); }
+  else { failures++; console.log(`  FAIL ${what}${detail ? `\n       ${detail}` : ''}`); }
 };
 const section = (t) => console.log(`\n${t}`);
 const run = (cmd, args, opts = {}) => {
@@ -63,7 +67,6 @@ const run = (cmd, args, opts = {}) => {
   return r;
 };
 const node = (...args) => run(process.execPath, args);
-// For a tool that talks to a server running in this process: spawnSync would block the server.
 const runAsync = (args) => new Promise((done) => {
   const p = spawn(process.execPath, args, { cwd: LAB, env });
   let out = '';
@@ -77,736 +80,599 @@ const R = (p) => JSON.parse(readFileSync(join(LAB, p), 'utf8'));
 const has = (p) => existsSync(join(LAB, p));
 
 try {
-  // ---------------------------------------------------------------- syntax
-  section('Syntax');
+  // ---------------------------------------------------------------- 1. Syntax & Packaging
+  section('1. Syntax, packaging & clean cut of v1 bloat');
   const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
   const scripts = walk(ENGINE).filter((p) => /\.(mjs|js)$/.test(p));
   const bad = scripts.filter((p) => spawnSync(process.execPath, ['--check', p], { encoding: 'utf8' }).status !== 0 && !p.endsWith('claude-batch.js'));
-  ok(!bad.length, `${scripts.length} scripts pass node --check`, bad.join(', '));
+  ok(!bad.length, `${scripts.length} engine scripts pass node --check`, bad.join(', '));
   const wf = readFileSync(join(ENGINE, 'template/workflows/claude-batch.js'), 'utf8').replace('export const meta', 'const meta');
   let wfOk = true;
   try { new Function('args', 'phase', 'log', 'parallel', 'agent', `return (async () => { ${wf} })`); } catch (e) { wfOk = false; console.log(e.message); }
-  ok(wfOk, 'workflows/claude-batch.js parses as a workflow body');
+  ok(wfOk, 'workflows/claude-batch.js parses cleanly');
   const boardHtml = join(ENGINE, 'template/board/app/index.html');
-  ok(existsSync(boardHtml) && /<script[^>]+src="[^"]+\.js"/.test(readFileSync(boardHtml, 'utf8')), 'the built board ships in template/board/app');
-  for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab/.claude-plugin/plugin.json']) {
-    let j = null; try { j = JSON.parse(readFileSync(join(REPO, f), 'utf8')); } catch { /* fails below */ }
-    const ver = j?.version ?? j?.plugins?.[0]?.version;
-    ok(j?.name === 'design-lab' && ver === '0.7.0', `${f} is valid JSON at 0.7.0`);
-  }
-  for (const s of ['new', 'run', 'report']) {
-    const md = readFileSync(join(REPO, `plugins/design-lab/skills/${s}/SKILL.md`), 'utf8');
-    ok(new RegExp(`^---\\nname: ${s}\\ndescription: .+\\n---`, 'm').test(md), `skill ${s} has name and description frontmatter`);
-  }
+  ok(existsSync(boardHtml) && /<script[^>]+src="[^"]+\.js"/.test(readFileSync(boardHtml, 'utf8')), 'built board ships in template/board/app');
 
-  for (const a of ['judge', 'walker', 'builder']) {
-    const md = readFileSync(join(REPO, `plugins/design-lab/agents/${a}.md`), 'utf8');
+  for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab-v2/.claude-plugin/plugin.json']) {
+    const j = JSON.parse(readFileSync(join(REPO, f), 'utf8'));
+    const ver = j?.version ?? j?.plugins?.[0]?.version;
+    ok(j?.name === 'design-lab-v2' && ver === '2.0.0', `${f} is valid JSON (design-lab-v2 @ 2.0.0)`);
+  }
+  for (const s of ['new', 'run']) {
+    const md = readFileSync(join(REPO, `plugins/design-lab-v2/skills/${s}/SKILL.md`), 'utf8');
+    const fm = md.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
+    ok(new RegExp(`^name: ${s}\\ndescription: .+`).test(fm), `skill ${s} has valid frontmatter`);
+    if (s === 'run') ok(/^disable-model-invocation: true$/m.test(fm), 'skill run sets disable-model-invocation: true');
+  }
+  for (const a of ['builder', 'reviewer', 'walker']) {
+    const md = readFileSync(join(REPO, `plugins/design-lab-v2/agents/${a}.md`), 'utf8');
     const fm = md.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
     const tools = (fm.match(/^tools: (.+)$/m)?.[1] ?? '').split(/,\s*/);
-    ok(new RegExp(`^name: ${a}$`, 'm').test(fm) && /^description: .+/m.test(fm) && /^model: \w+/m.test(fm) && tools.includes('Read') && !tools.some((t) => /^mcp__|Browser|WebFetch/.test(t)) && (a !== 'judge' || !tools.includes('Bash')),
-      `agent ${a} sets name, description, model and tools in frontmatter, with no browser tools${a === 'judge' ? ' and no shell' : ''}`);
+    ok(new RegExp(`^name: ${a}$`, 'm').test(fm) && /^maxTurns: \d+/m.test(fm) && tools.includes('Read') && !tools.some((t) => /^mcp__|Browser|WebFetch/.test(t)) && (a !== 'reviewer' || !tools.includes('Bash')),
+      `agent ${a} sets tools, model and maxTurns cleanly`);
   }
 
-  // ---------------------------------------------------------------- init
-  section('Init');
-  run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB, '--name', 'Smoke Lab', '--no-git'], { cwd: ROOT });
-  ok(has('RUNBOOK.md') && has('tools/jobs.mjs') && has('seats/interface-designer.md') && has('lenses.json') && has('.engine.json'), 'init copies the template, library and engine record');
-  ok(R('lab.json').name === 'Smoke Lab', 'init sets the lab name');
-  ok(!R('lab.json').stages?.F2?.walks && R('lab.json').decisions?.enabled === false && R('lab.json').decisions?.mode === 'shadow', 'init template leaves F2.walks to track defaults and keeps decisions opt-in shadow');
-  const hookCfg = R('.claude/settings.json').hooks?.PreToolUse?.[0];
-  ok(hookCfg && /tools\/guard\.mjs/.test(hookCfg.hooks[0].command) && ['Read', 'Write', 'Bash', 'mcp__Claude_Browser__navigate'].every((t) => new RegExp(hookCfg.matcher).test(t)) && !new RegExp(hookCfg.matcher).test('Agent'),
-    'init registers the isolation guard as a PreToolUse hook in the lab');
-  const refused = run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB], { cwd: ROOT, allowFail: true });
-  ok(refused.status !== 0, 'init refuses a folder that is not empty');
+  // Verify v1 taste/calibration/scoring bloat is gone from template and every referenced prompt exists
+  const removed = ['taste.md', 'tools/taste.mjs', 'tools/calibration.mjs', 'tools/score.mjs', 'tools/deliberation.mjs', 'tools/rubrics.mjs', 'rubrics/base.json'];
+  ok(removed.every((p) => !existsSync(join(ENGINE, 'template', p))), 'removed legacy taste, calibration, scoring and rubric files');
+  const libSrc = readFileSync(join(ENGINE, 'template/tools/lib.mjs'), 'utf8');
+  const promptRefs = [...new Set([...libSrc.matchAll(/'([a-z0-9-]+\.md)'/gi)].map((m) => m[1]))];
+  const missingPrompts = promptRefs.filter((f) => !existsSync(join(ENGINE, 'template/prompts', f)));
+  ok(promptRefs.length >= 18 && !missingPrompts.length, `all ${promptRefs.length} prompts referenced in AGENT_ROLES exist`, missingPrompts.join(', '));
+  const checkFiles = [
+    ...walk(join(ENGINE, 'template/prompts')),
+    ...walk(join(ENGINE, 'template/runbook')),
+    ...walk(join(ENGINE, 'template/tools')),
+    ...walk(join(REPO, 'plugins/design-lab-v2/skills')),
+    ...walk(join(REPO, 'plugins/design-lab-v2/agents')),
+  ].filter((p) => /\.(md|mjs|js)$/.test(p));
+  const staleHits = [];
+  for (const f of checkFiles) {
+    const txt = readFileSync(f, 'utf8');
+    const m = txt.match(/\b(taste\.md|taste-check|taste-fix|taste\.mjs|calibration\.mjs|score\.mjs|deliberation\.mjs|rubrics\.mjs|build-F1\.md|build-F2\.md)\b/);
+    if (m) staleHits.push(`${f.replace(REPO + '/', '')}: ${m[1]}`);
+  }
+  ok(!staleHits.length, `zero stale v1 taste/calibration/scoring references across ${checkFiles.length} engine files`, staleHits.join('; '));
 
-  // ---------------------------------------------------------------- fixture brief
+  // ---------------------------------------------------------------- 2. Init, Upgrade & Guards
+  section('2. Init, upgrade & fail-closed guards');
+  run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB, '--name', 'Rooms V2', '--no-git'], { cwd: ROOT });
+  ok(has('RUNBOOK.md') && has('runbook/0-probes.md') && has('runbook/4-finish.md') && has('critics/simplifier.md') && has('lenses.json') && has('.engine.json'), 'init installs v2 template, critics and lenses');
+  const refused = run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB], { cwd: ROOT, allowFail: true });
+  ok(refused.status !== 0, 'init refuses non-empty directory');
+  const upDry = run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'upgrade', LAB, '--dry-run'], { cwd: ROOT });
+  ok(/Would upgrade/.test(upDry.stdout), 'upgrade --dry-run runs cleanly');
+
+  const hook = (payload) => run(process.execPath, ['tools/guard.mjs'], { input: typeof payload === 'string' ? payload : JSON.stringify(payload) }).stdout;
+  ok(/permissionDecision":"deny/.test(hook('{not-json')), 'guard fails closed on malformed JSON');
+  ok(/permissionDecision":"deny/.test(hook('')), 'guard fails closed on empty stdin');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Read', tool_input: { file_path: '/etc/hosts' } })), 'guard denies reads outside lab');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Glob', tool_input: { pattern: '../../**/*.env' } })), 'guard denies Glob relative .. traversal');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Write', tool_input: { file_path: join(LAB, 'brief/spec.md'), content: 'x' } })), 'guard denies writes to brief/');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo hack > lab.json' } })), 'guard denies Bash writes to protected lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo x>lab.json' } })), 'guard denies tight redirection echo x>lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cat a>"brief/"spec.md' } })), 'guard denies mixed-quote redirection to brief/spec.md');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'exec 3<> lab.json' } })), 'guard denies read-write <> redirection to lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'rm brief/spec.md' } })), 'guard denies Bash mutators on protected brief/');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'ln -s gates stages/link && echo x > stages/link/gate-1.json' } })), 'guard blocks ln symlink creation outright');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cp --target-directory brief x' } })), 'guard denies cp --target-directory targeting protected brief');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cp -tbrief x' } })), 'guard denies attached cp -tbrief targeting protected brief');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node --eval="require(\'fs\').writeFileSync(\'lab.json\',\'x\')"' } })), 'guard denies node --eval= writing protected lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo "rm lab.json" | sh' } })), 'guard denies piped shell mutation of protected lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo x > .git/hooks/pre-commit' } })), 'guard denies writes into protected .git/');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo x > stages/runs/x.json' } })), 'guard denies writes into protected stages/runs/');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cat "$TMPDIR/secret.txt"' } })), 'guard denies Bash $TMPDIR escape');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd stages/F0 && cat ../../../etc/passwd' } })), 'guard denies relative .. traversal escaping lab after cd');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node tools/craft.mjs check F0' } })), 'guard blocks orchestrator-only craft.mjs');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node tools/gate.mjs build gate-1 stages/F0' } })), 'guard blocks orchestrator-only gate.mjs');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'security -q find-generic-password -s JEV_TOKEN' } })), 'guard blocks Keychain CLI even with flags');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'security -i' } })), 'guard blocks interactive Keychain CLI security -i');
+  // Round 3 convergence regressions (#1-#7)
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: '! rm lab.json' } })), 'guard denies shell control keyword ! rm lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'if true; then rm lab.json; fi' } })), 'guard denies if/then wrapped rm lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: "if true; then node tools/cr'aft'.mjs check F0; fi" } })), 'guard denies if/then quoted orchestrator script craft.mjs');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: "if true; then secu'rity' find-generic-password -s JEV_TOKEN -w; fi" } })), 'guard denies if/then quoted Keychain security CLI');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'find . -name lab.json -exec env rm {} +' } })), 'guard denies find -exec with nested env wrapper');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'printf "%s\\n" lab.json | xargs -I{} env rm {}' } })), 'guard denies xargs with nested env wrapper');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'env -S "rm lab.json"' } })), 'guard denies env -S split-string mutation');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'env --split-string="rm lab.json"' } })), 'guard denies env --split-string= mutation');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node -e "console.log(require(\'fs\').readFileSync(\'/etc/hosts\', \'utf8\'))"' } })), 'guard denies node -e reading /etc/hosts');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node -e "require(\'fs\').readFileSync(\'/tmp/secret\')"' } })), 'guard denies node -e reading /tmp/secret');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'python3 -c "print(open(\'/etc/hosts\').read())"' } })), 'guard denies python3 -c reading /etc/hosts');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node -e "require(\'child_process\').execSync(\'cat /etc/hosts\')"' } })), 'guard denies node -e execSync reading /etc/hosts');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: "echo $'a\\'b' > lab.json" } })), 'guard handles ANSI-C $\'...\' quote escaping before > lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: "echo $'a\\'b'; rm lab.json" } })), 'guard handles ANSI-C $\'...\' quote escaping before ; rm lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'pushd stages/F0 && popd && rm lab.json' } })), 'guard tracks pushd/popd directory stack');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd stages/F0 && cd -- - && rm lab.json' } })), 'guard tracks cd -- - OLDPWD');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd stages/F0 | cat; rm lab.json' } })), 'guard ignores cd inside pipeline subshell');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd stages/F0/does-not-exist || rm lab.json' } })), 'guard keeps parent cwd on failed cd || branch');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'curl file://localhost/etc/hosts' } })), 'guard decodes file://localhost/etc/hosts and denies outside read');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'curl -sL -o lab.json https://example.com' } })), 'guard denies curl -o targeting protected lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'wget -q -O lab.json https://example.com' } })), 'guard denies wget -O targeting protected lab.json');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'echo hack > >(tee lab.json)' } })), 'guard denies process substitution >(tee lab.json)');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd data/README.md; rm lab.json' } })), 'guard checks isDirectory() on cd target (not just existsSync)');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd data & rm lab.json' } })), 'guard ignores backgrounded cd subshell cwd changes');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'false && cd data; rm lab.json' } })), 'guard retains pre-cd cwd after conditional && cd');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'if false; then cd data; fi; rm lab.json' } })), 'guard tracks if/else/fi branch cwd states');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node -pe "require(\'fs\').writeFileSync(\'lab.json\', \'x\')"' } })), 'guard catches bundled node -pe inline script');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: `node -e "require('fs').writeFileSync(new URL('file://${LAB}/lab.json'), 'x')"` } })), 'guard decodes file:// URLs in checkTok');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'wget -P stages/F0 -O lab.json https://example.com' } })), 'guard resolves wget -O against effCwd (not -P)');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'curl --output-dir brief -O example.com/spec.md' } })), 'guard checks protected curl --output-dir');
+  ok(/permissionDecision":"deny/.test(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd data && cd ../references && pushd .. && pushd references && cd - && rm lab.json' } })), 'guard updates OLDPWD on pushd/popd');
+  ok(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'curl -sL -o references/finding/acme.png https://example.com/a.png' } }).trim() === '', 'guard allows curl -o into non-protected references/ (zero false positive)');
+  ok(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'cd stages/F0/f0-01-document && cat ../f0-01-document/meta.json' } }).trim() === '', 'guard allows cd <subdir> && cat ../<sibling> staying inside lab');
+  ok(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node -e "const tools = [1]; console.log(tools)"' } }).trim() === '', 'guard allows benign node -e variable names like tools');
+  ok(hook({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'node tools/capture.mjs frames stages/F0/f0-01-document' } }).trim() === '', 'guard allows builders to run capture.mjs (with craft-dom.mjs)');
+
+  // Verify file:// URL with %20 spaces inside a lab under $HOME allows walker.mjs start (Finding #6)
+  const homeSpaceRoot = mkdtempSync(join(homedir(), '.dlv2-smoke-space '));
+  try {
+    const spaceLab = join(homeSpaceRoot, 'my lab');
+    run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', spaceLab, '--name', 'Space Lab', '--no-git'], { cwd: homeSpaceRoot });
+    const spaceUrl = `file://${encodeURI(join(spaceLab, 'stages/harden/f0-01/app/index.html'))}#s01-start`;
+    const spaceRes = run(process.execPath, [join(spaceLab, 'tools/guard.mjs')], {
+      cwd: spaceLab,
+      input: JSON.stringify({ agent_id: 'a1', tool_name: 'Bash', tool_input: { command: `node tools/walker.mjs start s1 ${spaceUrl} desktop` }, cwd: spaceLab }),
+    }).stdout;
+    ok(spaceRes.trim() === '', 'guard allows file:// URL with %20 spaces inside $HOME lab for walker.mjs start');
+  } finally {
+    rmSync(homeSpaceRoot, { recursive: true, force: true });
+  }
+
+  ok(hook({ session_id: 'sess-test-123', tool_name: 'Bash', tool_input: { command: 'node tools/check.mjs' } }).trim() === '', 'guard allows orchestrator and records session');
+  ok(has('stages/tmp/guard-session.json') && R('stages/tmp/guard-session.json').session_id === 'sess-test-123', 'guard wrote session proof');
+
+  // agy guard
+  const agyHook = (payload, mode = 'judge', opts = {}) => run(process.execPath, [join(LAB, '.agents/agy-guard.mjs')], { input: typeof payload === 'string' ? payload : JSON.stringify(payload), env: { ...env, DESIGN_LAB_MODE: mode }, ...opts }).stdout;
+  ok(/"decision":"deny"/.test(agyHook('', 'work')), 'agy-guard fails closed on empty stdin');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'write_file', args: { Path: join(LAB, 'stages/F0/x.txt'), Content: 'hi' } } }, 'judge')), 'agy-guard denies writes in read-only reviewer/judge mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'copy_file', args: { Source: 'stages/F0/a.txt', Target: 'stages/F0/b.txt' } } }, 'judge')), 'agy-guard denies non-read-only copy_file in judge mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'copy_file', args: { Source: 'stages/F0/a.txt', Destination: 'lab.json' } } }, 'work')), 'agy-guard write-checks copy_file against protected lab.json in work mode');
+  ok(/"decision":"allow"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'grep_search', args: { SearchPath: 'stages/F0/f0-01-document', SearchPattern: '/api/rooms' } } }, 'judge')), 'agy-guard allows grep_search with /api/rooms SearchPattern (zero false positive)');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'write_file', args: { Path: 'spec.md', Content: 'x', Cwd: join(LAB, 'brief') } } }, 'work')), 'agy-guard resolves relative write paths against args.Cwd');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'write_file', args: { Path: 'lab.json', Content: '{}' } } }, 'work')), 'agy-guard denies relative-path writes to lab.json in work mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'read_file', args: { Path: './../../etc/passwd' } } }, 'work')), 'agy-guard denies relative ./../ traversal reads');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'mcp__claude-in-chrome__navigate', args: { url: 'https://example.com' } } }, 'work')), 'agy-guard blocks shared browser MCP tools');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'write_file', args: { path: join(LAB, 'stages/F0/bad.json'), content: '{bad json' } } }, 'work')), 'agy-guard validates lowercase args.content JSON');
+  // Round 3 agy-guard regressions (#8-#10)
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { command_line: 'rm lab.json' } } }, 'work')), 'agy-guard extracts snake_case command_line case-insensitively');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { Command: 'rm lab.json' } } }, 'work')), 'agy-guard extracts PascalCase Command case-insensitively');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { unknown_field: 'rm lab.json' } } }, 'work')), 'agy-guard fails closed when command tool has no recognized command arg');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', cwd: LAB, toolCall: { name: 'write_file', args: { Path: 'pwn.txt', Content: 'x', Cwd: '../outside' } } }, 'work', { cwd: join(LAB, '.agents') })), 'agy-guard resolves relative Cwd ../outside against input.cwd when spawned in .agents/');
+  ok(/"decision":"allow"/.test(agyHook({ hookEventName: 'PreToolUse', cwd: LAB, toolCall: { name: 'write_file', args: { Path: 'meta.json', Content: '{}', Cwd: 'stages/F0/f0-01' } } }, 'work', { cwd: join(LAB, '.agents') })), 'agy-guard allows relative Cwd stages/F0/f0-01 without double-applying when spawned in .agents/');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'search_web', args: { query: 'test' } } }, 'judge')), 'agy-guard blocks search_web in judge mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'search_web', args: { query: 'test' } } }, 'work')), 'agy-guard blocks search_web in work mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'read_url_content', args: { Url: 'https://example.com' } } }, 'judge')), 'agy-guard blocks read_url_content in judge mode');
+  ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'read_url_content', args: { Url: 'https://example.com' } } }, 'work')), 'agy-guard blocks read_url_content in work mode');
+  ok(!existsSync(join(ENGINE, 'template/stages')), 'template/stages stays clean (no stray agy-tools.log)');
+
+  // Populate fixture brief & lab.json
   const cfg = R('lab.json');
   Object.assign(cfg, {
-    subject: 'a smoke-test product for booking meeting rooms',
-    generic_baseline: 'a calendar grid with a booking form',
-    first_class: [
-      { id: 'phone', name: 'Phone', definition: 'The phone version is designed for the phone.' },
-      { id: 'agent', name: 'Agent', definition: 'An agent can book and change rooms for a person, in the app or from another client.' },
-    ],
-    edge_cases: ['no rooms free', 'no access to a building'],
+    subject: 'meeting room booking and schedule coordination',
+    generic_baseline: 'a calendar grid with a booking modal',
+    track: 'full',
+    owner_scenarios: [1, 2],
+    first_class: [{ id: 'phone', name: 'Phone', definition: 'Designed for one hand on a phone.' }],
+    edge_cases: ['no rooms free', 'no access to building'],
     constraints: ['at most 3 bookings per person per day'],
     families: { claude: true, codex: true, gemini: true },
-    councils: { F0: ['interface-designer', 'ai-native', 'complexity-critic', 'accessibility', 'glance-reader', 'power-user'], F1: ['interface-designer', 'complexity-critic', 'accessibility', 'power-user'], F2: ['interface-designer', 'accessibility', 'glance-reader', 'power-user'], F3: ['interface-designer', 'accessibility', 'glance-reader', 'power-user'] },
-    references: { source: 'folder', collection_id: null, intent: 'smoke' },
+    product_repo: FAKE_REPO,
+    references: { source: 'folder', collection_id: null, library: REFS_CACHE, intent: 'smoke' },
+    craft: { ...cfg.craft, product: 'Meeting room booking tool', audience: 'Office teams', content_note: 'Meeting titles and room capacities' },
   });
   W('lab.json', cfg);
-  W('brief/spec.md', `# Rooms: capability spec\n\n## Key concepts\n\nA room has a capacity and a building. A booking holds a room for a time.\n\n## Capabilities\n\n### 1. Booking\n\n1.1 A person books a free room for a time range.\n1.2 A person changes or cancels their booking.\n\n### 2. Finding\n\n2.1 A person finds a free room that fits a group.\n\n## Limits\n\nAt most 3 bookings per person per day.\n\n## Reading rules\n\n1. A room is free when no booking overlaps the range.\n`);
-  W('brief/people-and-scenarios.md', `# Rooms: people and scenarios\n\n## People\n\n| Person | Relationship | Cares about |\n|---|---|---|\n| **Organizer** | Books rooms | Speed |\n\n## Scenarios\n\n| # | Person | Entry | Goal | Success |\n|---|---|---|---|---|\n| 1 | Organizer | Blank | Book a room for 6 people tomorrow at 10 | A confirmed booking shows |\n| 2 | Organizer | Link | Move a meeting to another room | The booking shows the new room |\n| 3 | Organizer (phone) | Notification | Cancel a booking | The booking is gone |\n| 4 | Agent | Another client | Book a room for a person | The person sees the booking |\n`);
-  W('references/areas.json', { areas: [{ id: 'finding', question: 'How do products show free rooms?', calibration_question: 'Which screen finds a free room faster?' }, { id: 'booking', question: 'How do products confirm a booking?', calibration_question: 'Which screen confirms more clearly?' }] });
-  W('data/sample-data.json', { _about: 'smoke', rooms: [{ id: 'r1', name: 'Fjord', capacity: 6 }] });
+  W('brief/frame.md', '# Rooms V2 — frame\n\n## Problem\nP1. People waste 10 minutes finding open rooms.\n');
+  W('brief/spec.md', '# Rooms V2 — capability spec\n\n## Key concepts\nA room holds people for a time slot. A booking reserves a room.\n\n## Capabilities\n\n### 1. Finding & booking\n\n1.1 A person finds a free room that fits their group.\n1.2 A person books, moves or cancels their room.\n1.3 A person sees when no rooms fit or access is restricted.\n\n## Limits\nAt most 3 bookings per person per day.\n\n## Reading rules\n1. A room is free when no booking overlaps the requested range.\n');
+  W('brief/people-and-scenarios.md', '# Rooms V2\n\n## People\n\n| Person | Relationship | Cares about |\n|---|---|---|\n| **Organizer** | Books rooms | Speed |\n| **Attendee** | Checks room | Clarity |\n\n## Scenarios\n\n| # | Person | Entry | Goal | Success |\n|---|---|---|---|---|\n| 1 | Organizer | Blank | Book a room for 6 people at 10 | Confirmed booking shown |\n| 2 | Organizer | Link | Move booking to another room | Updated room shown |\n| 3 | Attendee (phone) | Notification | Check room location | Room and floor visible |\n');
+  W('references/areas.json', { areas: [{ id: 'finding', question: 'Inline availability vs timeline grid?' }, { id: 'booking', question: 'One-click book vs confirm sheet?' }] });
+  W('data/sample-data.json', {
+    _about: { lab: 'Rooms V2', today: '2026-12-19' },
+    rooms: [{ id: 'r1', name: 'Fjord', capacity: 6, free: true }],
+    profiles: {
+      typical: { rooms: [{ id: 'r1', name: 'Fjord', capacity: 6, free: true }] },
+      empty: { rooms: [] },
+      stress: { rooms: Array.from({ length: 40 }, (_, i) => ({ id: `r${i}`, name: `Conference Room Ultra Long Name ${i} — Building North Wing`, capacity: 4 + (i % 12), free: i % 2 === 0 })) },
+    },
+  });
 
-  // ---------------------------------------------------------------- rubrics + check
-  section('Rubrics and check');
-  tool('rubrics.mjs');
-  const stages = R('rubrics/stages.json').stages;
-  ok(stages.F1.categories.some((c) => c.id === 'agent') && stages.F1.categories.some((c) => c.id === 'phone'), 'first-class surfaces become F1 categories');
-  ok(stages.F2.categories.find((c) => c.id === 'edge_cases').definition.includes('no rooms free'), 'edge cases fill the F2 rubric');
-  ok(/calendar grid/.test(stages.F0.categories.find((c) => c.id === 'distinctiveness').definition), 'the generic baseline fills the F0 rubric');
-  const FAMS = ['claude', 'codex', 'gemini'];
-  const balanced = (st) => Object.values(st).every((s) => FAMS.every((f) => s.council.filter((c) => c.family === f).length >= (s.council.length >= 6 ? 2 : 1)));
-  ok(balanced(stages), 'every council seats every family (two each at six seats)', JSON.stringify(Object.fromEntries(Object.entries(stages).map(([k, v]) => [k, v.council.map((c) => c.family)]))));
-  const check = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { allowFail: true }).stdout);
-  ok(check.setup.some((s) => s.ok && /codex CLI/.test(s.what)) && check.setup.some((s) => s.ok && /agy CLI/.test(s.what)) && check.setup.some((s) => s.ok && /gemini's guard hook/.test(s.what)), 'check.mjs finds each family\'s CLI');
-  const blocking = check.setup.filter((s) => !s.ok && !s.warning);
-  ok(!blocking.length, 'check.mjs finds no setup problems in the fixture', blocking.map((b) => b.what).join('; '));
-  ok(check.next.step === 'scout', `check.mjs names the next step (${check.next.step})`);
+  // Session check in check.mjs
+  const badSession = run(process.execPath, ['tools/check.mjs', '--json'], { allowFail: true, env: { ...env, CLAUDE_CODE_SESSION_ID: 'wrong-session' } });
+  ok(badSession.status === 1 && /started in the lab folder/.test(badSession.stdout), 'check.mjs blocks unguarded session mismatch');
+  const goodSession = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'sess-test-123' } }).stdout);
+  ok(goodSession.next.step === 'framing probes' && goodSession.next.runbook_file === 'runbook/0-probes.md', `check.mjs starts at Phase 0 (${goodSession.next.step})`);
 
-  // ---------------------------------------------------------------- references (fake scout)
-  section('References, calibration, rivals');
+  // ---------------------------------------------------------------- 3. Phase 0: Probes + Refs Cache + Shoot
+  section('3. Phase 0: Framing probes, shoot --measure & refs-cache');
+  tool('jobs.mjs', 'probes', '--count', '3');
+  ok(has('stages/runs/probes.claude-1.json') && has('stages/runs/probes.families.json'), 'jobs.mjs probes spreads across Claude, Codex & Gemini');
+  for (const id of ['probe-01-minimal', 'probe-02-workflow']) {
+    W(`stages/probes/${id}/meta.json`, { id, name: id, one_liner: 'Rough framing probe', bet: 'Minimal scope' });
+    W(`stages/probes/${id}/thesis.md`, `# ${id}\n\nTests minimal framing.`);
+    W(`stages/probes/${id}/frames/${id}-desktop.html`, `<!doctype html><html data-frame="${id}-desktop" data-viewport="desktop" data-caption="Probe"><body style="margin:0;padding:24px;font:16px system-ui"><main data-main><h1>Fjord</h1><button>Book</button></main></body></html>`);
+  }
+  tool('pipeline.mjs', 'post-build', 'probes', '--no-jev');
+  ok(has('stages/probes/probe-01-minimal/captures/craft-dom.json') && has('stages/probes/probe-01-minimal/craft-check.json'), 'pipeline.mjs captures + writes craft-dom.json + craft-check.json');
+  tool('gate.mjs', 'build', 'gate-0-probes', 'stages/probes', '--stage', 'Probes');
+  const g0 = R('board/gates/gate-0-probes/gate.json');
+  ok(g0.stage === 'Probes' && g0.items.length === 2 && g0.items[0].sketch?.html, 'gate.mjs builds Probes gate directly from raw folder');
+  W('stages/gates/gate-0-probes.feedback.json', { format: 1, gate: 'gate-0-probes', submitted: true, notes: [{ id: 'gate', about: { gate: true }, text: 'Framing looks right.' }], picks: [] });
+  tool('gate.mjs', 'record', 'gate-0-probes');
+
+  // References + shoot --measure + refs-cache export/import
   const lib = await import(join(LAB, 'tools/lib.mjs'));
+  const fencedParsed = lib.parseLooseJson('Summary {note} before fence:\n```json\n{"ok":true,"count":3}\n```\nTrailing {brace}');
+  ok(fencedParsed?.ok === true && fencedParsed?.count === 3, 'lib.mjs parseLooseJson prefers fenced JSON block over braces in surrounding prose');
   const { chromium } = lib.playwright();
   browser = await chromium.launch();
   const shot = async (html, out, w = 800, h = 500) => { const p = await browser.newPage({ viewport: { width: w, height: h } }); await p.setContent(html); mkdirSync(dirname(join(LAB, out)), { recursive: true }); await p.screenshot({ path: join(LAB, out) }); await p.close(); };
-  const products = ['acme', 'globex', 'initech', 'umbrella'];
   for (const area of ['finding', 'booking']) {
-    const rows = [];
-    for (const [i, prod] of products.entries()) {
-      const f = `${prod}-0${i + 1}.png`;
-      await shot(`<body style="margin:0;background:hsl(${i * 70},50%,85%);font:32px system-ui;padding:40px">${prod} ${area}</body>`, `references/${area}/${f}`, i === 3 ? 390 : 800, i === 3 ? 844 : 500);
-      rows.push(`| ${f} | ${prod} | ${area} screen | why | https://example.com |`);
+    for (const [i, prod] of ['acme', 'globex', 'initech', 'umbrella'].entries()) {
+      await shot(`<body style="margin:0;background:#eef;font:24px system-ui;padding:30px">${prod} ${area}</body>`, `references/${area}/${prod}-0${i + 1}.png`);
+      if (i === 0) await shot(`<body style="margin:0;background:#111;color:#eee;font:24px system-ui;padding:30px">${prod} dark</body>`, `references/${area}/${prod}-01-dark.png`);
     }
-    W(`references/${area}/INDEX.md`, `| File | Product | Shows | Why | Source |\n|---|---|---|---|---|\n${rows.join('\n')}\n`);
+    W(`references/${area}/INDEX.md`, `# ${area}\nMode: paradigm\n\n| File | Product | Viewport | Shows | Why | Source | How I know |\n|---|---|---|---|---|---|---|\n| \`acme-01.png\` | Acme | desktop | List | Fast | https://example.com | measured |\n\n## Synthesis\n\n### Conventions\n- Keep free rooms visible.\n`);
   }
-  tool('calibration.mjs', 'pairs', '2');
-  const pairs = R('calibration/pairs.json');
-  ok(pairs.length === 4 && pairs.every((p) => p.a.file.split('/').pop().split('-')[0] !== p.b.file.split('/').pop().split('-')[0]), 'calibration pairs hold two different products each');
-  ok(has('calibration/pack/pairs.json'), 'calibration writes a judge pack');
-  tool('gate.mjs', 'pairs', 'calibration', 'calibration/pairs.json');
-  const calGate = R('board/gates/calibration/gate.json');
-  ok(calGate.items.length === 4 && calGate.lab_name === 'Smoke Lab' && calGate.status === 'live', 'gate pairs builds the live calibration board');
-  W('stages/gates/calibration.feedback.json', { format: 1, gate: 'calibration', submitted: true,
-    picks: pairs.map((p) => ({ pair: p.id, pick: 'a' })),
-    notes: pairs.map((p, i) => ({ id: `n${i + 1}`, about: { pair: p.id, side: 'a', reason: true }, text: 'clearer' })) });
-  tool('gate.mjs', 'record', 'calibration');
-  const calRec = R('stages/gates/calibration.json');
-  ok(calRec.picks.length === 4 && calRec.picks.every((p) => p.note === 'clearer'), 'gate record reads calibration picks and reasons');
-  // The owner picks "a" everywhere. Claude agrees half the time; Codex always, except two seats;
-  // Gemini always, except one.
-  for (const seat of ['interface-designer', 'ai-native', 'complexity-critic', 'glance-reader', 'power-user', 'accessibility']) {
-    W(`calibration/judges/${seat}-claude.json`, { picks: pairs.map((p, i) => ({ id: p.id, pick: i % 2 ? 'b' : 'a' })) });
-    W(`calibration/judges/${seat}-codex.json`, { picks: pairs.map((p) => ({ id: p.id, pick: ['power-user', 'glance-reader'].includes(seat) ? 'b' : 'a' })) });
-    W(`calibration/judges/${seat}-gemini.json`, { picks: pairs.map((p) => ({ id: p.id, pick: seat === 'power-user' ? 'b' : 'a' })) });
-  }
-  W('calibration/judges-r2/interface-designer-claude.json', { picks: pairs.map((p) => ({ id: p.id, pick: 'a' })) });
-  tool('calibration.mjs', 'score');
-  const fams = R('calibration/seat-families.json');
-  ok(fams['power-user'].family === 'claude' && fams['glance-reader'].family === 'gemini' && fams['complexity-critic'].family === 'codex', 'calibration picks the best of three families per seat, lab.json order on a tie', JSON.stringify(fams));
-  ok(R('calibration/agreement.json').find((r) => r.seat === 'interface-designer' && r.family === 'claude').total === 8, 'calibration pools every judges* folder');
-  tool('rubrics.mjs');
-  const calibrated = R('rubrics/stages.json');
-  ok(calibrated.built_from.calibration, 'rubrics use the calibration results');
-  ok(balanced(calibrated.stages) && calibrated.stages.F0.council.some((c) => c.moved), 'rubrics move seats so every family keeps its minimum', JSON.stringify(calibrated.stages.F0.council));
-  tool('rivals.mjs', '--count', '2');
-  const rivals = readdirSync(join(LAB, 'stages/F3/rivals'));
-  ok(rivals.length === 2 && rivals[0] === 'rival-acme', `rivals prefer the owner's calibration picks (${rivals.join(', ')})`);
-  ok(R('stages/F3/rivals/rival-umbrella/captures/manifest.json')?.[0]?.viewport === 'phone' || R(`stages/F3/rivals/${rivals[1]}/captures/manifest.json`).length > 0, 'rivals lay out screens as a direction');
-
-  // shoot.mjs against a local page (including --measure)
   const srv = await lib.serve(join(LAB, 'references'));
-  W('references/page.html', '<style>button{height:36px;padding:8px 14px;border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,.1)}</style><h1>hello</h1><button>Save</button>');
-  const shotRun = await runAsync(['tools/shoot.mjs', `${srv.url}/page.html`, 'stages/tmp/shoot.png', '--viewport', 'phone', '--measure']);
+  W('references/page.html', '<style>button{height:36px;padding:8px 14px}</style><h1>Rooms</h1><button>Book</button>');
+  const shootRes = await runAsync(['tools/shoot.mjs', `${srv.url}/page.html`, 'stages/tmp/shoot.png', '--viewport', 'phone', '--measure']);
   srv.close();
-  const meas = has('stages/tmp/shoot.measure.json') ? R('stages/tmp/shoot.measure.json') : null;
-  ok(shotRun.status === 0 && has('stages/tmp/shoot.png'), 'shoot.mjs screenshots a page', shotRun.out.trim());
-  ok(meas && meas.typography?.length > 0 && meas.controls?.some((c) => c.text === 'Save' && c.height === 36) && Array.isArray(meas.surfaces) && Array.isArray(meas.animations), 'shoot.mjs --measure records computed typography, controls, surfaces and animations');
+  ok(shootRes.status === 0 && has('stages/tmp/shoot.measure.json'), 'shoot.mjs --measure records computed DOM metrics');
+  tool('refs-cache.mjs', 'export');
+  ok(/finding/.test(tool('refs-cache.mjs', 'search', 'free rooms').stdout), 'refs-cache exports and searches cross-lab references');
+  tool('refs-cache.mjs', 'import', 'finding', '--as', 'finding-copy');
+  ok(has('references/finding-copy/INDEX.md'), 'refs-cache imports cached area into references/');
+  rmSync(join(LAB, 'references/finding-copy'), { recursive: true, force: true });
 
-  // ---------------------------------------------------------------- F0
-  section('F0: capture, council, noise, gate');
-  const F0 = [['f0-01-document', 'claude'], ['f0-02-canvas', 'codex'], ['f0-03-table', 'gemini']];
-  for (const [id, family] of F0) {
-    const bad = id === 'f0-02-canvas' ? '<button style="background:#fff;color:#f4f4f4">Save</button><button></button>' : '<button>Book</button>';
-    W(`stages/F0/${id}/thesis.md`, `# ${id}\n\nIdea.`);
-    W(`stages/F0/${id}/meta.json`, { id, name: id, family, one_liner: 'x', concept_count: 5 });
-    W(`stages/F0/${id}/sketch.html`, `<body style="margin:0"><section data-frame="${id}-desktop" data-viewport="desktop" data-caption="Desktop" style="width:1440px;height:900px">${bad}</section><section data-frame="${id}-phone" data-viewport="phone" data-caption="Phone" style="width:390px;height:844px"><button>Book</button></section></body>`);
-    tool('capture.mjs', 'frames', `stages/F0/${id}`);
+  // ---------------------------------------------------------------- 4. Phase 1: F0 + Craft Exemptions + Audit + Synthesize
+  section('4. Phase 1: F0 concepts, craft-dom lint, exemptions, audit & synthesis');
+  tool('jobs.mjs', 'generate-F0');
+  ok(has('stages/runs/generate-F0.claude-1.json') && has('stages/runs/generate-F0.families.json'), 'generate-F0 spreads lenses across families');
+  const f0Dirs = [
+    { id: 'f0-01-document', family: 'claude', html: '<main data-main><h1>Fjord</h1><button>Book</button></main>', exempt: [] },
+    { id: 'f0-02-canvas', family: 'codex', html: '<div style="border:1px solid #000;padding:12px;width:400px"><div style="border:1px solid #000;padding:8px"><p>Click here to drag a room onto the timeline.</p><button style="background:#fff;color:#f5f5f5">Save</button><button>Book this very long meeting room button now</button><button></button></div></div>', exempt: [] },
+    { id: 'f0-08-triage', family: 'gemini', html: '<main data-main><h1>Needs room</h1><p>Edited 5m ago</p><button>Assign</button></main>', exempt: ['no_history_on_work_surface'] },
+  ];
+  for (const d of f0Dirs) {
+    W(`stages/F0/${d.id}/meta.json`, { id: d.id, name: d.id, family: d.family, one_liner: `${d.id} pitch`, bet: `${d.id} bet`, concept_count: 3, craft_exemptions: d.exempt, assumes: [] });
+    W(`stages/F0/${d.id}/thesis.md`, `# ${d.id}\n\nConcise 350-word thesis.`);
+    W(`stages/F0/${d.id}/frames/${d.id}-desktop.html`, `<!doctype html><html data-frame="${d.id}-desktop" data-viewport="desktop" data-caption="Desktop"><body style="margin:0;padding:24px;font:16px system-ui">${d.html}</body></html>`);
   }
-  ok(F0.every(([id]) => R(`stages/F0/${id}/captures/manifest.json`).length === 2), 'capture frames writes one image per viewport');
-  const qa = R('stages/F0/f0-02-canvas/captures/qa.json');
-  ok(qa.some((q) => q.kind === 'unreadable') && qa.some((q) => q.kind === 'no-label'), 'capture flags unreadable and unlabeled controls');
-  ok(R('stages/F0/f0-01-document/captures/qa.json').length === 0, 'capture passes readable controls');
-  // Overflow fixture: flags page overflow + un-ellipsized clipped text, ignores intentional ellipsis.
-  W('stages/F0/f0-overflow/sketch.html', `<body style="margin:0"><section data-frame="f0-overflow-phone" data-viewport="phone" data-caption="Overflow" style="width:390px;height:844px"><div style="width:500px">Wide bar</div><div style="width:60px;overflow:hidden;white-space:nowrap">Clipped text without ellipsis here</div><div style="width:60px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">Intentional ellipsis truncation</div></section></body>`);
-  const ovRun = run(process.execPath, ['tools/capture.mjs', 'frames', 'stages/F0/f0-overflow']);
-  const ovQa = R('stages/F0/f0-overflow/captures/qa.json');
-  ok(ovQa.some((q) => q.kind === 'overflow' && q.axis === 'page') && ovQa.some((q) => q.kind === 'overflow' && q.axis === 'element' && /Clipped/.test(q.text)) && !ovQa.some((q) => /Intentional/.test(q.text ?? '')), 'capture flags page and clipped-text overflow while skipping intentional ellipsis', JSON.stringify(ovQa));
-  ok(/overflow/i.test(ovRun.stdout) && !/contrast undefined/.test(ovRun.stdout), 'capture prints overflow entries with their own message');
-  rmSync(join(LAB, 'stages/F0/f0-overflow'), { recursive: true, force: true });
+  tool('capture.mjs', 'frames', 'stages/F0/f0-02-canvas');
+  const badQa = R('stages/F0/f0-02-canvas/captures/qa.json');
+  const badDom = R('stages/F0/f0-02-canvas/captures/craft-dom.json');
+  ok(badQa.some((q) => q.kind === 'unreadable') && badQa.some((q) => q.kind === 'no-label'), 'capture.mjs flags unreadable + unlabeled controls in qa.json');
+  ok(badDom.act.some((f) => f.check === 'nested_box') && badDom.act.some((f) => f.check === 'instruction_text') && badDom.act.some((f) => f.check === 'long_label'), 'capture.mjs runs craft-dom.mjs and flags nested_box, instruction_text & long_label on pass 1');
 
-  const council = (dir, stage, ids) => { tool('pack.mjs', stage, dir, ...ids.map((id) => `stages/${stage}/${id}`)); return R(`${dir}/council.json`); };
-  const fakeRound = (dir, round, bump = 0) => {
-    const c = R(`${dir}/council.json`); const map = R(`${dir}/mapping.json`);
-    const cats = R('rubrics/stages.json').stages[c.stage].categories.map((x) => x.id);
-    for (const { seat, family } of c.seats) {
-      const scores = {}; const notes = {};
-      for (const [label, id] of Object.entries(map[seat])) {
-        const built = c.directions.find((d) => d.id === id).family;
-        const base = 6 + c.directions.findIndex((d) => d.id === id) * 0.5 + (built === family ? 1 : 0) + bump;
-        scores[label] = Object.fromEntries([...cats.map((k) => [k, Math.min(10, base)]), ['concept_count', 5]]);
-        notes[label] = { strengths: ['clear'], problems: [{ where: 'frame 1', problem: 'p', fix: 'f', severity: 'low' }] };
-      }
-      const ranking = Object.keys(scores).sort((a, b) => scores[b][cats[0]] - scores[a][cats[0]]);
-      W(`${dir}/${round}/${seat}.json`, `Here you go:\n${JSON.stringify({ spec_check: 'ok', scores, ranking, notes })}`);
-    }
-  };
-  const f0 = council('stages/F0/council', 'F0', F0.map(([id]) => id));
-  ok(f0.seats.length === 6 && f0.directions.find((d) => d.id === 'f0-03-table').family === 'gemini', 'pack writes the council with builder families');
-  const firstSeat = f0.seats[0].seat;
-  ok(readdirSync(join(LAB, 'stages/F0/council/packs', firstSeat)).includes('A') && has(`stages/F0/council/packs/${firstSeat}/A/thesis.md`), 'pack writes blind labeled folders');
-  fakeRound('stages/F0/council', 'round1');
-  tool('score.mjs', 'stages/F0/council', '--round', 'round1');
-  tool('deliberation.mjs', 'stages/F0/council');
-  ok(readdirSync(join(LAB, 'stages/F0/council/packs', firstSeat, 'others')).length === 5, 'deliberation hands each seat the other reports');
-  fakeRound('stages/F0/council', 'round2');
-  council('stages/F0/council-noise', 'F0', F0.map(([id]) => id));
-  fakeRound('stages/F0/council-noise', 'round2', 0.05);
-  tool('score.mjs', 'stages/F0/council', '--round', 'round2', '--compare', 'stages/F0/council-noise');
-  const summary = R('stages/F0/council/summary.json');
-  ok(summary.ranking.length === 3 && Object.values(summary.directions).every((d) => typeof d.cross === 'number' && typeof d.balanced === 'number' && Object.keys(d.by_family).length === 3), 'score adds cross-family, balanced and per-family scores');
-  ok(FAMS.every((f) => summary.own_family_bias[f] > 0.5), `score measures each family's own-family bias (${JSON.stringify(summary.own_family_bias)})`);
-  ok(summary.families.join() === FAMS.join() && summary.cross_family_ranking.length === 3 && summary.family_balanced_ranking.length === 3, 'summary lists the families and the two extra rankings');
-  ok(/Gemini seats/.test(readFileSync(join(LAB, 'stages/F0/council/summary.md'), 'utf8')), 'summary.md has a column per family');
-  ok(Math.abs(R('stages/noise.json').F0.mean_abs_diff - 0.05) < 0.01, 'score --compare writes stages/noise.json');
-  W('stages/F0/council/chair.json', { per_direction: { 'f0-01-document': { summary: 's', strengths: ['a'], top_problems: ['b'] } }, recommended_keep: ['f0-03-table'], questions: ['Should the agent confirm before booking?', 'One room list or a map?'], grafts: [] });
-  W('stages/F0/council/chair.md', '# Chair\n\nok');
-  const g1 = tool('gate.mjs', 'build', 'gate-1', 'stages/F0/council', '--keep', '2').stdout;
-  const gate1 = R('board/gates/gate-1/gate.json');
-  ok(gate1.lab_name === 'Smoke Lab' && gate1.questions.length === 2 && gate1.noise_floor > 0, 'gate build writes lab name, questions and noise floor');
-  ok(gate1.items.every((i) => 'cross' in i.scores && Object.keys(i.scores.by_family).length === 3 && 'tie_with_above' in i && 'artifact_url' in i), 'gate items carry per-family and cross scores, tie flag and page link');
-  ok(gate1.families.join() === FAMS.join(), 'gate.json lists the families for the board');
-  ok(gate1.status === 'live' && R('board/gates/calibration/gate.json').status === 'closed', 'gate build makes the new gate live and closes the last one');
-  ok(gate1.questions.every((q) => /^q\d+$/.test(q.id)) && gate1.questions[0].question === 'Should the agent confirm before booking?' && gate1.items.every((i) => i.images.every((im) => has(im.src))), 'gate questions normalize strings with ids and text, and images point at lab files');
-  W('stages/gates/gate-1.feedback.json', { format: 1, gate: 'gate-1', submitted: true, notes: [
-    { id: 'gate', about: { gate: true }, text: 'good start' },
-    { id: 'n1', about: { direction: 'f0-01-document' }, text: 'yes' },
-    { id: 'n2', about: { direction: 'f0-03-table' }, text: 'fewer columns' },
-    { id: 'n3', about: { direction: 'f0-02-canvas' }, text: 'graft the map' },
-    { id: 'a2', about: { question: 'q2' }, choice: 'both', text: '' },
-    { id: 'a1', about: { question: 'q1' }, choice: null, text: 'Only for rooms over 10 people' },
-  ] });
-  tool('gate.mjs', 'record', 'gate-1');
-  const draft = R('stages/gates/gate-1.json');
-  ok(draft.unsorted.length === 3 && !draft.verdicts_inferred && draft.note === 'good start', 'gate record keeps words without a verdict as unsorted');
-  W('stages/gates/gate-1.verdicts.json', { 'f0-01-document': 'keep', 'f0-03-table': 'nudge', 'f0-02-canvas': 'scrap' });
-  tool('gate.mjs', 'record', 'gate-1');
-  const rec = R('stages/gates/gate-1.json');
-  ok(rec.submitted && rec.kept.length === 1 && rec.nudged.length === 1 && rec.scrapped.length === 1 && rec.nudged[0].note === 'fewer columns', 'gate record sorts keep, nudge and scrap from the verdicts file');
-  ok(rec.answers.length === 2 && rec.answers[0].id === 'q1' && rec.answers[1].choice === 'both', 'gate record keeps question answers in order');
+  // Verify per-lens craft_exemptions suppress timestamp on f0-08-triage!
+  tool('capture.mjs', 'frames', 'stages/F0/f0-08-triage');
+  const exDom = R('stages/F0/f0-08-triage/captures/craft-dom.json');
+  ok(exDom.exemptions.includes('no_history_on_work_surface') && !exDom.act.some((f) => f.check === 'timestamp'), 'craft_exemptions suppresses conflicting standing rule for f0-08-triage');
 
-  // ---------------------------------------------------------------- F1
-  section('F1: storyboards and contact sheets');
-  const F1 = ['f0-01-document', 'f0-03-table'];
-  for (const id of F1) {
-    const frames = [1, 2].flatMap((s) => ['desktop', 'phone'].map((vp, k) => `<section data-frame="${id}-s0${s}-${k + 1}" data-viewport="${vp}" data-caption="S${s} ${vp}" style="width:${vp === 'phone' ? 390 : 1440}px;height:${vp === 'phone' ? 844 : 900}px"><button>Book</button></section>`));
-    frames.push(`<section data-frame="${id}-overview" data-viewport="desktop" data-caption="Overview" style="width:1440px;height:900px">x</section>`);
-    frames.push(`<section data-frame="${id}-edge-empty" data-viewport="desktop" data-caption="No rooms free" style="width:1440px;height:900px">x</section>`);
-    W(`stages/F1/${id}/storyboard.html`, `<body style="margin:0">${frames.join('')}</body>`);
-    W(`stages/F1/${id}/meta.json`, { id, name: id, one_liner: 'x', key_frames: [`${id}-s01-1`] });
-    W(`stages/F1/${id}/builder.json`, { stage: 'F1', family: id.includes('01') ? 'claude' : 'gemini' });
-    tool('capture.mjs', 'frames', `stages/F1/${id}`);
-  }
-  council('stages/F1/council', 'F1', F1);
-  const s1 = R('stages/F1/council/council.json').seats[0].seat;
-  const sheets = readdirSync(join(LAB, 'stages/F1/council/packs', s1, 'A'));
-  ok(['s01.png', 's02.png', 'edges.png', 'screens.png'].every((f) => sheets.includes(f)), `pack makes scenario, edge and other-screen sheets (${sheets.join(', ')})`);
-  const caps = R(`stages/F1/council/packs/${s1}/captions.json`);
-  ok(Object.values(caps).some((c) => c.startsWith('Other screens')) && !Object.values(caps).some((c) => /NaN/.test(c)), 'contact sheet captions name other screens, never "Scenario NaN"');
-  tool('pack.mjs', 'F1', 'stages/F1/council-s1', ...F1.map((id) => `stages/F1/${id}`), '--scenarios', '1');
-  const filtered = readdirSync(join(LAB, 'stages/F1/council-s1/packs', s1, 'A'));
-  ok(filtered.includes('s01.png') && !filtered.includes('s02.png') && filtered.includes('screens.png'), '--scenarios keeps edge and other-screen sheets');
+  // Fix f0-02-canvas and run pipeline + mock Jev craft check
+  W('stages/F0/f0-02-canvas/frames/f0-02-canvas-desktop.html', '<!doctype html><html data-frame="f0-02-canvas-desktop" data-viewport="desktop" data-caption="Desktop"><body style="margin:0;padding:24px;font:16px system-ui"><main data-main><h1>Canvas</h1><button>Book</button></main></body></html>');
+  tool('pipeline.mjs', 'post-build', 'F0', '--mock');
+  ok(R('stages/F0/f0-02-canvas/captures/qa.json').length === 0 && R('stages/F0/f0-02-canvas/captures/craft-dom.json').act.length === 0, 'fixed direction passes qa.json and craft-dom.json cleanly');
 
-  // ---------------------------------------------------------------- F2
-  section('F2: prototypes, walks, gate with prototypes');
-  const F2 = ['f0-01-document', 'f0-03-table'];
-  for (const id of F2) {
-    W(`stages/F2/${id}/app/index.html`, `<!doctype html><link rel="stylesheet" href="app.css"><body><div id="app"></div><script src="app.js"></script></body>`);
-    W(`stages/F2/${id}/app/app.css`, 'body{font:16px system-ui}');
-    W(`stages/F2/${id}/app/app.js`, `const r=()=>{document.getElementById('app').innerHTML='<h1>'+(location.hash||'#home')+'</h1><button>Book</button>'};addEventListener('hashchange',r);r();`);
-    W(`stages/F2/${id}/states.json`, [
-      { id: `${id}-s01-1`, hash: '#home', viewport: 'desktop', caption: 'Home' },
-      { id: `${id}-s01-2`, hash: '#book', viewport: 'phone', caption: 'Book' },
-      { id: `${id}-edge-empty`, hash: '#empty', viewport: 'desktop', caption: 'Empty' },
-    ]);
-    W(`stages/F2/${id}/meta.json`, { id, name: id, one_liner: 'x', key_states: [`${id}-s01-1`] });
-    W(`stages/F2/${id}/builder.json`, { stage: 'F2', family: 'claude' });
-    tool('capture.mjs', 'states', `stages/F2/${id}`);
-    for (const [s, vp, met] of [[1, 'desktop', true], [2, 'phone', false]]) W(`stages/F2/${id}/walks/s0${s}-${vp}.json`, { scenario: s, viewport: vp, met_success_condition: met, actions: 4, dead_ends: met ? [] : ['no cancel'], confusions: [] });
-    tool('walks-summary.mjs', `stages/F2/${id}`);
-  }
-  ok(R('stages/F2/f0-01-document/captures/manifest.json').length === 3, 'capture states writes one image per state');
-  ok(R('stages/F2/f0-01-document/walks/summary.json').met === 1 && R('stages/F2/f0-01-document/walks/summary.json').dead_clicks === 0, 'walks-summary counts met scenarios and dead clicks');
-  // Live walker.mjs test: dead clicks report "Nothing on screen changed.", warn at 3, and feed walks-summary dead_clicks.
-  {
-    const wSess = 'f0-01-document-s01-desktop';
-    const wUrl = `file://${join(LAB, 'stages/F2/f0-01-document/app/index.html')}#home`;
-    try {
-      tool('walker.mjs', 'start', wSess, wUrl, 'desktop', 'stages/F2/f0-01-document/walks/shots/smoke');
-      const c1 = tool('walker.mjs', wSess, 'click', '1').stdout;
-      tool('walker.mjs', wSess, 'click', '1');
-      const c3 = tool('walker.mjs', wSess, 'click', '1').stdout;
-      tool('walker.mjs', wSess, 'stop');
-      const wLog = readFileSync(join(LAB, `stages/tmp/walker/${wSess}.log.jsonl`), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-      ok(/Nothing on screen changed/.test(c1) && /3 actions in a row changed nothing/.test(c3) && wLog.filter((e) => e.changed === false).length === 3, 'walker detects dead clicks on try 1, warns after 3 unchanged actions, and logs changed:false');
-      tool('walks-summary.mjs', 'stages/F2/f0-01-document');
-      const ws = R('stages/F2/f0-01-document/walks/summary.json');
-      ok(ws.dead_clicks === 3 && ws.walks.find((w) => w.scenario === 1 && w.viewport === 'desktop').dead_clicks === 3 && /Dead clicks/.test(ws.markdown), 'walks-summary aggregates dead_clicks from walker session logs');
-    } finally {
-      run(process.execPath, ['tools/walker.mjs', wSess, 'stop'], { allowFail: true });
-    }
-  }
-  council('stages/F2/council', 'F2', F2);
-  ok(readdirSync(join(LAB, 'stages/F2/council/packs', R('stages/F2/council/council.json').seats[0].seat, 'A')).includes('walks.md'), 'F2 packs include walks.md');
-  fakeRound('stages/F2/council', 'round2');
-  tool('score.mjs', 'stages/F2/council', '--round', 'round2');
-  W('stages/F2/f0-01-document/artifact.json', { url: 'https://claude.ai/artifact/example' });
-  tool('gate.mjs', 'build', 'gate-3', 'stages/F2/council', '--keep', '1');
-  const gate3 = R('board/gates/gate-3/gate.json');
-  const item = gate3.items.find((i) => i.id === 'f0-01-document');
-  ok(item.prototype === 'stages/F2/f0-01-document/app/index.html' && has(item.prototype), 'gate items point at the prototype where it was built');
-  ok(item.prototype_starts.length === 3 && item.artifact_url === 'https://claude.ai/artifact/example', 'gate items list start states and the page link');
-  ok(item.frames.length === 3 && item.frames.some((f) => f.group.startsWith('Scenario 1: Book a room')), 'gate frames are grouped with scenario titles');
-  ok(R('board/gates/gate-1/gate.json').status === 'closed', 'earlier gates stay on the board, closed');
-
-  // ---------------------------------------------------------------- parts, hero scenarios, taste
-  section('Gate parts, hero scenarios, taste check and taste library');
-  const labJson = R('lab.json');
-  W('lab.json', { ...labJson, owner_scenarios: [1] });
-  tool('rubrics.mjs');
-  fakeRound('stages/F1/council', 'round2');
-  tool('score.mjs', 'stages/F1/council', '--round', 'round2');
-  W('stages/F1/council/chair.json', {
-    recommended_keep: ['f0-01-document'],
-    per_direction: { 'f0-01-document': { summary: 's', strengths: ['a'], top_problems: ['tight header'], defects: ['totals do not add up'],
-      parts: [{ id: 'p1', name: 'Headline sentence', what: 'the answer first', where: 'f0-01-document-s01-1' }, { id: 'p2', name: 'Change list', what: 'inline diff', where: 'f0-01-document-s02-1' }] } },
-    questions: [{ question: 'Sentence or no sentence?', directions: ['f0-01-document'] }, 'Phone authoring?'],
+  // Pack, binary audit & synthesis (NO scores!)
+  tool('pack.mjs', 'F0', 'stages/F0/review', 'stages/F0/f0-01-document', 'stages/F0/f0-02-canvas', 'stages/F0/f0-08-triage');
+  tool('jobs.mjs', 'audit', 'F0', 'stages/F0/review');
+  tool('jobs.mjs', 'synthesize', 'stages/F0/review', '--keep', '2');
+  W('stages/F0/review/audits/f0-01-document.json', { direction: 'f0-01-document', stage: 'F0', pass: true, gaps: [] });
+  W('stages/F0/review/audits/f0-02-canvas.json', { direction: 'f0-02-canvas', stage: 'F0', pass: false, gaps: [{ rule: 'spec 1.3', what: 'Missing no-access state', severity: 'med', kind: 'defect' }] });
+  W('stages/F0/review/synthesis.md', '# F0 Synthesis\nTwo distinct backbones.');
+  W('stages/F0/review/synthesis.json', {
+    stage: 'F0',
+    order: ['f0-01-document', 'f0-02-canvas', 'f0-08-triage'],
+    clusters: [{ name: 'Direct workspace', directions: ['f0-01-document', 'f0-02-canvas'], tradeoff: 'Structure vs freedom' }],
+    standouts: ['f0-01-document', 'f0-02-canvas'],
+    open_axes: [{ id: 'booking-confirm', label: 'Booking flow', question: 'One-click vs confirm sheet?', options: ['One-click', 'Inline confirm', 'Drawer'] }],
+    per_direction: {
+      'f0-01-document': { dir: 'stages/F0/f0-01-document', cluster: 'Direct workspace', bet: 'Inline live schedule doc', tradeoff: 'Less spatial overview', summary: 'Clean live doc', parts: [{ id: 'p1', name: 'Quick book bar', what: 'One-line book control', where: 'f0-01-document-desktop' }] },
+      'f0-02-canvas': { dir: 'stages/F0/f0-02-canvas', cluster: 'Direct workspace', bet: 'Floorplan spatial board', tradeoff: 'Needs phone adaptation', summary: 'Spatial floorplan', parts: [] },
+      'f0-08-triage': { dir: 'stages/F0/f0-08-triage', cluster: 'Queue', bet: 'Exception triage queue', tradeoff: 'Less browsing', summary: 'Queue-driven', parts: [] },
+    },
+    questions: [{ id: 'Q1', question: 'One-click book or confirm sheet?', directions: ['f0-01-document'] }],
   });
-  W('stages/F1/f0-01-document/meta.json', { id: 'f0-01-document', name: 'Document', one_liner: 'x', key_frames: ['f0-01-document-s01-1'], assumes: [{ part: 'question to chart', needs: 'AI that reads intent' }] });
-  W('stages/F1/f0-01-document/taste-check.json', { violations: [{ rule: 'no inline change list', where: ['f0-01-document-s02-1'], what: 'x', fix: 'y', needs_owner: false }, { rule: 'a', what: 'conflict', needs_owner: true }], respected: [] });
-  tool('gate.mjs', 'build', 'gate-2', 'stages/F1/council', '--keep', '1');
-  const gate2 = R('board/gates/gate-2/gate.json');
-  const doc2 = gate2.items.find((i) => i.id === 'f0-01-document');
-  ok(gate2.hero_scenarios?.join() === 's01' && doc2.images.some((im) => im.hero === false && /Scenario 2/.test(im.caption)) && doc2.images.some((im) => im.hero === true && /Scenario 1/.test(im.caption)), 'gate build marks hero scenarios and folds the rest');
-  ok(doc2.parts.length === 2 && doc2.parts[0].frame === 'f0-01-document-s01-1' && has(doc2.parts[0].src) && doc2.parts[1].frame === 'f0-01-document-s02-1', 'gate parts point at their frames');
-  ok(doc2.defects.length === 1 && doc2.top_problems.join() === 'tight header' && doc2.assumes.length === 1, 'gate items carry defects apart from design problems, and assumptions');
-  ok(doc2.taste_check?.found === 2 && doc2.taste_check.open.length === 1 && !doc2.taste_check.fixed, 'gate items carry the taste check result');
-  ok(typeof gate2.questions[0] === 'object' && gate2.questions[0].directions[0] === 'f0-01-document' && gate2.questions[1].question === 'Phone authoring?', 'questions can name their directions and normalize plain strings');
-  W('stages/gates/gate-2.feedback.json', { format: 1, gate: 'gate-2', submitted: true, notes: [
-    { id: 'n1', about: { direction: 'f0-01-document', frame: 'f0-01-document-s01-1', part: 'p1' }, text: 'love it' },
-    { id: 'n2', about: { direction: 'f0-01-document', frame: 'f0-01-document-s02-1', part: 'p2', region: { x: 0.1, y: 0.1, w: 0.3, h: 0.2 } }, kind: 'remove', text: '' },
-  ] });
-  W('stages/gates/gate-2.verdicts.json', { 'f0-01-document': 'keep', 'f0-01-document::p1': 'keep', 'f0-01-document::p2': 'drop' });
-  tool('gate.mjs', 'record', 'gate-2');
-  const rec2 = R('stages/gates/gate-2.json');
-  ok(rec2.kept.length === 1 && rec2.scrapped.length === 1 && rec2.scrapped[0].by_default && rec2.parts.length === 2 && rec2.parts[1].verdict === 'drop' && rec2.parts[1].note === '[remove]', 'gate record keeps part verdicts apart from direction verdicts, and scraps an unrecommended direction with no words');
-  env.DESIGN_LAB_TASTE = join(ROOT, 'taste-library');
-  tool('taste.mjs', 'record', 'gate-2');
-  const ex = R('taste/exemplars.json');
-  ok(ex.some((e) => e.part === 'Headline sentence' && e.verdict === 'kept' && has(e.image)) && ex.some((e) => e.part === 'Change list' && e.verdict === 'dropped'), 'taste record keeps part verdicts as exemplars with images');
-  ok(ex.some((e) => !e.part && e.direction === 'f0-01-document' && e.verdict === 'kept' && has(e.image)) && /Headline sentence/.test(readFileSync(join(LAB, 'taste/README.md'), 'utf8')), 'taste record keeps direction verdicts and writes taste/README.md');
-  const noGate = run(process.execPath, ['tools/taste.mjs', 'record', 'gate-9'], { allowFail: true });
-  ok(noGate.status !== 0, 'taste record refuses a gate with no board data');
-  tool('taste.mjs', 'export');
-  const libDir = join(ROOT, 'taste-library', 'smoke-lab');
-  ok(existsSync(join(libDir, 'exemplars.json')) && JSON.parse(readFileSync(join(libDir, 'picks.json'), 'utf8')).length === 4 && readdirSync(join(libDir, 'img')).length >= 4, 'taste export writes exemplars, calibration picks and images to the library');
-  // A second lab picks up the first lab's taste, and calibrates from it on the quick track.
-  const LAB2 = join(ROOT, 'lab2');
-  spawnSync(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB2, '--name', 'Second Lab', '--no-git'], { env, encoding: 'utf8' });
-  const lab2 = (...a) => spawnSync(process.execPath, a, { cwd: LAB2, env, encoding: 'utf8' });
-  const cfg2 = JSON.parse(readFileSync(join(LAB2, 'lab.json'), 'utf8'));
-  writeFileSync(join(LAB2, 'lab.json'), JSON.stringify({ ...cfg2, track: 'quick', families: { claude: true } }, null, 2));
-  const imp = lab2('tools/taste.mjs', 'import');
-  ok(/1 lab\(s\).*4 calibration picks/.test(imp.stdout) && existsSync(join(LAB2, 'taste/library/smoke-lab/img')), 'taste import copies other labs\' exemplars and picks', imp.stderr);
-  const cal = lab2('tools/taste.mjs', 'calibration');
-  const cal2 = existsSync(join(LAB2, 'stages/gates/calibration.json')) ? JSON.parse(readFileSync(join(LAB2, 'stages/gates/calibration.json'), 'utf8')) : {};
-  ok(cal.status === 0 && cal2.picks?.length === 4 && readdirSync(join(LAB2, 'calibration/pack')).length === 9, 'taste calibration records the owner\'s earlier picks and a judge pack', cal.stderr);
-  lab2('tools/jobs.mjs', 'generate-F0');
-  ok(JSON.parse(readFileSync(join(LAB2, 'stages/runs/generate-F0.claude-1.json'), 'utf8')).count === 4, 'the quick track runs 4 lenses, one of each kind first');
-  const check2 = JSON.parse(lab2('tools/check.mjs', '--json').stdout);
-  ok(check2.track === 'quick' && check2.skipped.includes('F1 council') && check2.skipped.includes('noise floor') && !check2.progress.some((p) => p.id === 'gate 2'), 'check.mjs follows the quick track and skips F1 and the noise council');
-  // Taste check jobs: one check per direction; a fix only where the check found something to fix.
-  tool('jobs.mjs', 'taste-check', 'F1');
-  const tcRuns = [...(has('stages/runs/taste-check-F1.families.json') ? R('stages/runs/taste-check-F1.families.json') : []), ...(has('stages/runs/taste-check-F1.claude-1.json') ? R('stages/runs/taste-check-F1.claude-1.json').tasks : [])];
-  ok(tcRuns.length === 2, `taste-check makes one job per direction (${tcRuns.length})`);
-  tool('jobs.mjs', 'taste-fix', 'F1');
-  const fixRun = R('stages/runs/taste-fix-F1.claude-1.json');
-  ok(fixRun.count === 1 && fixRun.tasks[0].values.DIRECTION_ID === 'f0-01-document', 'taste-fix runs only where the check found violations');
-  W('lab.json', labJson);
-  tool('rubrics.mjs');
+  tool('gate.mjs', 'build', 'gate-1', 'stages/F0/review', '--keep', '2');
+  const g1Data = R('board/gates/gate-1/gate.json');
+  ok(g1Data.items.length === 3 && g1Data.items[0].bet === 'Inline live schedule doc' && g1Data.items[0].scores === undefined && g1Data.noise_floor === undefined && g1Data.open_axes.length === 1, 'gate-1 carries cluster/bet/tradeoff/open_axes with zero numeric scores or noise floor');
+  ok(g1Data.questions?.[0]?.id === 'q1', 'gate.mjs sanitizes uppercase synthesis question IDs (Q1 -> q1)');
+  W('stages/gates/gate-1.feedback.json', { format: 1, gate: 'gate-1', submitted: true, notes: [{ id: 'n1', about: { direction: 'f0-01-document' }, text: 'Keep this backbone' }, { id: 'n2', about: { direction: 'f0-02-canvas' }, text: 'Also keep canvas to compare' }, { id: 'a1', about: { question: 'q1' }, choice: 'both', text: 'Try both as a variation axis' }], picks: [] });
+  W('stages/gates/gate-1.verdicts.json', { 'f0-01-document': 'keep', 'f0-02-canvas': 'keep', 'f0-08-triage': 'scrap' });
+  tool('triage.mjs', 'gate-1', '--mock');
+  ok(has('stages/gates/gate-1.triage.json') && has('stages/gates/gate-1.triage.md'), 'advisory triage.mjs runs cleanly in mock mode');
+  tool('gate.mjs', 'record', 'gate-1');
+  W('stages/gates/gate-1.axes.json', g1Data.open_axes);
 
-  // ---------------------------------------------------------------- Tier 1 decisions (offline --mock)
-  section('Tier 1 decisions (offline mock): decide, screen-gate, triage, taste screen');
-  {
-    const stOff = JSON.parse(tool('decide.mjs', 'status', '--json').stdout);
-    ok(stOff.enabled === false && stOff.mode === 'shadow', 'decide.mjs status reports disabled shadow defaults');
-    const dt = JSON.parse(tool('decide.mjs', 'test', '--mock', '--json').stdout);
-    ok(dt.mock === true && dt.answers?.has_clutter?.type === 'noul' && dt.answers?.verdict?.choice && typeof dt.answers.verdict.margin === 'number', 'decide.mjs test --mock returns normalized answers');
-    const sgOff = tool('screen-gate.mjs', 'stages/F2/f0-01-document').stdout;
-    ok(/disabled|skipped/i.test(sgOff) && !has('stages/F2/f0-01-document/screen-gate.json'), 'screen-gate.mjs skips cleanly when decisions are disabled');
-    tool('screen-gate.mjs', 'stages/F2/f0-01-document', '--mock', '--box');
-    const sg = R('stages/F2/f0-01-document/screen-gate.json');
-    ok(sg.mode === 'shadow' && sg.screens?.length === 3 && has('stages/F2/f0-01-document/screen-gate.md') && sg.routing, 'screen-gate --mock --box writes screen-gate.json and screen-gate.md');
-    W('stages/F2/f0-01-document/interrogate/merged.json', { direction: 'f0-01-document', findings: [{ id: 'm1', status: 'reproduced', severity: 'high', rule: 'spec 1.1', viewport: 'desktop', steps: ['open #home'], saw: 'broken', should: 'work' }], dismissed: [] });
-    tool('screen-gate.mjs', 'compare', 'stages/F2/f0-01-document');
-    ok(has('stages/F2/f0-01-document/screen-gate-compare.json'), 'screen-gate compare calibrates against interrogate/merged.json and walks');
-    // Advisory triage: writes triage.json/.md and never touches verdicts.json.
-    const prevVerdicts = readFileSync(join(LAB, 'stages/gates/gate-2.verdicts.json'), 'utf8');
-    tool('triage.mjs', 'gate-2', '--mock');
-    const tri = R('stages/gates/gate-2.triage.json');
-    ok(tri.advisory === true && tri.notes?.length >= 1 && has('stages/gates/gate-2.triage.md') && readFileSync(join(LAB, 'stages/gates/gate-2.verdicts.json'), 'utf8') === prevVerdicts, 'triage.mjs writes advisory D31 levels/verdicts without overwriting verdicts.json');
-    // Full-frame visual taste pre-screen (both stage-level and direct direction dir).
-    tool('taste.mjs', 'screen', 'F1', '--mock');
-    const ts = R('stages/F1/f0-01-document/taste-screen.json');
-    ok(ts.frames?.length === 6 && ts.advisory === true, 'taste.mjs screen --mock scans 100% of captured frames');
-    tool('taste.mjs', 'screen', 'stages/F1/f0-01-document', '--mock');
-    const tsDir = R('stages/F1/f0-01-document/taste-screen.json');
-    ok(tsDir.direction === 'f0-01-document' && tsDir.frames?.length === 6, 'taste.mjs screen <dir> --mock works on a single direction directory (e.g. F3 r<N>)');
-    // check.mjs warns (non-blocking) when decisions.enabled is true, and clears once decide.mjs status writes status.json (no secrets).
-    const decCfg = R('lab.json');
-    W('lab.json', { ...decCfg, decisions: { ...(decCfg.decisions ?? {}), enabled: true, mode: 'shadow' } });
-    const decCheck = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { allowFail: true }).stdout);
-    ok(decCheck.setup.some((x) => x.warning && /decisions/i.test(x.what)), 'check.mjs surfaces non-blocking advisory status when decisions are enabled');
-    const stJson = R('stages/decisions/status.json');
-    ok(has('stages/decisions/status.json') && !JSON.stringify(stJson).includes('token_value') && 'auth' in stJson, 'decide.mjs status writes stages/decisions/status.json with sources only');
-    W('lab.json', decCfg);
+  // Verify Phase 2a deep decision scout is NOT prematurely marked done by Phase 0b paradigm scout!
+  const afterG1Check = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'sess-test-123' } }).stdout);
+  ok(afterG1Check.next.step === 'deep decision scout', `check.mjs requires Phase 2a deep scout after gate-1 (${afterG1Check.next.step})`);
+  for (const area of ['finding', 'booking']) {
+    W(`references/${area}/INDEX.md`, `# ${area}\nMode: deep\n\n| File | Product | Viewport | Shows | Why | Source | How I know |\n|---|---|---|---|---|---|---|\n| \`acme-01.png\` | Acme | desktop | List | Fast | https://example.com | measured |\n\n## Synthesis\n\n### Conventions\n- Keep free rooms visible.\n`);
   }
 
-  // ---------------------------------------------------------------- standalone HTML frames + in-gate variations
-  section('Standalone HTML frames & in-gate variation slots');
-  {
-    // Standalone F0 sketch HTML + F1 standalone frame with declarative variation slots (including a bad-contrast variant caught by QA).
-    const stDir = 'stages/F0/f0-standalone';
-    W(`${stDir}/styles.css`, '*{box-sizing:border-box}html,body{margin:0;font:16px system-ui}[hidden]{display:none!important}header{padding:12px 16px;background:#fff;border-bottom:1px solid #ddd}');
-    W(`${stDir}/frames/f0-standalone-desktop.html`, '<!doctype html><html data-frame="f0-standalone-desktop" data-viewport="desktop" data-caption="Standalone desktop"><head><link rel="stylesheet" href="../styles.css"></head><body><header><h1>Rooms</h1><button>Book</button></header></body></html>');
-    tool('capture.mjs', 'frames', stDir);
-    const stMan = R(`${stDir}/captures/manifest.json`);
-    ok(stMan.length === 1 && stMan[0].standalone === true && stMan[0].width === 1440 && stMan[0].height === 900 && stMan[0].source === `${stDir}/frames/f0-standalone-desktop.html` && has(stMan[0].file),
-      'capture frames captures standalone HTML pages at true viewport size and records standalone/source/dimensions');
-    rmSync(join(LAB, stDir), { recursive: true, force: true });
+  // ---------------------------------------------------------------- 5. Phase 2: Sculpt + Swappable Axes + Critics + In-Gate Variations
+  section('5. Phase 2: Multi-family sculpt backbones, swappable axes, critics & live variations');
+  tool('jobs.mjs', 'build-sculpt', 'gate-1');
+  ok(has('stages/runs/build-sculpt.claude-1.json') && has('stages/runs/build-sculpt.families.json'), 'build-sculpt unlocks multi-family prototype building (Claude + Codex/Gemini)');
+  // Verify jobs.mjs verify does NOT false-positive on pre-written builder.json!
+  const verSculptBefore = run(process.execPath, ['tools/jobs.mjs', 'verify', 'stages/runs/build-sculpt.claude-1.json'], { allowFail: true });
+  ok(verSculptBefore.status === 1, 'jobs.mjs verify rejects build-sculpt when only builder.json exists');
 
-    // Standalone F1 frame with declarative variation slots + per-variant QA check.
-    const f1Var = 'stages/F1/f1-var-check';
-    W(`${f1Var}/styles.css`, '*{box-sizing:border-box}html,body{margin:0;font:16px system-ui}[hidden]{display:none!important}');
-    W(`${f1Var}/frames/f1-var-check-s01-1.html`, `<!doctype html><html data-frame="f1-var-check-s01-1" data-viewport="desktop" data-caption="Step 1"><head><link rel="stylesheet" href="../styles.css"></head><body>
-      <div data-var-slot="header" data-var-slot-label="Header bar" data-var-scope="global" data-var-note="n9">
-        <div data-var-opt="original" data-var-label="Original"><header><button style="color:#111;background:#fff">Book</button></header></div>
-        <div data-var-opt="bad" data-var-label="Low contrast" hidden><header><button style="color:#f5f5f5;background:#fff">Ghost</button></header></div>
-      </div></body></html>`);
-    tool('capture.mjs', 'frames', f1Var);
-    const f1Qa = R(`${f1Var}/captures/qa.json`);
-    const f1Slots = R(`${f1Var}/captures/slots.json`);
-    ok(f1Qa.some((q) => q.slot === 'header' && q.variant === 'bad' && q.kind === 'unreadable'), 'capture frames runs Tier 0 QA on every declarative variation option and tags slot+variant', JSON.stringify(f1Qa));
-    ok(f1Slots.length === 1 && f1Slots[0].id === 'header' && f1Slots[0].scope === 'global' && f1Slots[0].from_note === 'n9' && f1Slots[0].options.every((o) => has(o.crop)),
-      'capture frames writes captures/slots.json with slot metadata and option crops');
-    rmSync(join(LAB, f1Var), { recursive: true, force: true });
-
-    // Full in-gate variations loop on live F2 gate-3 (before Submit!):
-    // 1. Owner leaves an unfulfilled [variations] mark on f0-01-document.
-    W('stages/gates/gate-3.feedback.json', {
-      format: 1, gate: 'gate-3', submitted: false, picks: [],
-      notes: [{ id: 'n1', number: 1, kind: 'variations', text: 'Try compact and split search headers', about: { direction: 'f0-01-document', scenario: 's01', state: '#home', region: { x: 0, y: 0, w: 1, h: 0.1 } } }],
-    });
-    W('stages/gates/gate-3.variations.json', { gate: 'gate-3', status: 'requested', requests: [{ id: 'n1', direction: 'f0-01-document' }] });
-    // 2. jobs.mjs variations works mid-gate (before Submit) and moves variations status to "building".
-    tool('jobs.mjs', 'variations', 'F2', 'gate-3');
-    const varRun = R('stages/runs/variations-gate-3.claude-1.json');
-    const varBrief = R('stages/gates/gate-3.variation-brief.f0-01-document.json');
-    ok(varRun.count === 1 && varRun.tasks[0].prompt_file === 'build-variations.md' && varRun.tasks[0].agent === 'builder' && varRun.tasks[0].values.COUNT === '3',
-      'jobs.mjs variations dispatches a build-variations.md builder task before final Submit');
-    ok(varBrief.requests.length === 1 && varBrief.requests[0].id === 'n1' && R('stages/gates/gate-3.variations.json').status === 'building',
-      'jobs.mjs variations writes the per-direction variation brief and marks status building');
-    // 3. Builder adds 3 new options + original to stages/F2/f0-01-document/app/ and re-captures.
-    W('stages/F2/f0-01-document/app/app.js', `
-      const OPTS = [
-        { id: 'original', label: 'Original', html: '<header data-var-slot="header"><h1>Original</h1><button>Book</button></header>' },
-        { id: 'compact', label: 'Compact row', html: '<header data-var-slot="header"><span>Compact</span><button>Book</button></header>' },
-        { id: 'split', label: 'Split search', html: '<header data-var-slot="header"><span>Split</span><input aria-label="Search"><button>Book</button></header>' },
-        { id: 'tabs', label: 'Tabbed nav', html: '<header data-var-slot="header"><nav><button>Rooms</button><button>Mine</button></nav></header>' },
-      ];
-      let active = 'original';
-      const r = () => {
-        const cur = OPTS.find((o) => o.id === active) || OPTS[0];
-        document.getElementById('app').innerHTML = cur.html + '<main><h2>' + (location.hash || '#home') + '</h2></main>';
-      };
-      window.gateSlots = () => [{ id: 'header', label: 'Header bar', scope: 'global', from_note: 'n1', active, options: OPTS.map(({ id, label }) => ({ id, label })) }];
-      window.gateSetSlot = (id, opt) => { if (id === 'header' && OPTS.some((o) => o.id === opt)) { active = opt; r(); } };
-      addEventListener('hashchange', r); r();
-    `);
-    tool('capture.mjs', 'states', 'stages/F2/f0-01-document');
-    const f2Slots = R('stages/F2/f0-01-document/captures/slots.json');
-    ok(f2Slots.length === 1 && f2Slots[0].options.length === 4 && f2Slots[0].options.every((o) => has(o.crop)) && R('stages/F2/f0-01-document/captures/qa.json').length === 0,
-      'capture states discovers window.gateSlots(), captures all 4 option crops, and clears per-variant QA');
-    // 4. gate.mjs refresh updates gate-3 in place without closing it.
-    tool('gate.mjs', 'refresh', 'gate-3');
-    const g3Ref = R('board/gates/gate-3/gate.json');
-    const g3Doc = g3Ref.items.find((i) => i.id === 'f0-01-document');
-    ok(g3Ref.revision === 2 && g3Ref.fulfilled_notes?.includes('n1') && g3Doc.slots?.length === 1 && R('stages/gates/gate-3.variations.json').status === 'ready',
-      'gate.mjs refresh bumps revision, attaches slots, marks n1 fulfilled, and sets variations status ready');
-    // 5. Owner leaves variant-anchored notes and submits; gate.mjs record + taste.mjs record capture controlled exemplars.
-    W('stages/gates/gate-3.feedback.json', {
-      format: 1, gate: 'gate-3', submitted: true, picks: [],
-      variants: { 'f0-01-document': { header: 'split' } },
-      notes: [
-        { id: 'n1', number: 1, kind: 'variations', text: 'Try compact and split search headers', about: { direction: 'f0-01-document', scenario: 's01', state: '#home', region: { x: 0, y: 0, w: 1, h: 0.1 } } },
-        { id: 'n2', number: 2, text: 'Split search feels clearest; bring compact height from option 2', about: { direction: 'f0-01-document', scenario: 's01', state: '#home', slot: 'header', slot_label: 'Header bar', variant: 'split', variant_label: 'Split search', variant_index: 3, variant_total: 4, region: { x: 0, y: 0, w: 1, h: 0.1 } } },
-      ],
-    });
-    W('stages/gates/gate-3.verdicts.json', { 'f0-01-document': 'keep', 'f0-01-document::slot:header': 'split' });
-    tool('gate.mjs', 'record', 'gate-3');
-    const g3Rec = R('stages/gates/gate-3.json');
-    ok(g3Rec.variation_requests?.length === 1 && g3Rec.variation_requests[0].fulfilled === true && g3Rec.slot_notes?.length === 1 && g3Rec.slot_notes[0].variant === 'split' && g3Rec.active_variants?.['f0-01-document']?.header === 'split',
-      'gate.mjs record surfaces fulfilled variation_requests, slot_notes, and passive active_variants');
-    tool('taste.mjs', 'record', 'gate-3');
-    const ex3 = R('taste/exemplars.json').filter((e) => e.gate === 'gate-3' && /Header bar/.test(e.part ?? ''));
-    ok(ex3.length === 4 && ex3.find((e) => e.verdict === 'picked')?.caption === 'Split search' && ex3.filter((e) => e.verdict === 'passed').length === 3 && ex3.every((e) => has(e.image)),
-      'taste.mjs record saves controlled picked/passed exemplars with slot crops from inferred slot verdicts');
-  }
-
-  // ---------------------------------------------------------------- jobs
-  section('jobs.mjs: every task');
-  W('stages/gates/gate-3.json', { gate: 'gate-3', submitted: true, note: '', kept: [], nudged: F2.map((id) => ({ id, note: '' })), scrapped: [], picks: [], answers: [] });
-  W('stages/gates/gate-3.mixes.json', [{ id: 'mix-01-document', base: 'f0-01-document', thesis: 't', stance: 'confirm big rooms' }]);
-  W('stages/gates/gate-1.grafts.json', { 'f0-01-document': [{ from: 'f0-02-canvas', part: 'map', where: 'S1' }] });
-  W('stages/F2/f0-03-table/interrogate/merged.json', { direction: 'f0-03-table', findings: [{ id: 'm1', status: 'reproduced', severity: 'med', rule: 'spec 1.2', viewport: 'desktop', steps: ['open #home'], saw: 'x', should: 'y' }], dismissed: [] });
-  const cases = [
-    ['scout', []], ['calibrate', []], ['generate-F0', []],
-    ['judge', ['stages/F0/council']], ['deliberate', ['stages/F0/council']], ['chair', ['stages/F0/council', '--keep', '2']],
-    ['subtract', ['F0', 'gate-1']], ['build', ['F1', 'gate-1']],
-    ['walks', ['F2']], ['walks', ['F2', '--viewports', 'phone', '--scenarios', '1,3']],
-    ['interrogate', ['F2']], ['reproduce', ['F2']], ['fix-defects', ['F2']], ['graft', ['F2', 'gate-1', '--from', 'F0']],
-    ['combine', ['F2', 'F2-mix', 'gate-3']], ['matrix', ['F2', 'stages/F2/council']], ['best-of', ['F2', 'stages/F2/council', '--base', 'f0-01-document']],
-    ['port', ['f0-01-document', '--from', 'F2']], ['polish', ['f0-01-document', '--round', '1', '--council', 'stages/F2/council']],
-    ['variations', ['F2', 'gate-3', '--force']],
-    ['handoff', ['f0-01-document', '--from', 'F2']],
-    ['judge', ['stages/F0/council', '--family', 'codex']], ['judge', ['stages/F0/council', '--family', 'gemini']],
-  ];
-  const prompts = new Set(readdirSync(join(LAB, 'prompts')));
-  for (const [task, args] of cases) {
-    readdirSync(join(LAB, 'stages/runs')).forEach((f) => rmSync(join(LAB, 'stages/runs', f)));
-    const out = tool('jobs.mjs', task, ...args).stdout;
-    const files = readdirSync(join(LAB, 'stages/runs'));
-    const claude = files.filter((f) => f.includes('.claude-')).map((f) => R(`stages/runs/${f}`));
-    const cli = files.filter((f) => f.endsWith('.families.json')).flatMap((f) => R(`stages/runs/${f}`));
-    const used = [...claude.flatMap((c) => c.tasks.map((t) => t.prompt_file)), ...cli.map((j) => j.prompt.match(/prompts\/(\S+\.md)/)[1])];
-    const missing = [...new Set(used)].filter((p) => !prompts.has(p));
-    const countsOk = claude.every((c) => c.count === c.tasks.length && c.tasks.length <= 10);
-    const forced = args.includes('--family') ? args[args.indexOf('--family') + 1] : null;
-    const forcedOk = !forced || (cli.length > 0 && cli.every((j) => j.family === forced) && !claude.length);
-    ok(claude.length + cli.length > 0 && countsOk && forcedOk && !missing.length, `jobs ${task} ${args.join(' ')}: ${out.split('\n')[0]}`, missing.length ? `missing prompts: ${missing.join(', ')}` : '');
-  }
-  {
-    // Every Claude task from a prompt with a role runs as that plugin agent type.
-    readdirSync(join(LAB, 'stages/runs')).forEach((f) => rmSync(join(LAB, 'stages/runs', f)));
-    const all = [];
-    for (const [task, args] of cases) {
-      tool('jobs.mjs', task, ...args);
-      for (const f of readdirSync(join(LAB, 'stages/runs')).filter((f) => f.includes('.claude-'))) all.push(R(`stages/runs/${f}`));
-    }
-    const roles = { 'judge.md': 'judge', 'chair.md': 'judge', 'deliberate.md': 'judge', 'calibrate.md': 'judge', 'walker.md': 'walker', 'interrogate.md': 'walker', 'reproduce.md': 'walker', 'generate-F0.md': 'builder', 'build-F1.md': 'builder', 'build-F2.md': 'builder', 'build-F3.md': 'builder', 'build-variations.md': 'builder', 'polish-F3.md': 'builder', 'build-best-of.md': 'builder', 'fix-defects.md': 'builder', 'handoff.md': 'builder' };
-    const tasks = all.flatMap((r) => r.tasks);
-    const wrong = tasks.filter((t) => roles[t.prompt_file] && t.agent !== roles[t.prompt_file]).map((t) => `${t.prompt_file}→${t.agent}`);
-    ok(all.every((r) => r.agent_prefix === 'design-lab') && !wrong.length && tasks.filter((t) => t.prompt_file === 'scout.md').every((t) => !t.agent),
-      'Claude run files name the plugin agent type for judges, walkers and builders', wrong.join(', '));
-  }
-  const jobsOf = (task, ...args) => {
-    readdirSync(join(LAB, 'stages/runs')).forEach((f) => rmSync(join(LAB, 'stages/runs', f)));
-    tool('jobs.mjs', task, ...args);
-    const files = readdirSync(join(LAB, 'stages/runs'));
-    return {
-      claude: files.filter((f) => f.includes('.claude-')).flatMap((f) => R(`stages/runs/${f}`).tasks),
-      cli: files.filter((f) => f.endsWith('.families.json')).flatMap((f) => R(`stages/runs/${f}`)),
-    };
+  const makeProto = (stage, id, withProfiles = false, withSlots = true) => {
+    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+      body{margin:0;padding:24px;font:15px system-ui;background:#fff;color:#111}
+      @media(prefers-color-scheme:dark){body{background:#121316;color:#f3f4f6}}
+      button{padding:8px 14px;border:1px solid #333;background:#fff;color:#111;cursor:pointer;height:36px}
+      @media(prefers-color-scheme:dark){button{background:#1f232b;color:#f3f4f6;border-color:#555}}
+      .row{display:flex;gap:8px;align-items:center}
+    </style></head><body>
+      <header data-var-slot="booking-confirm" data-var-slot-label="Booking flow" data-var-scope="global" class="row">
+        <strong id="mode-lbl">One-click</strong>
+        <button id="book-btn">Book Fjord</button>
+      </header>
+      <main data-main>
+        <h1 id="title">Rooms</h1>
+        <div id="status">Ready</div>
+        <div id="list"></div>
+      </main>
+      <script>
+        const PROFILES = {
+          typical: [{ name: 'Fjord', cap: 6 }],
+          empty: [],
+          stress: Array.from({ length: 12 }, (_, i) => ({ name: 'Room ' + (i + 1) + ' North', cap: 4 + i }))
+        };
+        let activeProfile = 'typical';
+        const ACTIVE_SLOTS = { 'booking-confirm': 'one-click' };
+        function render() {
+          const h = location.hash || '#s01-start';
+          document.getElementById('title').textContent = h.includes('s02') ? 'Move booking' : 'Book a room';
+          document.getElementById('mode-lbl').textContent = ACTIVE_SLOTS['booking-confirm'] === 'drawer' ? 'Confirm drawer' : 'One-click';
+          const items = PROFILES[activeProfile] || [];
+          document.getElementById('list').innerHTML = items.length
+            ? items.map((r) => '<div>' + r.name + ' (' + r.cap + ')</div>').join('')
+            : '<p>No rooms available</p>';
+        }
+        document.getElementById('book-btn').addEventListener('click', () => {
+          document.getElementById('status').textContent = 'Confirmed: Fjord';
+        });
+        window.addEventListener('hashchange', render);
+        window.gateScreen = () => (location.hash || '#s01-start') + ';profile=' + activeProfile;
+        window.gateApplyScreen = (s) => { const m = String(s).match(/profile=(\\w+)/); if (m) activeProfile = m[1]; render(); };
+        ${withSlots ? `
+        window.gateSlots = () => [{
+          id: 'booking-confirm', label: 'Booking flow', scope: 'global', active: ACTIVE_SLOTS['booking-confirm'],
+          options: [{ id: 'one-click', label: 'One-click' }, { id: 'drawer', label: 'Confirm drawer' }]
+        }];
+        window.gateSetSlot = (sid, opt) => { ACTIVE_SLOTS[sid] = opt; render(); };` : ''}
+        ${withProfiles ? `
+        window.gateDataProfiles = () => ['typical', 'empty', 'stress'];
+        window.gateSetDataProfile = (p) => { if (PROFILES[p]) { activeProfile = p; render(); } };` : ''}
+        render();
+      </script>
+    </body></html>`;
+    W(`stages/${stage}/${id}/app/index.html`, html);
+    W(`stages/${stage}/${id}/meta.json`, { id, name: id, family: 'claude', one_liner: `${id} proto`, key_states: [`${id}-s01-start-desktop`], concept_count: 3, assumes: [] });
+    W(`stages/${stage}/${id}/states.json`, [
+      { id: `${id}-s01-start-desktop`, hash: '#s01-start', viewport: 'desktop', caption: 'Book a room' },
+      { id: `${id}-s02-start-desktop`, hash: '#s02-start', viewport: 'desktop', caption: 'Move booking' },
+    ]);
   };
-  const calDefault = jobsOf('calibrate');
-  const calSeats = jobsOf('calibrate', '--seats', 'interface-designer,ai-native');
-  const calAll = jobsOf('calibrate', '--all-seats');
-  ok(calDefault.claude.length === 6 && calAll.claude.length > calDefault.claude.length && calSeats.claude.length === 2 && calSeats.cli.length === 4,
-    `calibrate defaults to active council seats (${calDefault.claude.length} vs ${calAll.claude.length} all), and --seats filters (${calSeats.claude.length})`);
-  ok(calDefault.claude.every((t) => t.effort === 'low' && !t.schema) && calDefault.cli.every((j) => j.effort === 'low'),
-    'calibrate runs at low effort on both Claude and CLI families without duplicate schema output');
-  const gen = jobsOf('generate-F0');
-  const genCount = (f) => (f === 'claude' ? gen.claude.length : gen.cli.filter((j) => j.family === f).length);
-  ok(genCount('claude') === 6 && genCount('codex') === 5 && genCount('gemini') === 5 && gen.cli.every((j) => j.mode === 'work' && j.effort === 'medium') && gen.claude.every((t) => t.effort === 'medium'), `F0 lenses take turns across three families at medium effort (${FAMS.map(genCount).join('/')})`);
-  const f0Judge = jobsOf('judge', 'stages/F0/council');
-  const f2Judge = jobsOf('judge', 'stages/F2/council');
-  const f0Delib = jobsOf('deliberate', 'stages/F0/council');
-  const f0Chair = jobsOf('chair', 'stages/F0/council', '--keep', '2');
-  ok(f0Judge.claude.every((t) => t.effort === 'medium' && !t.schema) && f0Judge.cli.every((j) => j.effort === 'medium')
-    && f2Judge.claude.every((t) => t.effort === 'high') && f2Judge.cli.every((j) => j.effort === 'high')
-    && f0Delib.cli.every((j) => j.effort === 'medium' && /disagreed/.test(j.image_note ?? ''))
-    && f0Chair.claude.every((t) => t.effort === 'medium' && !t.schema),
-    'F0 judges/deliberation/chair run at medium effort without duplicate schema, F2 judges stay high, and deliberation scopes image re-reads');
-  const intr = jobsOf('interrogate', 'F2');
-  ok(intr.claude.every((t) => t.prompt_file === 'interrogate.md') && intr.cli.map((j) => j.family).join() === 'codex,gemini' && intr.cli.every((j) => j.mode === 'judge' && j.out.endsWith('interrogate/static.json')), 'static interrogation takes turns across the non-Claude families');
-  readdirSync(join(LAB, 'stages/runs')).forEach((f) => rmSync(join(LAB, 'stages/runs', f)));
-  tool('jobs.mjs', 'walks', 'F2');
-  const walkTasks = readdirSync(join(LAB, 'stages/runs')).flatMap((f) => R(`stages/runs/${f}`).tasks ?? []);
-  ok(walkTasks.length === 2 * 2 * 4, `walks cover every scenario at every viewport (${walkTasks.length} tasks)`);
-  // Tier 0 QA fail-fast: non-empty qa.json skips walks unless --force is passed.
-  W('stages/F2/f0-03-table/captures/qa.json', [{ id: 'f0-03-table-s01-1', kind: 'overflow', axis: 'page', by_px: 20 }]);
-  const qaSkipped = jobsOf('walks', 'F2');
-  const qaForced = jobsOf('walks', 'F2', '--force');
-  ok(qaSkipped.claude.length === 8 && qaSkipped.claude.every((t) => t.values.DIRECTION_ID === 'f0-01-document') && qaForced.claude.length === 16, 'walks skips prototypes with qa.json entries unless --force is passed');
-  W('stages/F2/f0-03-table/captures/qa.json', []);
-  // Tier 1 --funnel: reads screen-gate.json, walks hero + flagged + unscreened scenarios + audit sample.
-  W('stages/F2/f0-01-document/screen-gate.json', { mode: 'gate', routing: { s01: 'pass', s02: 'uncertain_or_split', s03: 'pass' } });
-  const fun = jobsOf('walks', 'F2', '--funnel');
-  const docFun = fun.claude.filter((t) => t.values.DIRECTION_ID === 'f0-01-document');
-  ok(docFun.length < 8 && docFun.some((t) => t.values.SCENARIO === 2) && docFun.some((t) => t.values.SCENARIO === 4), `walks --funnel trims clear-pass scenarios while keeping flagged and unscreened ones (${docFun.length} of 8)`);
-  ok(R('stages/F1/f0-01-document/builder.json').family === 'claude' && R('stages/F1/f0-03-table/builder.json').family === 'codex', 'F1 builders take turns across families');
 
-  // ---------------------------------------------------------------- family-batch on fake CLIs
-  section('family-batch: fake codex and agy CLIs');
-  council('stages/F0/council-cli', 'F0', F0.map(([id]) => id));
-  const cj = jobsOf('judge', 'stages/F0/council-cli');
-  const cliSeats = R('stages/F0/council-cli/council.json').seats.filter((x) => x.family !== 'claude');
-  ok(cj.cli.length === cliSeats.length && cj.cli.length === 4, `judge jobs go to each seat's family (${cj.cli.map((j) => j.family).join(', ')})`);
-  const fb = node('tools/family-batch.mjs', 'stages/runs/judge-F0-council-cli.families.json').stdout;
-  ok(cliSeats.every((x) => has(`stages/F0/council-cli/round1/${x.seat}.json`) && readFileSync(join(LAB, `stages/F0/council-cli/round1/${x.seat}.json.done`), 'utf8').trim() === '0'), 'every judge job writes its output and a .done of 0', fb.trim().split('\n').slice(-1)[0]);
-  const packImages = (seat) => { const w = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? w(p) : [p]; }); return w(join(LAB, 'stages/F0/council-cli/packs', seat)).filter((f) => f.endsWith('.png')).length; };
-  const codexSeat = cliSeats.find((x) => x.family === 'codex').seat;
-  const geminiSeat = cliSeats.find((x) => x.family === 'gemini').seat;
-  const ccAll = calls('codex').filter((c) => c.cwd.endsWith(`packs/${codexSeat}`));
-  const gcAll = calls('agy').filter((c) => c.prompt.includes(`packs/${geminiSeat}/`));
-  const [cc, gc] = [ccAll.at(-1), gcAll.at(-1)];
-  ok(cc && cc.argv.includes('read-only') && cc.argv.filter((a) => a === '-i').length === packImages(codexSeat) && packImages(codexSeat) > 0 && cc.argv.includes('gpt-6.2-astra'), `codex judges run read-only with every pack image attached (${packImages(codexSeat)}) and the default model`);
-  ok(gc && !gc.argv.includes('--dangerously-skip-permissions') && !gc.argv.includes('plan') && gc.argv.join(' ').includes('--model gemini-4-neon') && gc.argv.join(' ').includes('--effort medium') && gc.prompt.includes('The images for this task') && (gc.prompt.match(/\.png/g) ?? []).length === packImages(geminiSeat) && realpathSync(gc.cwd) === realpathSync(LAB), 'gemini judges run through agy from the lab without write permission, pass --effort, list the images in the prompt, and pin a Gemini model');
-  // Upgraded-lab compatibility: lab.json pinning "gemini-4-neon-high" strips the suffix when a job overrides effort, and keeps it otherwise.
-  const prevFams = R('lab.json');
-  W('lab.json', { ...prevFams, families: { ...prevFams.families, gemini: { model: 'gemini-4-neon-high' } } });
-  const compatJobs = [
-    { family: 'gemini', mode: 'judge', effort: 'low', dir: 'stages/tmp', out: 'stages/tmp/compat-low.json', prompt: 'return {}', label: 'compat low' },
-    { family: 'gemini', mode: 'judge', dir: 'stages/tmp', out: 'stages/tmp/compat-default.json', prompt: 'return {}', label: 'compat default' },
-  ];
-  W('stages/tmp/compat-jobs.json', compatJobs);
-  node('tools/family-batch.mjs', 'stages/tmp/compat-jobs.json');
-  const recentAgy = calls('agy').slice(-2);
-  const lowCall = recentAgy.find((c) => c.argv.includes('--effort'));
-  const defCall = recentAgy.find((c) => !c.argv.includes('--effort'));
-  ok(lowCall?.argv.join(' ').includes('--model gemini-4-neon --effort low') && defCall?.argv.join(' ').includes('--model gemini-4-neon-high'),
-    'upgraded labs with gemini-4-neon-high strip the effort suffix when a job overrides effort and keep it otherwise');
-  W('lab.json', prevFams);
-  const again = node('tools/family-batch.mjs', 'stages/runs/judge-F0-council-cli.families.json').stdout;
-  ok((again.match(/skipped/g) ?? []).length === 4, 'running the batch again skips finished jobs');
-  for (const fam of ['codex', 'gemini']) {
-    const d = `stages/tmp/work-${fam}`;
-    mkdirSync(join(LAB, d), { recursive: true });
-    node('tools/family-batch.mjs', '--one', fam, 'work', d, `${d}/.cli-final.md`, `Create the file ${join(LAB, d, 'ok.txt')} holding exactly the word hello. Then reply "done".`);
+  makeProto('sculpt', 'f0-01-document', false, true);
+  makeProto('sculpt', 'f0-02-canvas', false, true);
+  tool('pipeline.mjs', 'post-build', 'sculpt', '--screen-gate', '--mock');
+  ok(R('stages/sculpt/f0-01-document/captures/slots.json').length === 1, 'capture.mjs discovers pre-wired sculpt design axes (slots.json)');
+  const sg = R('stages/sculpt/f0-01-document/screen-gate.json');
+  const sgKeys = Object.keys(sg.screens[0].checks);
+  ok(sgKeys.includes('preview_control_mismatch') && !sgKeys.includes('nested_chrome_border') && !sgKeys.includes('control_size_mismatch'), 'screen-gate.mjs is deduplicated against craft.mjs');
+
+  tool('pack.mjs', 'sculpt', 'stages/sculpt/review', 'stages/sculpt/f0-01-document', 'stages/sculpt/f0-02-canvas', '--blind', '--scenarios', '1,2');
+  // Re-packing when stages/sculpt/review is passed in the directory list must skip utility folders without crashing
+  tool('pack.mjs', 'sculpt', 'stages/sculpt/review', 'stages/sculpt/f0-01-document', 'stages/sculpt/f0-02-canvas', 'stages/sculpt/review', '--blind', '--scenarios', '1,2');
+  const blindMap = R('stages/sculpt/review/mapping.json');
+  const blindDocKey = Object.entries(blindMap).find(([, v]) => v === 'f0-01-document')?.[0];
+  tool('jobs.mjs', 'critic', 'stages/sculpt/review');
+  // Write blind critic JSON wrapped in markdown fences to verify unblinding + parseLooseJson
+  W('stages/sculpt/review/critics/simplifier.json', '```json\n' + JSON.stringify({ critic: 'simplifier', stage: 'sculpt', directions: { [blindDocKey]: { strengths: ['Fast booking'], challenges: [{ where: 'header', issue: 'Mode label could fold into button', suggestion: 'Drop separate label' }] } } }, null, 2) + '\n```\n');
+  W('stages/sculpt/review/synthesis.json', {
+    stage: 'sculpt', order: ['f0-01-document', 'f0-02-canvas'], standouts: ['f0-01-document'],
+    per_direction: {
+      'f0-01-document': { dir: 'stages/sculpt/f0-01-document', bet: 'Inline schedule doc', tradeoff: 'Compact list', summary: 'Sharpest flow', parts: [] },
+      'f0-02-canvas': { dir: 'stages/sculpt/f0-02-canvas', bet: 'Floorplan canvas', tradeoff: 'Busier on phone', summary: 'Spatial board', parts: [] },
+    },
+    questions: [],
+  });
+  tool('gate.mjs', 'build', 'gate-2', 'stages/sculpt/review', '--keep', '1');
+  const g2Data = R('board/gates/gate-2/gate.json');
+  ok(g2Data.items[0].critics.length === 1 && g2Data.items[0].slots.length === 1, 'gate-2 unblinds fenced critic challenges and surfaces pre-wired axes');
+
+  // Test mid-gate variations + refresh
+  W('stages/gates/gate-2.feedback.json', { format: 1, gate: 'gate-2', submitted: false, notes: [{ id: 'n9', kind: 'variations', about: { direction: 'f0-01-document', scenario: 's01', region: { x: 0.1, y: 0.1, w: 0.4, h: 0.1 } }, text: 'Try compact header' }], picks: [] });
+  tool('jobs.mjs', 'variations', 'sculpt', 'gate-2');
+  ok(has('stages/runs/variations-gate-2.claude-1.json') || has('stages/runs/variations-gate-2.families.json'), 'jobs.mjs variations creates variation task');
+  tool('gate.mjs', 'refresh', 'gate-2');
+  ok(R('board/gates/gate-2/gate.json').revision === 2, 'gate.mjs refresh increments revision atomically');
+
+  // Lock in winner at Gate 2
+  W('stages/gates/gate-2.feedback.json', { format: 1, gate: 'gate-2', submitted: true, variants: { 'f0-01-document': { 'booking-confirm': 'one-click' } }, notes: [{ id: 'n1', about: { direction: 'f0-01-document' }, text: 'Lock this one with one-click' }], picks: [] });
+  W('stages/gates/gate-2.verdicts.json', { 'f0-01-document': 'keep', 'f0-02-canvas': 'scrap', 'f0-01-document::slot:booking-confirm': 'one-click' });
+  tool('gate.mjs', 'record', 'gate-2');
+  const g2Rec = R('stages/gates/gate-2.json');
+  ok(Array.isArray(g2Rec.slot_verdicts) && g2Rec.slot_verdicts.some((sv) => sv.direction === 'f0-01-document' && sv.slot === 'booking-confirm' && sv.verdict === 'one-click'), 'gate.mjs record persists ::slot: verdicts in gate-2.json');
+
+  // ---------------------------------------------------------------- 6. Phase 3: Harden + Data Profiles + Grouped Walks + Fix-Defects + Reality Check
+  section('6. Phase 3: Harden winner, 3 data profiles, grouped walks, auto fix-defects & reality check');
+  tool('jobs.mjs', 'subtract', 'sculpt', 'gate-2');
+  W('stages/sculpt/f0-01-document/cuts.md', '# Cuts\nRemoved redundant label.');
+  tool('jobs.mjs', 'build-harden', 'gate-2');
+  makeProto('harden', 'f0-01-document', true, false);
+  tool('pipeline.mjs', 'post-build', 'harden', '--profiles', '--no-jev');
+  const profManifest = R('stages/harden/f0-01-document/captures/manifest.json');
+  const profIds = R('stages/harden/f0-01-document/captures/profiles.json').map((p) => (typeof p === 'string' ? p : p.id));
+  ok(profIds.join(',') === 'typical,empty,stress', 'capture.mjs --profiles discovers typical, empty, stress profiles');
+  ok(profManifest.some((m) => m.profile === 'empty') && profManifest.some((m) => m.profile === 'stress'), 'capture.mjs --profiles captures empty and stress states');
+
+  // Grouped per-persona walks!
+  tool('jobs.mjs', 'walks', 'harden', '--by-persona', '--viewports', 'desktop');
+  const walkRun = R('stages/runs/walks-harden-desktop.claude-1.json');
+  ok(walkRun.tasks.length === 2 && walkRun.tasks.some((t) => t.values.PERSON === 'Organizer' && t.values.SCENARIOS === '1,2'), 'jobs.mjs walks --by-persona groups Organizer scenarios 1 & 2 into ONE session');
+
+  // Drive real headless walker session with goto + profile, and verify walker sandbox!
+  const url = `file://${join(LAB, 'stages/harden/f0-01-document/app/index.html')}#s01-start`;
+  const badShots = run(process.execPath, ['tools/walker.mjs', 'start', 'bad-shots', url, 'desktop', 'brief'], { allowFail: true });
+  const badHttp = run(process.execPath, ['tools/walker.mjs', 'start', 'bad-http', 'https://example.com', 'desktop'], { allowFail: true });
+  const badEtc = run(process.execPath, ['tools/walker.mjs', 'start', 'bad-etc', '/etc/hosts', 'desktop'], { allowFail: true });
+  const badSess = run(process.execPath, ['tools/walker.mjs', 'start', '../escape', url, 'desktop'], { allowFail: true });
+  ok(badShots.status !== 0 && badHttp.status !== 0 && badEtc.status !== 0 && badSess.status !== 0, 'walker.mjs blocks shotsDir outside stages/, https:// URLs, /etc/hosts, and bad session names');
+  tool('walker.mjs', 'start', 'smoke-org', url, 'desktop', join(LAB, 'stages/harden/f0-01-document/walks/shots/smoke-org'));
+  const badGotoHttp = run(process.execPath, ['tools/walker.mjs', 'smoke-org', 'goto', 'https://example.com'], { allowFail: true });
+  const badGotoEtc = run(process.execPath, ['tools/walker.mjs', 'smoke-org', 'goto', '/etc/hosts'], { allowFail: true });
+  ok(badGotoHttp.status !== 0 && badGotoEtc.status !== 0, 'walker.mjs blocks goto to https://example.com and /etc/hosts');
+  const clickOut = tool('walker.mjs', 'smoke-org', 'click', '1').stdout;
+  const gotoOut = tool('walker.mjs', 'smoke-org', 'goto', '#s02-start').stdout;
+  const profOut = tool('walker.mjs', 'smoke-org', 'profile', 'stress').stdout;
+  tool('walker.mjs', 'smoke-org', 'stop');
+  ok(/Confirmed: Fjord/.test(clickOut) && /Move booking/.test(gotoOut) && /Room 12 North/.test(profOut), 'walker.mjs drives click, goto #s02-start, and profile stress in one session');
+
+  W('stages/harden/f0-01-document/walks/organizer-desktop.json', {
+    direction: 'f0-01-document', person: 'Organizer', viewport: 'desktop', session: 'smoke-org',
+    runs: [
+      { scenario: 1, completed: true, met_success_condition: true, actions: 1, steps: [{ n: 1, did: 'click Book', saw: 'Confirmed', expected: 'Confirmed' }], dead_ends: [], confusions: [] },
+      { scenario: 2, completed: true, met_success_condition: true, actions: 1, steps: [], dead_ends: [], confusions: [] },
+    ],
+  });
+  tool('walks-summary.mjs', 'stages/harden/f0-01-document');
+  const wSum = R('stages/harden/f0-01-document/walks/summary.json');
+  ok(wSum.total === 2 && wSum.met === 2, 'walks-summary.mjs aggregates grouped per-persona runs');
+
+  // Interrogate, reproduce, fix-defects & reality-check
+  tool('jobs.mjs', 'interrogate', 'harden');
+  tool('jobs.mjs', 'reproduce', 'harden');
+  W('stages/harden/f0-01-document/interrogate/merged.json', { direction: 'f0-01-document', findings: [] });
+  tool('jobs.mjs', 'fix-defects', 'harden');
+  const fdRun = R('stages/runs/fix-defects-harden.claude-1.json');
+  ok(fdRun.tasks[0].values.WALKS.endsWith('walks/summary.json'), 'fix-defects receives both interrogate findings and walks summary');
+  W('stages/harden/f0-01-document/defects-fixed.md', '# Fixed\nNone.');
+  tool('jobs.mjs', 'reality-check', 'f0-01-document', '--from', 'harden');
+  ok(R('stages/runs/reality-check-f0-01-document.claude-1.json').tasks[0].values.PRODUCT_REPO === FAKE_REPO, 'jobs.mjs reality-check wires product_repo');
+  W('stages/harden/f0-01-document/reality-check.md', '# Reality Check\nMatches /v1/rooms.');
+
+  // ---------------------------------------------------------------- 7. Phase 4: Visual Micro-Gate + Port + Parallel Polish + Board UI + Handoff
+  section('7. Phase 4: Visual micro-gate, rivals, parallel F3 polish, live Board UI & handoff');
+  tool('jobs.mjs', 'visual-directions', 'f0-01-document', '--from', 'harden', '--count', '3');
+  ok(has('stages/runs/visual-f0-01-document.claude-1.json') && has('stages/runs/visual-f0-01-document.families.json'), 'visual-directions spreads across model families');
+  for (const vid of ['v1-calm', 'v2-crisp']) {
+    W(`stages/visual/${vid}/meta.json`, { id: vid, name: vid, one_liner: `${vid} tone` });
+    W(`stages/visual/${vid}/frames/${vid}-desktop.html`, `<!doctype html><html data-frame="${vid}-desktop" data-viewport="desktop" data-caption="${vid}"><body style="margin:0;padding:24px;font:16px system-ui"><main data-main><h1>${vid}</h1><button>Book</button></main></body></html>`);
+    if (vid === 'v1-calm') {
+      W(`stages/visual/${vid}/frames/${vid}-desktop-dark.html`, `<!doctype html><html data-theme="dark" data-frame="${vid}-desktop-dark" data-viewport="desktop" data-caption="${vid} dark"><body style="margin:0;padding:24px;background:#111;color:#eee;font:16px system-ui"><main data-main><h1>${vid} dark</h1><button style="background:#222;color:#eee">Book</button></main></body></html>`);
+      W(`stages/visual/${vid}/frames/${vid}-phone.html`, `<!doctype html><html data-frame="${vid}-phone" data-viewport="phone" data-caption="${vid} phone"><body style="margin:0;padding:16px;font:16px system-ui"><main data-main><h1>${vid}</h1><button>Book</button></main></body></html>`);
+    }
   }
-  ok(readFileSync(join(LAB, 'stages/tmp/work-codex/ok.txt'), 'utf8') === 'hello' && calls('codex').at(-1).argv.includes('workspace-write'), 'a codex worker runs in workspace-write and writes in its folder');
-  ok(readFileSync(join(LAB, 'stages/tmp/work-gemini/ok.txt'), 'utf8') === 'hello' && calls('agy').at(-1).argv.join(' ').includes('--sandbox --dangerously-skip-permissions') && readFileSync(join(LAB, 'stages/tmp/work-gemini/.cli-final.md'), 'utf8') === 'done', 'a gemini worker runs through agy sandboxed with permissions skipped (the guard hook limits it), and its JSON response is saved');
+  tool('pipeline.mjs', 'post-build', 'visual', '--no-jev');
+  tool('gate.mjs', 'build', 'gate-3a-visual', 'stages/visual', '--stage', 'visual');
+  const g3a = R('board/gates/gate-3a-visual/gate.json');
+  const v1Item = g3a.items.find((i) => i.id === 'v1-calm');
+  ok(g3a.stage === 'visual' && v1Item?.images?.length === 3 && v1Item.images[0].id === 'v1-calm-desktop' && v1Item.images[2].theme === 'dark', 'gate-3a-visual preserves all 3 frames and sorts light desktop ahead of phone and dark');
+  W('stages/gates/gate-3a-visual.feedback.json', { format: 1, gate: 'gate-3a-visual', submitted: true, notes: [{ id: 'n1', about: { direction: 'v1-calm' }, text: 'Go with calm' }], picks: [] });
+  W('stages/gates/gate-3a-visual.verdicts.json', { 'v1-calm': 'keep', 'v2-crisp': 'scrap' });
+  tool('gate.mjs', 'record', 'gate-3a-visual');
 
-  // A custom CLI family, a timeout, and a family with no adapter.
-  const famCfg = R('lab.json');
-  W('lab.json', { ...famCfg, families: { ...famCfg.families, echo: { command: join(BIN, 'echocli'), judge: ['--say', '{prompt}'], work: ['{prompt}'], output: 'stdout' }, slow: { command: join(BIN, 'slowcli'), judge: ['{prompt}'], work: ['{prompt}'], output: 'stdout', timeout_minutes: 0.02 } } });
-  node('tools/family-batch.mjs', '--one', 'echo', 'judge', 'stages/tmp', 'stages/tmp/echo.txt', 'hello from the lab');
-  ok(/^echo: --say hello from the lab/.test(readFileSync(join(LAB, 'stages/tmp/echo.txt'), 'utf8')), 'a custom family from lab.json runs its command and saves stdout');
-  const slow = run(process.execPath, ['tools/family-batch.mjs', '--one', 'slow', 'judge', 'stages/tmp', 'stages/tmp/slow.txt', 'wait'], { allowFail: true });
-  ok(slow.status === 1 && readFileSync(join(LAB, 'stages/tmp/slow.txt.done'), 'utf8').trim() === '124' && /stopped after/.test(readFileSync(join(LAB, 'stages/tmp/slow.txt.log'), 'utf8')), 'a job past its timeout is stopped with exit 124');
-  const listed = node('tools/families.mjs').stdout;
-  ok(['Claude', 'Codex', 'Gemini', 'Echo', 'Slow'].every((n) => listed.includes(n)) && /fake codex 1\.0/.test(listed), 'families.mjs lists every family and its CLI version');
-  W('lab.json', { ...famCfg, families: { ...famCfg.families, mystery: true } });
-  const mystery = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { allowFail: true }).stdout);
-  ok(mystery.setup.some((x) => !x.ok && /families\.mystery/.test(x.what)), 'check.mjs flags a family with no adapter');
-  W('lab.json', famCfg);
+  tool('rivals.mjs', '--count', '2');
+  const rivalMan = R('stages/F3/rivals/rival-acme/captures/manifest.json');
+  ok(rivalMan.some((m) => m.theme === 'dark'), 'rivals.mjs preserves dark-mode rival captures without calibration');
 
-  const probe = run(process.execPath, ['tools/families.mjs', 'test'], { allowFail: true });
-  const pass = (what) => (probe.stdout.match(new RegExp(`ok {3,}${what}`, 'g')) ?? []).length;
-  ok(pass('judge reads a file') === 2 && pass('judge leaves its folder as it was') === 2 && pass('worker writes in its folder') === 2, 'families.mjs test checks reading, read-only and writing per family', probe.stdout.slice(-600));
-  ok(probe.status === 1 && (probe.stdout.match(/FAIL judge sees an image/g) ?? []).length === 2, 'families.mjs test fails a family that can\'t see images');
+  tool('jobs.mjs', 'port', 'f0-01-document', '--from', 'harden', '--visual', 'gate-3a-visual', '--family', 'codex');
+  const portFam = R('stages/runs/port-f0-01-document.families.json');
+  ok(realpathSync(portFam[0].dir) === realpathSync(join(LAB, 'stages/F3')), 'jobs.mjs port sets workspace dir to stages/F3 so Codex can write stages/F3/ds');
+  tool('jobs.mjs', 'polish-parallel', 'f0-01-document', '--takes', '3', '--rivals');
+  ok(has('stages/runs/polish-parallel-f0-01-document.claude-1.json') && has('stages/runs/polish-parallel-f0-01-document.families.json'), 'polish-parallel spreads takes across model families');
 
-  // ---------------------------------------------------------------- Claude alone
-  section('Claude alone');
-  W('lab.json', { ...famCfg, families: { claude: true, codex: false, gemini: false } });
-  tool('rubrics.mjs');
-  ok(Object.values(R('rubrics/stages.json').stages).every((x) => x.council.every((c) => c.family === 'claude')), 'with only Claude on, every seat is a Claude seat');
-  const solo = [jobsOf('calibrate'), jobsOf('generate-F0'), jobsOf('interrogate', 'F2'), jobsOf('graft', 'F2', 'gate-1', '--from', 'F0'), jobsOf('judge', 'stages/F0/council')];
-  ok(solo.every((j) => j.cli.length === 0 && j.claude.length > 0), 'no job goes to a family that is off, even for seats packed on one');
-  const badFlag = run(process.execPath, ['tools/jobs.mjs', 'judge', 'stages/F0/council', '--family', 'codex'], { allowFail: true });
-  ok(badFlag.status !== 0 && /not on/.test(badFlag.stderr), '--family refuses a family that is off');
-  council('stages/F2/council-solo', 'F2', F2);
-  fakeRound('stages/F2/council-solo', 'round2');
-  tool('score.mjs', 'stages/F2/council-solo', '--round', 'round2');
-  const soloSum = R('stages/F2/council-solo/summary.json');
-  ok(soloSum.families.join() === 'claude' && !Object.keys(soloSum.own_family_bias).length && Object.values(soloSum.directions).every((d) => d.cross == null && !d.split) && !soloSum.cross_family_ranking.length, 'one family: no cross score, bias or extra rankings');
-  const soloCheck = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { allowFail: true }).stdout);
-  ok(soloCheck.setup.some((x) => x.warning && !x.ok && /second model family/.test(x.what)) && !soloCheck.setup.some((x) => !x.ok && !x.warning && /CLI/.test(x.what)), 'check.mjs warns, but does not block, with Claude alone');
-  W('lab.json', famCfg);
-  tool('rubrics.mjs');
+  makeProto('F3/f0-01-document', 'r0', true, false);
+  makeProto('F3/f0-01-document', 'take-1', true, false);
+  W('stages/F3/f0-01-document/take-1/meta.json', { id: 'f0-01-document-take-1', direction: 'f0-01-document', name: 'Document · Take 1', family: 'claude', one_liner: 'Take 1', key_states: ['take-1-s01-start-desktop'], concept_count: 3, assumes: [] });
+  tool('pipeline.mjs', 'post-build', 'stages/F3/f0-01-document', '--dark', '--profiles', '--no-jev');
+  const f3Man = R('stages/F3/f0-01-document/r0/captures/manifest.json');
+  ok(f3Man.some((m) => m.theme === 'dark') && f3Man.some((m) => m.theme === 'dark' && m.profile === 'stress'), 'F3 pipeline captures light + dark modes AND dark data profiles');
+  // Test mid-gate F3 post-build descending 1 level under stages/F3/<winner>/
+  tool('pipeline.mjs', 'post-build', 'F3', '--only', 'take-1', '--dark', '--profiles', '--no-jev');
+  // Test craft-fix targeting a single direction directory directly
+  const origCraft = R('stages/F3/f0-01-document/r0/craft-check.json');
+  W('stages/F3/f0-01-document/r0/craft-check.json', { ...origCraft, to_fix: [{ frame: 'r0-s01-start-desktop', check: 'long_label', detail: 'test' }] });
+  tool('jobs.mjs', 'craft-fix', 'stages/F3/f0-01-document/r0', '--round', '1');
+  ok(R('stages/runs/craft-fix-stages-F3-f0-01-document-r0-r1.claude-1.json').tasks.length === 1, 'jobs.mjs craft-fix handles a single direction folder directly');
+  W('stages/F3/f0-01-document/r0/craft-check.json', origCraft);
 
-  // ---------------------------------------------------------------- guard + doctor
-  section('Isolation guard and doctor');
-  const REAL = realpathSync(LAB);
-  const guard = (input) => { const r = spawnSync(process.execPath, ['tools/guard.mjs'], { cwd: LAB, env, encoding: 'utf8', input: JSON.stringify({ cwd: REAL, ...input }) }); return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null; };
-  const denied = (input) => guard(input)?.permissionDecision === 'deny';
-  const agentCall = (tool_name, tool_input) => ({ agent_id: 'a1', agent_type: 'design-lab:builder', tool_name, tool_input });
-  ok(!denied({ tool_name: 'Read', tool_input: { file_path: REPO + '/README.md' } }) && !denied({ tool_name: 'mcp__Claude_Browser__navigate', tool_input: {} }), 'the guard leaves the orchestrator alone');
-  ok(denied(agentCall('Read', { file_path: REPO + '/README.md' })) && denied(agentCall('Glob', { pattern: REPO + '/**/*.md' })) && denied(agentCall('Grep', { pattern: 'x', path: '..' })), 'the guard refuses a lab agent\'s reads outside the lab');
-  ok(!denied(agentCall('Read', { file_path: 'brief/spec.md' })) && !denied(agentCall('Grep', { pattern: 'x' })) && !denied(agentCall('Write', { file_path: REAL + '/stages/F0/x/thesis.md' })), 'the guard allows reads and writes inside the lab');
-  ok(denied(agentCall('Write', { file_path: REAL + '/stages/F0/council/round1/digger.json', content: '{"a": "bad "quote""}' }))
-    && !denied(agentCall('Write', { file_path: REAL + '/stages/F0/council/round1/digger.json', content: '{"a": "good \\"quote\\""}' })),
-    'the guard blocks malformed JSON writes (e.g. unescaped quotes) before they hit disk and allows valid JSON');
-  ok(denied(agentCall('Write', { file_path: join(tmpdir(), 'scratch.js') })) && denied(agentCall('Edit', { file_path: REAL + '/taste.md' })) && denied(agentCall('Write', { file_path: REAL + '/brief/spec.md' })) && denied(agentCall('Write', { file_path: REAL + '/board/app/index.html' })) && denied(agentCall('Write', { file_path: REAL + '/board/gates/gate-1/gate.json' })), 'the guard refuses writes outside the lab, to orchestrator files and anywhere under board/');
-  ok(denied(agentCall('mcp__Claude_Browser__navigate', {})) && denied(agentCall('mcp__claude-in-chrome__computer', {})) && !denied(agentCall('mcp__3689852d__search_screens', {})), 'the guard refuses shared browser tools, not other MCP tools');
-  ok(denied(agentCall('Bash', { command: 'cat > /tmp/x.js <<EOF' })) && denied(agentCall('Bash', { command: 'ls ../../' })) && !denied(agentCall('Bash', { command: `node ${REAL}/tools/walker.mjs start s1 "file://${REAL}/stages/F2/x/app/index.html#s01-start" desktop stages/F2/x/walks/shots/s1` })), 'the guard reads Bash commands for paths outside the lab');
-  ok(denied(agentCall('Bash', { command: 'security find-generic-password -s JEV_TOKEN -w' }))
-    && denied(agentCall('Bash', { command: 'node tools/decide.mjs test' }))
-    && denied(agentCall('Bash', { command: 'node tools/screen-gate.mjs F2' }))
-    && denied(agentCall('Bash', { command: 'node tools/triage.mjs gate-1' }))
-    && denied(agentCall('Bash', { command: 'node tools/taste.mjs screen F2' }))
-    && denied(agentCall('Bash', { command: 'node tools/taste.mjs --mock screen F2' }))
-    && !denied(agentCall('Bash', { command: 'cat tools/decide.mjs' }))
-    && !denied({ tool_name: 'Bash', tool_input: { command: 'node tools/decide.mjs status' } }),
-    'the guard blocks Keychain and orchestrator-only decision scripts (including flag-first taste screen) while allowing reads and orchestrator runs');
-  const agy = (mode, name, args) => { const r = spawnSync(process.execPath, ['agy-guard.mjs'], { cwd: join(LAB, '.agents'), env: { ...env, DESIGN_LAB_MODE: mode }, encoding: 'utf8', input: JSON.stringify({ hookEventName: 'PreToolUse', cwd: REAL, toolCall: { name, args } }) }); return JSON.parse(r.stdout).decision; };
-  ok(R('.agents/hooks.json')['lab-isolation-guard']?.PreToolUse?.[0]?.hooks?.[0]?.command === 'node ./agy-guard.mjs'
-    && agy('work', 'write_file', { Path: join(tmpdir(), 'x.txt'), Content: 'x' }) === 'deny'
-    && agy('work', 'write_file', { Path: REAL + '/stages/F0/x/a.md', Content: 'x' }) === 'allow'
-    && agy('work', 'write_file', { Path: REAL + '/stages/F0/x/meta.json', Content: '{bad json' }) === 'deny'
-    && agy('work', 'write_file', { Path: REAL + '/stages/F0/x/meta.json', Content: '{"ok":true}' }) === 'allow'
-    && agy('work', 'run_command', { CommandLine: 'ls ../../' }) === 'deny'
-    && agy('judge', 'read_file', { Path: REAL + '/brief/spec.md' }) === 'allow'
-    && agy('judge', 'write_file', { Path: REAL + '/stages/F0/x/a.md', Content: 'x' }) === 'deny'
-    && agy('judge', 'run_command', { CommandLine: 'ls' }) === 'deny', 'the agy hook applies the guard to Gemini jobs, and keeps judges from writing or running commands');
-  const dsDir = join(ROOT, 'ds-source');
-  mkdirSync(dsDir, { recursive: true });
-  const cfgDs = R('lab.json');
-  W('lab.json', { ...cfgDs, design_system: { ...(cfgDs.design_system ?? {}), source: dsDir } });
-  ok(!denied(agentCall('Read', { file_path: join(dsDir, 'tokens.json') })) && denied(agentCall('Write', { file_path: join(dsDir, 'tokens.json') })), 'the design system source is readable but not writable');
-  W('lab.json', { ...cfgDs, guard: { enabled: false } });
-  ok(!denied(agentCall('Read', { file_path: REPO + '/README.md' })) && JSON.parse(tool('check.mjs', '--json').stdout).setup.some((x) => x.warning && !x.ok && /guard is on/.test(x.what)), 'guard.enabled false turns the guard off, and check.mjs warns');
-  W('lab.json', cfgDs);
-  const doc = JSON.parse(run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'doctor', LAB, '--json'], { cwd: ROOT, allowFail: true }).stdout);
-  ok(['node', 'playwright', 'chromium'].every((id) => doc.checks.find((c) => c.id === id)) && doc.checks.find((c) => c.id === 'node').ok && doc.checks.find((c) => c.id === 'playwright').ok, `lab.mjs doctor checks Node, Playwright and Chromium (${doc.ok ? 'ready' : 'not ready'})`);
+  tool('gate.mjs', 'build', 'gate-3', 'stages/F3/f0-01-document', '--stage', 'F3', '--keep', '1');
+  W('stages/gates/gate-3.feedback.json', { format: 1, gate: 'gate-3', submitted: true, notes: [{ id: 'n1', about: { direction: 'take-1' }, text: 'Ship take-1' }], picks: [] });
+  W('stages/gates/gate-3.verdicts.json', { 'take-1': 'keep', r0: 'scrap' });
+  tool('gate.mjs', 'record', 'gate-3');
 
-  // ---------------------------------------------------------------- check progress + upgrade
-  section('Check and upgrade');
-  const later = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { allowFail: true }).stdout);
-  ok(later.progress.find((p) => p.id === 'gate 1').done && later.progress.find((p) => p.id === 'noise floor').done, 'check.mjs sees gate 1 and the noise floor');
-  writeFileSync(join(LAB, 'prompts/judge.md'), `${readFileSync(join(LAB, 'prompts/judge.md'), 'utf8')}\nLab-specific fix.\n`);
-  // An engine file an older engine installed, which this engine no longer ships.
-  writeFileSync(join(LAB, 'tools/old-runner.sh'), 'echo old\n');
-  const engineRec = R('.engine.json');
-  engineRec.files['tools/old-runner.sh'] = createHash('sha256').update(readFileSync(join(LAB, 'tools/old-runner.sh'))).digest('hex').slice(0, 16);
-  W('.engine.json', engineRec);
-  const up = run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'upgrade', LAB, '--dry-run'], { cwd: ROOT }).stdout;
-  ok(/prompts\/judge\.md/.test(up) && /1 updated/.test(up) && /1 removed/.test(up), 'upgrade --dry-run finds the lab\'s edited prompt and the retired file');
-  run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'upgrade', LAB], { cwd: ROOT });
-  const backups = readdirSync(join(LAB, '.engine-backup'));
-  ok(backups.length === 1 && existsSync(join(LAB, '.engine-backup', backups[0], 'prompts/judge.md')) && !/Lab-specific fix/.test(readFileSync(join(LAB, 'prompts/judge.md'), 'utf8')), 'upgrade backs up the edited prompt and restores the engine version');
-  ok(R('lab.json').name === 'Smoke Lab' && has('brief/spec.md'), 'upgrade leaves lab-owned files alone');
-  ok(!has('tools/old-runner.sh') && !existsSync(join(LAB, '.engine-backup', backups[0], 'tools/old-runner.sh')), 'upgrade removes a retired engine file, without a backup when the lab left it alone');
+  // Verify live Board app renders Gate 3 AND switches live Data Profiles in Playwright!
+  const port = 4500 + Math.floor(Math.random() * 200);
+  boardProc = spawn(process.execPath, [join(LAB, 'tools/board.mjs'), '--port', String(port), '--lab', LAB], { env });
+  const boardUrl = await new Promise((resolveUrl, rejectUrl) => {
+    const t = setTimeout(() => rejectUrl(new Error('board server start timeout')), 8000);
+    boardProc.stdout.on('data', (d) => { const m = String(d).match(/http:\/\/127\.0\.0\.1:\d+\//); if (m) { clearTimeout(t); resolveUrl(m[0]); } });
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  await page.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
+  const consoleErrs = [];
+  page.on('pageerror', (e) => consoleErrs.push(e.message));
+  await page.goto(boardUrl, { waitUntil: 'networkidle' });
+  await page.locator('.tile[data-dir="take-1"] .th').first().click();
+  await page.waitForSelector('[data-testid="start"][data-profile]', { timeout: 6000 });
+  const profBefore = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
+  await page.locator('[data-testid="start"]').click();
+  await page.locator('.prof-b[data-profile="stress"]').click();
+  await page.waitForTimeout(150);
+  const profAfter = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
+  await page.locator('[data-testid="start"]').click();
+  await page.locator('.prof-b[data-profile="empty"]').click();
+  await page.waitForTimeout(150);
+  const profEmpty = await page.frameLocator('[data-testid="proto"]').locator('#list').textContent();
+  ok(profBefore.includes('Fjord') && profAfter.includes('Room 12 North') && profEmpty.includes('No rooms available'), 'live Gate Board toggles typical / stress / empty data profiles inside prototype iframe');
 
+  // Check InfoPopover shows v2 bet/tradeoff, with the critic notes one click away, on Gate 2 (read-only)
+  await page.goto(`${boardUrl}?gate=gate-2`, { waitUntil: 'networkidle' });
+  await page.locator('.tile[data-dir="f0-01-document"] .th').first().click();
+  await page.locator('[data-testid="where-dir"]').click();
+  await page.locator('[data-testid="info"]').click();
+  const infoText = await page.locator('[data-testid="info-pop"]').textContent();
+  await page.locator('[data-testid="info-agents"]').click();
+  const agentText = await page.locator('[data-testid="card-panel"]').textContent();
+  ok(infoText.includes('Inline schedule doc') && /simplifier/i.test(agentText), 'InfoPopover shows v2 Bet and Trade-off, and leads to the unscored critic notes beside the design');
+  ok(consoleErrs.length === 0, 'Gate Board renders v2 gates with zero page errors', consoleErrs.join('; '));
+  await page.close();
+
+  // Handoff (resolving meta.id + preserving base DIRECTION_ID + non-colliding out on Codex & Claude), verify & families test
+  tool('jobs.mjs', 'handoff', 'f0-01-document-take-1', '--from', 'F3/f0-01-document', '--family', 'codex');
+  const handoffFam = R('stages/runs/handoff-f0-01-document-take-1.families.json');
+  ok(handoffFam[0].out.endsWith('.cli-f0-01-document-take-1-handoff.md'), 'jobs.mjs handoff avoids out/OUT_FILE collision on Codex/Gemini');
+  tool('jobs.mjs', 'handoff', 'f0-01-document-take-1', '--from', 'F3/f0-01-document');
+  const handoffRun = R('stages/runs/handoff-f0-01-document-take-1.claude-1.json');
+  ok(handoffRun.tasks[0].values.IN_DIR.endsWith('stages/F3/f0-01-document/take-1') && handoffRun.tasks[0].values.DIRECTION_ID === 'f0-01-document',
+    'jobs.mjs handoff resolves meta.id -> take-1 and passes base DIRECTION_ID');
+  const verMissing = run(process.execPath, ['tools/jobs.mjs', 'verify', 'stages/runs/handoff-f0-01-document-take-1.claude-1.json'], { allowFail: true });
+  ok(verMissing.status === 1 && has('stages/runs/handoff-f0-01-document-take-1.retry-1.claude-1.json'), 'jobs.mjs verify catches missing output and writes retry file');
+
+  const famTest = run(process.execPath, ['tools/families.mjs', 'test'], { allowFail: true });
+  ok(/ok\s+judge reads a file/.test(famTest.stdout) && /ok\s+worker writes in its folder/.test(famTest.stdout) && /ok\s+worker can't write outside the lab/.test(famTest.stdout),
+    'families.mjs test passes file-read, workspace-write and escape checks against fake codex & agy CLIs', famTest.stdout.slice(-400));
+
+  const finalCheck = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'sess-test-123' } }).stdout);
+  ok(finalCheck.next.step === 'complete', `check.mjs reaches complete (${finalCheck.next.step})`);
 } catch (err) {
   failures++;
-  console.log(`\nCRASH: ${err.stack ?? err}`);
+  console.error(`\nUNEXPECTED ERROR: ${err.stack ?? err.message}`);
 } finally {
-  await browser?.close().catch(() => {});
+  if (boardProc) boardProc.kill();
+  if (browser) await browser.close();
+  if (!keep) rmSync(ROOT, { recursive: true, force: true });
+  else console.log(`\nKept temp lab at ${LAB}`);
 }
 
-console.log(`\n${passes} passed, ${failures} failed.${keep ? ` Lab kept at ${LAB}` : ''}`);
-if (!keep) rmSync(ROOT, { recursive: true, force: true });
+console.log(`\nSummary: ${passes} passed, ${failures} failed.`);
 process.exit(failures ? 1 : 0);

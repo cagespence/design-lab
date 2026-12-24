@@ -7,11 +7,14 @@ import { IconButton } from './IconButton.jsx';
 // - A calibration pick moves on to the next pair; Undo takes the pick back and returns to it (F1, m13).
 export function Toast({ toast, store, set }) {
   useEffect(() => {
-    const t = setTimeout(() => set((v) => (v.toast === toast ? { ...v, toast: null } : v)), toast.unpick ? 6000 : 9000);
+    const t = setTimeout(() => set((v) => (v.toast === toast ? { ...v, toast: null } : v)), toast.wait ? 30000 : toast.unpick ? 6000 : 9000);
     return () => clearTimeout(t);
   }, [toast]);
   const act = () => {
-    if (toast.undo) {
+    if (toast.action) {
+      set((v) => ({ ...v, toast: null }));
+      toast.action.run();
+    } else if (toast.undo) {
       const { id, ...rest } = toast.undo;
       store.putNote(id, rest);
       set((v) => ({ ...v, toast: null, flash: id }));
@@ -24,7 +27,7 @@ export function Toast({ toast, store, set }) {
       set((v) => ({ ...v, toast: null }));
     }
   };
-  const label = toast.undo || toast.unpick || toast.restoreNotes ? 'Undo' : null;
+  const label = toast.action ? toast.action.label : toast.undo || toast.unpick || toast.restoreNotes ? 'Undo' : null;
   return (
     <div className="btoast" role="status" data-testid="toast">
       <span>{toast.text}</span>

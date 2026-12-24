@@ -1,3 +1,4 @@
+import { isPhone } from '../model/phone.js';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { fileUrl } from '../data/api.js';
@@ -9,11 +10,14 @@ import {
   answered, answerId, answerOf, dirCard, hasWords, isAnswer, kindLabel, late, listed, noteCard, onLabel, openDirs, openPairs, openQs, says, sortNotes,
 } from '../model/notes.js';
 import { close, goNote, open } from '../model/view.js';
+import { agentNotes } from '../model/agentNotes.js';
+import { AgentList } from './AgentNotes.jsx';
 import { Pick } from './Grid.jsx';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
 import { NewNoteField, NoteText } from './NoteText.jsx';
 import { FrameImage, GroupPicture, StandIn } from './Thumb.jsx';
+import { CleanButton } from './VoiceBar.jsx';
 
 const LONG = 600;
 
@@ -27,6 +31,7 @@ export function HomePanel({ g, view, set, state, store }) {
   return (
     <div className="panel" data-testid="notes-panel">
       <Head title={ro ? 'Notes' : 'Your notes'} n={counts(doc).notes} onClose={() => set((v) => ({ ...v, panelHome: false, left: false }))} label="Hide the notes">
+        {!ro && <CleanButton />}
         {!ro && <LeftButton g={g} doc={doc} on={view.left} set={set} />}
       </Head>
       <Sent doc={doc} state={state} />
@@ -44,6 +49,8 @@ export function CardPanel({ g, view, set, state, store }) {
   const ro = state.readOnly;
   const p = props(g, view, set, state, store);
   const c = view.card;
+  const agents = c.dir ? agentNotes(g, dirById(g, c.dir)) : [];
+  const tab = view.ptab === 'agents' && agents.length ? 'agents' : 'mine';
   useScrollTo(view.scrollTo, set);
   let body, elsewhere, about, ph;
   if (c.t === 'pair') {
@@ -82,21 +89,23 @@ export function CardPanel({ g, view, set, state, store }) {
     );
     elsewhere = listed(doc).filter((n) => n.about?.direction !== d.id && says(n)).length;
     about = c.t === 'sketch' ? { direction: d.id } : { direction: d.id, scenario: c.scn };
-    ph = c.t === 'sketch' ? 'A note on this sketch' : 'A note on this scenario';
+    ph = c.t === 'sketch' ? `A note on this ${g.words.singular}` : 'A note on this scenario';
   }
   return (
     <div className="panel" data-testid="notes-panel">
-      <Head title={ro ? 'Notes' : 'Your notes'} n={counts(doc).notes} onClose={() => set((v) => ({ ...v, panelCard: false }))} label="Hide the notes" />
-      <div className="pscroll" data-scroll="card">
-        {body}
-        {elsewhere > 0 && (
-          <Button className="quiet allnotes" data-testid="all-notes" title="Every note at this gate, beside the grid"
+      {tab === 'agents'
+        ? <Head title="What the agents said" n={agents.length} onClose={() => set((v) => ({ ...v, panelCard: false }))} label="Hide what the agents said" />
+        : <Head title={ro ? 'Notes' : 'Your notes'} n={counts(doc).notes} onClose={() => set((v) => ({ ...v, panelCard: false }))} label="Hide the notes">{!ro && <CleanButton prefix="card" />}</Head>}
+      <div className="pscroll" data-scroll="card" key={tab}>
+        {tab === 'agents' ? <AgentList g={g} d={dirById(g, c.dir)} view={view} set={set} store={store} doc={doc} ro={ro} /> : body}
+        {tab === 'mine' && elsewhere > 0 && (
+          <Button className="quiet allnotes" data-testid="all-notes" title="Every note at this gate"
             onClick={() => set((v) => ({ ...close(v, true), panelHome: true, left: false }))}>
             All notes <b>{counts(doc).notes}</b>
           </Button>
         )}
       </div>
-      {!ro && (
+      {!ro && tab === 'mine' && (
         <div className="pfoot">
           <NewNoteField key={JSON.stringify(about)} about={about} store={store} placeholder={ph} label={ph} testid="foot-note"
             newId={() => nextNoteId(store.get().doc)} onDone={(id) => set((v) => ({ ...v, flash: id }))} />
@@ -147,8 +156,9 @@ function Sent({ doc, state }) {
 // A short, plain filter (E4): only what has nothing from the owner yet, without fading the rest.
 function LeftButton({ g, doc, on, set }) {
   const k = g.kind === 'pairs' ? openPairs(g, doc).length : openDirs(g, doc).length + openQs(g, doc).length;
+  if (!k && !on) return null;
   return (
-    <Button className="leftb" aria-pressed={on} data-testid="left" title="Show only what has nothing from you yet"
+    <Button className="leftb" aria-pressed={on} data-testid="left" title="Hide what you've covered"
       onClick={() => set((v) => ({ ...v, left: !v.left }))}>
       <Icon name="filter" /><span>What's left</span><span className="n" data-testid="left-n">{k}</span>
     </Button>
@@ -173,7 +183,7 @@ function Groups(p) {
       </section>
       {g.questions.length > 0 && (
         <section className="grp" id="g-qs" data-testid="questions">
-          <div className="gh"><span className="gname">The judges ask</span><span className="muted">{g.questions.length}</span></div>
+          <div className="gh"><span className="gname">Open questions</span><span className="muted">{g.questions.length}</span></div>
           {g.questions.map((q) => <Question key={q.id} {...p} q={q} here={null} />)}
         </section>
       )}
@@ -287,7 +297,7 @@ function NoteItem({ g, n, doc, ro, store, state, view, remove, go, across }) {
   const fulfilled = n.kind === 'variations' && (g.fulfilledNotes ?? []).includes(n.id);
   const long = (n.text ?? '').length > LONG;
   const failed = !!state.saveError && state.unsaved?.includes(n.id);
-  const keepsWithout = isBox(n.about?.region) && n.kind && n.kind !== 'note';
+  const keepsWithout = !!n.about?.agent_note?.response || isBox(n.about?.region) && n.kind && n.kind !== 'note';
   return (
     <li className="note" data-note={n.id} data-level={level(n)} data-flash={view.flash === n.id ? '' : undefined} data-testid="note">
       {n.number != null && <span className="num" aria-hidden="true">{n.number}</span>}
@@ -297,11 +307,11 @@ function NoteItem({ g, n, doc, ro, store, state, view, remove, go, across }) {
           <div className="on">
             {kind && <span className="nkind" data-kind={n.kind}><Icon name={`k-${n.kind}`} />{kind}</span>}
             {fulfilled && (
-              <button type="button" className="var-ready-badge" data-testid="var-ready-badge" onClick={() => go(n)} title="Variations ready — click to view and flip in place">
+              <button type="button" className="var-ready-badge" data-testid="var-ready-badge" onClick={() => go(n)} title="See the variations">
                 <Icon name="check" />Variations ready
               </button>
             )}
-            {on && (noteCard(g, n) ? <button className="lnk" onClick={() => go(n)} title={`Show it: ${on}`}>{on}</button> : <span title={on}>{on}</span>)}
+            {on && (noteCard(g, n) ? <button className="lnk" onClick={() => go(n)} title={on}>{on}</button> : <span title={on}>{on}</span>)}
           </div>
         )}
         {ro ? (hasWords(n) ? <p className="ro-text" data-clamp={long && !all ? '' : undefined}>{n.text}</p> : null) : (
@@ -329,7 +339,7 @@ function Crop({ g, n, onGo }) {
       const r = a.region;
       inner = (
         <span className="cropf">
-          <FrameImage frame={f} fit="fill" />
+          <FrameImage frame={f} fit="fill" width={320} />
           {r && (isBox(r) ? <span className="cm" style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }} />
             : <span className="cdot" style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%` }} />)}
         </span>
@@ -337,7 +347,7 @@ function Crop({ g, n, onGo }) {
     }
   } else if (a.direction && a.scenario) {
     const gr = groupOf(g, a.direction, a.scenario);
-    if (gr) inner = <span className="cropf"><GroupPicture group={gr} /></span>;
+    if (gr) inner = <span className="cropf"><GroupPicture group={gr} width={320} /></span>;
   }
   if (!inner) return null;
   const card = noteCard(g, n);
@@ -355,8 +365,9 @@ function Late({ doc, n }) {
   );
 }
 
-// A question from the judges (E3, spec 4.5): words, "You decide" or "Explore both". Answered, it
-// folds to one line; a click opens it again. Written words replace a choice (reference m8).
+// A question from the judges (E3, spec 4.5), answered in words or left for the lab. Answered, it
+// folds to one line; a click opens it again. Older gates also have one-click answers (`choice`),
+// still shown; written words replace them (reference m8).
 function Question({ g, q, doc, store, ro, here, goDir, stayOpen, onTouch }) {
   const a = answerOf(doc, q.id);
   const done = answered(a);
@@ -366,12 +377,6 @@ function Question({ g, q, doc, store, ro, here, goDir, stayOpen, onTouch }) {
   useEffect(() => { if (done && !focused.current && !stayOpen) setOpen(false); }, [done]);
   const id = answerId(q.id);
   const base = { about: { question: q.id }, question: q.question };
-  const choose = (c) => {
-    onTouch?.();
-    const choice = a?.choice === c ? null : c;
-    store.putNote(id, { ...base, text: a?.text ?? '', choice });
-    if (choice && !stayOpen) setOpen(false);
-  };
   const dirs = q.directions ?? [];
   const showAbout = here == null || dirs.length > 1;
   const about = showAbout && (dirs.length
@@ -400,15 +405,7 @@ function Question({ g, q, doc, store, ro, here, goDir, stayOpen, onTouch }) {
             patch={{ ...base, choice: null }} onFocus={() => { focused.current = true; onTouch?.(); }}
             onBlur={(v) => { focused.current = false; if ((v.trim() || a?.choice) && !stayOpen) setOpen(false); }}
             onEmpty={() => { if (a && !a.choice) store.removeNote(id); }} />
-          <div className="qch">
-            {['decide', 'both'].map((c) => (
-              <Button key={c} className="chip" aria-pressed={a?.choice === c} data-testid={`q-${c}`}
-                onPointerDown={(e) => e.preventDefault()} onClick={() => choose(c)}>
-                {c === 'decide' ? 'You decide' : 'Explore both'}
-              </Button>
-            ))}
-            {done && !stayOpen && <button className="lnk fold" onClick={() => setOpen(false)}>Fold</button>}
-          </div>
+          {done && !stayOpen && <button className="lnk fold" onClick={() => setOpen(false)}>Fold</button>}
         </>
       )}
       {a && <Late doc={doc} n={a} />}
@@ -422,7 +419,9 @@ function useScrollTo(id, set) {
     if (!id || done.current === id) return;
     done.current = id;
     const el = document.getElementById(id);
-    if (el) { el.scrollIntoView({ block: 'start' }); el.querySelector('textarea')?.focus({ preventScroll: true }); }
+    const box = el?.closest('.pscroll');
+    if (box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top; // not scrollIntoView, which would move a drawer too
+    if (el && !isPhone()) el.querySelector('textarea')?.focus({ preventScroll: true }); // on a phone the keyboard would cover it
     set((v) => ({ ...v, scrollTo: null }));
   }, [id]);
 }

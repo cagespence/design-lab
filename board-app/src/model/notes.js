@@ -7,10 +7,16 @@ export const hasWords = (n) => !!(n?.text ?? '').trim();
 export const isAnswer = (n) => !!n.about?.question;
 export const isReason = (n) => !!n.about?.reason;
 // A note says something when it has words, or is a box whose kind says it (D26).
-export const says = (n) => hasWords(n) || (isBox(n.about?.region) && !!n.kind && n.kind !== 'note');
+export const says = (n) => hasWords(n) || !!n.about?.agent_note?.response || (isBox(n.about?.region) && !!n.kind && n.kind !== 'note');
 export const answerOf = (doc, qid) => doc.notes.find((n) => n.about?.question === qid) ?? null;
 export const answered = (a) => !!a && (!!a.choice || hasWords(a));
-export const answerId = (qid) => `a-${qid}`;
+export function answerId(qid) {
+  const slug = String(qid ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'q';
+  return `a-${slug}`;
+}
 
 // The notes listed: everything but answers, reasons and the whole-gate note (which has its own field).
 export const listed = (doc) => doc.notes.filter((n) => !isAnswer(n) && !isReason(n) && n.id !== 'gate');
@@ -41,6 +47,10 @@ export function onLabel(g, n, { across = false } = {}) {
   const a = n.about ?? {};
   const d = a.direction ? dirById(g, a.direction) : null;
   let l = '';
+  if (a.agent_note) {
+    const r = a.agent_note.response;
+    return `${r === 'agree' ? 'Agree with' : r === 'disagree' ? 'Disagree with' : 'To'} ${a.agent_note.by}: “${a.agent_note.issue}”`;
+  }
   const slotTag = a.slot
     ? `${a.slot_label ?? a.slot}${a.variant_label || a.variant ? ` · ${a.variant_index && a.variant_total ? `${a.variant_index}/${a.variant_total} ` : ''}${a.variant_label ?? a.variant}` : ''}`
     : '';
@@ -51,7 +61,7 @@ export function onLabel(g, n, { across = false } = {}) {
   }
   if (!l && a.frame) {
     const f = frameById(g, a.frame)?.f;
-    l = f ? (g.kind === 'sketches' ? '' : `${f.caption} · ${g.scenarioName(f.scenario ?? a.scenario)}`) : '';
+    l = f ? (g.kind === 'sketches' ? (d && d.frames.length > 1 ? (f.label ?? f.caption ?? '') : '') : `${f.caption} · ${g.scenarioName(f.scenario ?? a.scenario)}`) : '';
   }
   if (!l && a.state && d) {
     const s = d.starts.find((x) => x.hash === a.state);
@@ -88,7 +98,12 @@ export function noteCard(g, n) {
   if (!a.direction) return a.scenario ? { card: { t: 'across', scn: a.scenario } } : null;
   const d = dirById(g, a.direction);
   if (!d) return null;
-  if (g.kind === 'sketches') return { card: { t: 'sketch', dir: d.id } };
+  if (g.kind === 'sketches') {
+    let frame = a.frame;
+    if (!frame && a.part) frame = d.parts.find((p) => p.id === a.part)?.frame;
+    const f = frame ? frameById(g, frame)?.f : null;
+    return { card: { t: 'sketch', dir: d.id }, ...(f ? { frame: f.id } : {}) };
+  }
   let frame = a.frame;
   if (!frame && a.part) frame = d.parts.find((p) => p.id === a.part)?.frame;
   const slotReplay = {

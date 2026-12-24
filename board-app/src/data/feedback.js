@@ -150,7 +150,7 @@ export function merge(local, remote, { keep = new Set(), removed = new Set() } =
 
 // The header count: every note the owner wrote, answers and the whole-gate note included (E2, m14, walk 6).
 export function counts(doc) {
-  const withWords = (n) => (n.text ?? '').trim() || n.kind || n.choice;
+  const withWords = (n) => (n.text ?? '').trim() || n.kind || n.choice || n.about?.agent_note?.response;
   let notes = 0, answers = 0;
   for (const n of doc.notes) {
     if (!withWords(n)) continue;
