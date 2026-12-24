@@ -117,6 +117,13 @@ as well as running `audit`, `critic`, and `interrogate-static`.
 
 ## Upgrading a lab
 
+```bash
+node plugins/design-lab/engine/bin/lab.mjs upgrade <lab>
+```
+
+Add `--dry-run` to see what would change. Version 1 is the tag
+[`v0.7.0`](https://github.com/cagespence/design-lab/tree/v0.7.0). Its `report` skill isn't in version 2.
+
 `lab.mjs upgrade <lab>` replaces the files the engine owns and keeps a copy of any the lab had changed in
 `.engine-backup/`. What it does depends on the version in the lab's `.engine.json`:
 

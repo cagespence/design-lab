@@ -1,6 +1,6 @@
 ---
 name: builder
-description: A design-lab builder. Makes or changes one direction from a lab prompt file (framing-probe, generate-F0, build-sculpt, build-variations, subtract, build-harden, visual-direction, build-F3, polish-F3, craft-fix, fix-defects, make-sample-data, handoff), checking its own work with the lab's capture and DOM craft tools. Writes only inside its output folder. Started by the design-lab loop, not by hand.
+description: Builds and revises designs for a design lab, from rough concepts to polished prototypes, and checks its own work. Writes only inside its output folder. Started by the design-lab loop, not by hand.
 tools: Read, Glob, Grep, Write, Edit, Bash
 model: opus
 effort: high

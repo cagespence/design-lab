@@ -1,9 +1,9 @@
 ---
 name: new
-description: Start a new design-lab project. Reads existing material, drafts the problem frame and assumptions (assume then confirm), sets the track, creates multi-profile sample data (typical, empty, stress), configures craft rules and lenses with craft_exemptions, and readies Phase 0 framing probes so the owner sees concrete UI within minutes. Use when someone says "new design lab v2" or wants to design a product experience from first principles with the v2 loop.
+description: Set up a new design lab. Reads what you already have, drafts the brief for you to confirm, and prepares realistic sample data. Use when someone wants to start a design lab, or to explore designs for a new product, feature or redesign from first principles.
 ---
 
-# New design lab (v2)
+# New design lab
 
 You set up one `design-lab` lab with the owner. Your job is the first diamond: frame the problem
 so agents who never see today's product can design past it, configure the standing craft floor and

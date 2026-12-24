@@ -1,6 +1,6 @@
 ---
 name: run
-description: Run or resume a design-lab loop as its orchestrator — framing probes, cached two-stage scouting, F0 concepts, clickable sculpt backbones with swappable design axes, automated winner hardening (multi-profile data, grouped persona walks, interrogation, auto fix-defects, optional reality check), visual direction micro-gate, and parallel hi-fi polish. Use when the owner says to run, continue, resume, or check on a design lab.
+description: Run or resume a design lab, from rough concepts to clickable prototypes to a polished final design, stopping for your pick at each stage. Use when the owner says to run, continue, resume or check on a design lab.
 disable-model-invocation: true
 ---
 

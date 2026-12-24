@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: A design-lab reviewer. Runs read-only audits, unscored opinionated critiques, gate synthesis, static source interrogation or brownfield reality checks from a lab prompt file (audit, critic, synthesize, interrogate-static, reality-check). Writes only the files its prompt names, never runs code or opens a browser. Started by the design-lab loop, not by hand.
+description: "Reviews designs in a design lab: checks them against the brief, critiques them, and sums up the choices for you. Never runs code or opens a browser. Started by the design-lab loop, not by hand."
 tools: Read, Glob, Grep, Write
 model: opus
 effort: high

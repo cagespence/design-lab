@@ -1,6 +1,6 @@
 ---
 name: walker
-description: A design-lab walker. Drives a prototype in its own headless browser through the lab's walker tool as one person from the brief (walker, interrogate, reproduce), saves screenshots as evidence and reports what happened. Never uses a shared browser pane. Started by the design-lab loop, not by hand.
+description: Tries out a design lab's prototypes as one of your users, in its own browser, and reports what worked and what broke, with screenshots. Started by the design-lab loop, not by hand.
 tools: Read, Glob, Grep, Write, Bash
 model: sonnet
 effort: medium

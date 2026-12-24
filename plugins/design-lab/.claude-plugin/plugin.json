@@ -1,7 +1,7 @@
 {
   "name": "design-lab",
   "version": "2.0.0",
-  "description": "Set up and run a design lab: framing probes, two-stage cached scouting, wide F0 concepts, clickable backbones with swappable design axes, automated hardening and verification, visual direction micro-gate, and parallel hi-fi polish.",
+  "description": "Explore many ways to design a product or feature, then turn your favorite into a polished, clickable prototype. Agents draw, build and test; you compare real screens and make the calls.",
   "author": {
     "name": "Cage Spence"
   },
