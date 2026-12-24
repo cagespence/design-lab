@@ -1,11 +1,11 @@
 // Build step 4 (the notes panel, questions, Submit): the panel from the count, with crops, numbers,
-// edit, remove and Undo; questions with words, "You decide" and "Explore both", folding when
+// edit, remove and Undo; questions answered in words, folding when
 // answered; the filter for what has no words yet; Submit, and notes after Submit. Acceptance E1–E6
 // and the checklist rows about the panel, by their #state hashes, then the same writing to disk.
 //
 //   GATE_BOARD_LAB=<a lab with handoff/> node test/step4.mjs
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +40,7 @@ const server = spawn('node', [SERVER, '--lab', lab, '--port', String(PORT)], { s
 await new Promise((ok) => server.stdout.once('data', ok));
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
@@ -171,7 +172,7 @@ try {
     const qs = side().locator('[data-testid=question]');
     assert(await qs.count() === 2, `the ledger's two questions, got ${await qs.count()}`);
     assert(await qs.first().locator('textarea').count() === 1, 'a field');
-    assert(await qs.first().getByTestId('q-decide').count() === 1 && await qs.first().getByTestId('q-both').count() === 1, 'You decide, Explore both');
+    assert(await qs.first().getByRole('button', { name: /You decide|Explore both/ }).count() === 0, 'words only, no one-click answers');
     const stage = await T('live-stage').boundingBox(); const p = await side().boundingBox();
     assert(p.x >= stage.x + stage.width, 'beside the design, not over it');
   });
@@ -187,20 +188,6 @@ try {
     assert((await f.textContent()).includes('Only what waits on him.'), 'one line with the answer');
     await f.locator('.qline').click();
     assert((await f.locator('textarea').inputValue()) === 'Only what waits on him.', 'open again');
-  });
-
-  await check('E3 "You decide" and "Explore both" are one click and fold; words replace a choice (m8)', async () => {
-    await at('#s06-ledger');
-    const q = side().locator('[data-testid=question]').nth(1);
-    const qid = await q.getAttribute('data-q');
-    await q.getByTestId('q-both').click();
-    const f = side().locator(`[data-q=${qid}]`);
-    assert(await f.getAttribute('data-folded') === '' && (await f.textContent()).includes('Explore both'), 'Explore both, folded');
-    await f.locator('.qline').click();
-    await f.locator('textarea').fill('Skip them, and say so.');
-    await f.locator('textarea').press('Enter');
-    assert((await side().locator(`[data-q=${qid}]`).textContent()).includes('Skip them'), 'words now');
-    assert(!(await side().locator(`[data-q=${qid}]`).textContent()).includes('Explore both'), 'the choice went');
   });
 
   await check('rows 42/44 s06-answered, s06-overview: three answered fold to a line each in The judges ask', async () => {
@@ -308,7 +295,7 @@ try {
   });
 
   // ---- On disk ----
-  await check('on disk: a scenario note, an answer with its question, a choice, the gate note', async () => {
+  await check('on disk: a scenario note, an answer with its question, the gate note', async () => {
     await page.goto(BASE); await page.locator('.grid .tile').first().waitFor();
     await T('count').click();
     await page.getByLabel('Note on the whole gate').fill('Calmer, please.');
@@ -316,18 +303,13 @@ try {
     const qid = await q.getAttribute('data-q');
     await q.locator('textarea').fill('Yes, the whole week.');
     await q.locator('textarea').press('Enter');
-    const q2 = home().locator('[data-testid=question]:not([data-folded])').first();
-    const qid2 = await q2.getAttribute('data-q');
-    await q2.getByTestId('q-decide').click();
     await page.locator('.grid .tile .th').first().click();
     await T('card-count').click();
     await T('foot-note').fill('This scenario reads well.');
     await T('foot-note').press('Enter');
-    const d = await waitFb((x) => x.notes.length >= 4, 'four notes');
+    const d = await waitFb((x) => x.notes.length >= 3, 'three notes');
     const a = d.notes.find((n) => n.id === `a-${qid}`);
     assert(a && a.text === 'Yes, the whole week.' && a.about.question === qid && a.question && a.choice === null, `answer ${JSON.stringify(a)}`);
-    const b = d.notes.find((n) => n.id === `a-${qid2}`);
-    assert(b && b.choice === 'decide', `choice ${JSON.stringify(b)}`);
     assert(d.notes.find((n) => n.id === 'gate')?.text === 'Calmer, please.', 'gate note');
     const s = d.notes.find((n) => n.text === 'This scenario reads well.');
     assert(s && s.about.direction && s.about.scenario && !s.number, `scenario note ${JSON.stringify(s?.about)}`);
@@ -337,6 +319,7 @@ try {
 } finally {
   await browser.close();
   server.kill();
+  rmSync(lab, { recursive: true, force: true });
 }
 console.log(results.join('\n'));
 console.log(failed ? `\n${failed} failed` : `\nall ${results.length} passed`);

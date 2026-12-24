@@ -1,40 +1,111 @@
-// Icons carry the board's controls; their words live in the tooltip and the accessible name (D23).
-const PATHS = {
-  back: 'M10 3 5 8l5 5',
-  left: 'M10 3 5 8l5 5',
-  right: 'm6 3 5 5-5 5',
-  close: 'M4 4l8 8M12 4l-8 8',
-  info: 'M8 7v4.5M8 4.6v.1M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0Z',
-  play: 'M5 3.5v9l7-4.5-7-4.5Z',
-  frames: 'M2 3.5h5v4H2zM9 3.5h5v4H9zM2 9.5h5v4H2zM9 9.5h5v4H9z',
-  across: 'M2 4h12M2 8h12M2 12h12M5 2.5v3M10 6.5v3M7 10.5v3',
-  restart: 'M3 8a5 5 0 1 0 1.5-3.6M3 2.5v2.5h2.5',
-  zoomin: 'M7 4.5v5M4.5 7h5M11 11l3 3M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0Z',
-  zoomout: 'M4.5 7h5M11 11l3 3M12 7A5 5 0 1 1 2 7a5 5 0 0 1 10 0Z',
-  filter: 'M2 3.5h12L9.5 9v4l-3 1.5V9L2 3.5Z',
-  notes: 'M3 2.5h10v9H7l-3 2.5v-2.5H3z',
-  comment: 'M3 2.5h10v9H7l-3 2.5v-2.5H3zM6 6h4M6 8.5h2.5',
-  star: 'm8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5L8 2Z',
-  check: 'm3 8.5 3 3 7-7',
-  eye: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8ZM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
-  trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5',
-  'k-remove': 'M5 8h6M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0Z',
-  'k-rework': 'M10.5 2.5l3 3L6 13H3v-3l7.5-7.5Z',
-  'k-variations': 'M5.5 2.5h8v8h-8zM2.5 5.5v8h8',
-  'k-note': 'M3 2.5h10v9H7l-3 2.5v-2.5H3z',
-  addcomment: 'M3 2.5h10v9H7l-3 2.5v-2.5H3zM8 4.5v4.5M5.75 6.75h4.5',
-  send: 'M8 13V3.5M4 7.5l4-4 4 4',
-  external: 'M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4',
-  grid: 'M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h4v4h-4z',
-  mic: 'M8 2a2.25 2.25 0 0 1 2.25 2.25v3.5a2.25 2.25 0 0 1-4.5 0v-3.5A2.25 2.25 0 0 1 8 2ZM4 7.75a4 4 0 0 0 8 0M8 11.75V14M6 14h4',
-  sparkle: 'M8 2l1.2 3.8L13 7l-3.8 1.2L8 12l-1.2-3.8L3 7l3.8-1.2L8 2Z',
-};
+// The board's icons are Microsoft's Fluent set, copied from @fluentui/svg-icons
+// 1.1.348 (MIT: see icons/LICENSE), only the ones it uses, each drawn for the size it
+// shows at. Icons carry the board's controls; their words live in the tooltip and the accessible name (D23).
+import copy20Regular from './icons/copy_20_regular.svg?raw';
+import copy20Filled from './icons/copy_20_filled.svg?raw';
+import open16Regular from './icons/open_16_regular.svg?raw';
+import grid16Regular from './icons/grid_16_regular.svg?raw';
+import info16Regular from './icons/info_16_regular.svg?raw';
+import tableSimple16Regular from './icons/table_simple_16_regular.svg?raw';
+import arrowLeft20Regular from './icons/arrow_left_20_regular.svg?raw';
+import chevronLeft20Regular from './icons/chevron_left_20_regular.svg?raw';
+import chevronRight20Regular from './icons/chevron_right_20_regular.svg?raw';
+import chevronDown12Regular from './icons/chevron_down_12_regular.svg?raw';
+import cursor20Regular from './icons/cursor_20_regular.svg?raw';
+import cursor20Filled from './icons/cursor_20_filled.svg?raw';
+import comment20Regular from './icons/comment_20_regular.svg?raw';
+import comment20Filled from './icons/comment_20_filled.svg?raw';
+import mic20Regular from './icons/mic_20_regular.svg?raw';
+import mic20Filled from './icons/mic_20_filled.svg?raw';
+import note20Regular from './icons/note_20_regular.svg?raw';
+import note20Filled from './icons/note_20_filled.svg?raw';
+import bot20Regular from './icons/bot_20_regular.svg?raw';
+import bot20Filled from './icons/bot_20_filled.svg?raw';
+import options20Regular from './icons/options_20_regular.svg?raw';
+import zoomIn20Regular from './icons/zoom_in_20_regular.svg?raw';
+import zoomOut20Regular from './icons/zoom_out_20_regular.svg?raw';
+import fullScreenMaximize20Regular from './icons/full_screen_maximize_20_regular.svg?raw';
+import fullScreenMaximize20Filled from './icons/full_screen_maximize_20_filled.svg?raw';
+import fullScreenMaximize16Regular from './icons/full_screen_maximize_16_regular.svg?raw';
+import play16Filled from './icons/play_16_filled.svg?raw';
+import grid20Regular from './icons/grid_20_regular.svg?raw';
+import arrowCounterclockwise20Regular from './icons/arrow_counterclockwise_20_regular.svg?raw';
+import open20Regular from './icons/open_20_regular.svg?raw';
+import info20Regular from './icons/info_20_regular.svg?raw';
+import layer20Regular from './icons/layer_20_regular.svg?raw';
+import filter16Regular from './icons/filter_16_regular.svg?raw';
+import rowTriple20Regular from './icons/row_triple_20_regular.svg?raw';
+import star16Filled from './icons/star_16_filled.svg?raw';
+import eye16Regular from './icons/eye_16_regular.svg?raw';
+import location16Filled from './icons/location_16_filled.svg?raw';
+import dismiss20Regular from './icons/dismiss_20_regular.svg?raw';
+import dismiss16Regular from './icons/dismiss_16_regular.svg?raw';
+import checkmark16Regular from './icons/checkmark_16_regular.svg?raw';
+import arrowReply16Regular from './icons/arrow_reply_16_regular.svg?raw';
+import arrowUp16Regular from './icons/arrow_up_16_regular.svg?raw';
+import delete16Regular from './icons/delete_16_regular.svg?raw';
+import sparkle16Regular from './icons/sparkle_16_regular.svg?raw';
+import bot16Filled from './icons/bot_16_filled.svg?raw';
+import note16Filled from './icons/note_16_filled.svg?raw';
+import subtractCircle16Regular from './icons/subtract_circle_16_regular.svg?raw';
+import subtractCircle16Filled from './icons/subtract_circle_16_filled.svg?raw';
+import edit16Regular from './icons/edit_16_regular.svg?raw';
+import edit16Filled from './icons/edit_16_filled.svg?raw';
+import copy16Regular from './icons/copy_16_regular.svg?raw';
+import copy16Filled from './icons/copy_16_filled.svg?raw';
+import comment16Regular from './icons/comment_16_regular.svg?raw';
+import comment16Filled from './icons/comment_16_filled.svg?raw';
 
-export function Icon({ name, className = '' }) {
-  return (
-    <svg className={`ic ${className}`} viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"
-      fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d={PATHS[name]} />
-    </svg>
-  );
+// The board's name for it: its size, how it's drawn, and how it's drawn when it's on.
+const ICONS = {
+  across16: [16, tableSimple16Regular],
+  info16: [16, info16Regular],
+  frames16: [16, grid16Regular],
+  external16: [16, open16Regular],
+  variations: [20, copy20Regular, copy20Filled],
+  back: [20, arrowLeft20Regular],
+  left: [20, chevronLeft20Regular],
+  right: [20, chevronRight20Regular],
+  down: [12, chevronDown12Regular],
+  use: [20, cursor20Regular, cursor20Filled],
+  addcomment: [20, comment20Regular, comment20Filled],
+  mic: [20, mic20Regular, mic20Filled],
+  notes: [20, note20Regular, note20Filled],
+  agent: [20, bot20Regular, bot20Filled],
+  view: [20, options20Regular],
+  zoomin: [20, zoomIn20Regular],
+  zoomout: [20, zoomOut20Regular],
+  fit: [20, fullScreenMaximize20Regular, fullScreenMaximize20Filled],
+  wider: [16, fullScreenMaximize16Regular],
+  play: [16, play16Filled],
+  frames: [20, grid20Regular],
+  restart: [20, arrowCounterclockwise20Regular],
+  external: [20, open20Regular],
+  info: [20, info20Regular],
+  gates: [20, layer20Regular],
+  filter: [16, filter16Regular],
+  across: [20, rowTriple20Regular],
+  star: [16, star16Filled],
+  eye: [16, eye16Regular],
+  pin: [16, location16Filled],
+  close: [20, dismiss20Regular],
+  close16: [16, dismiss16Regular],
+  check: [16, checkmark16Regular],
+  agree: [16, checkmark16Regular],
+  reply: [16, arrowReply16Regular],
+  send: [16, arrowUp16Regular],
+  trash: [16, delete16Regular],
+  sparkle: [16, sparkle16Regular],
+  agent16: [16, bot16Filled],
+  notes16: [16, note16Filled],
+  'k-remove': [16, subtractCircle16Regular, subtractCircle16Filled],
+  'k-rework': [16, edit16Regular, edit16Filled],
+  'k-variations': [16, copy16Regular, copy16Filled],
+  'k-note': [16, comment16Regular, comment16Filled],
+};
+const inside = (svg) => svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>'));
+
+export function Icon({ name, className = '', on = false }) {
+  const [size, off, lit = off] = ICONS[name];
+  return <svg className={`ic ${className}`} viewBox={`0 0 ${size} ${size}`} width={size} height={size} fill="currentColor" aria-hidden="true" focusable="false" dangerouslySetInnerHTML={{ __html: inside(on ? lit : off) }} />;
 }

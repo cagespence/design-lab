@@ -66,7 +66,9 @@ async function runJob(job) {
 
   let images = [];
   if (mode === 'judge') {
-    images = job.images?.length ? job.images.map(abs) : listFiles(dir, (p) => IMAGE.test(p), new Set(['node_modules', '.git']));
+    images = Array.isArray(job.images)
+      ? job.images.map(abs)
+      : listFiles(dir, (p) => IMAGE.test(p), new Set(['node_modules', '.git', 'craft', 'scratch']));
     if (images.length > MAX_IMAGES) { log(`[family-batch] ${images.length} images; the judge sees the first ${MAX_IMAGES}\n`); images = images.slice(0, MAX_IMAGES); }
   }
   let prompt = job.prompt;
@@ -81,18 +83,18 @@ async function runJob(job) {
   log(`$ ${fam.command} ${argv.map((a) => (a === prompt ? '"<prompt>"' : JSON.stringify(a))).join(' ')}\n  (cwd ${cwd}, ${images.length} image(s))\n\n`);
 
   const capture = (fam.output ?? 'file') !== 'file';
-  let stdout = '';
+  const stdoutChunks = [];
   let timedOut = false;
   // DESIGN_LAB_MODE tells a family's own guard hook (.agents/agy-guard.mjs) whether this is a judge.
   const child = spawn(fam.command, argv, { cwd, env: { ...process.env, DESIGN_LAB_MODE: mode, DESIGN_LAB: LAB }, stdio: ['ignore', 'pipe', 'pipe'] });
-  child.stdout.on('data', (d) => { if (capture) stdout += d; log(d); });
+  child.stdout.on('data', (d) => { if (capture) stdoutChunks.push(d); log(d); });
   child.stderr.on('data', (d) => log(d));
   const timer = setTimeout(() => {
     timedOut = true;
     child.kill('SIGTERM');
     setTimeout(() => child.kill('SIGKILL'), 10_000).unref();
   }, (fam.timeout_minutes ?? 30) * 60_000);
-  let code = await new Promise((ok) => {
+  const code = await new Promise((ok) => {
     child.on('error', (e) => { log(`\n${e.message}\n`); ok(127); });
     child.on('close', (c) => ok(c ?? 1));
   });
@@ -100,6 +102,7 @@ async function runJob(job) {
   if (timedOut) return finish(124, `stopped after ${fam.timeout_minutes ?? 30} minutes (timeout_minutes)`);
   if (code !== 0) return finish(code, `${fam.command} exited ${code}`);
 
+  const stdout = capture ? Buffer.concat(stdoutChunks).toString('utf8') : '';
   if (fam.output === 'stdout') writeFileSync(out, stdout);
   else if (fam.output?.startsWith('json:')) {
     const field = fam.output.slice(5);
@@ -108,8 +111,21 @@ async function runJob(job) {
     if (typeof value !== 'string') return finish(1, `the JSON output has no "${field}" text`);
     writeFileSync(out, value);
   }
-  if (!existsSync(out)) code = finish(1, 'the tool exited 0 but wrote no output');
-  return code === 0 ? finish(0) : code;
+  if (!existsSync(out)) return finish(1, 'the tool exited 0 but wrote no output');
+  if (mode === 'judge' && out.endsWith('.json')) {
+    try {
+      const parsed = parseLooseJson(readFileSync(out, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        rmSync(out, { force: true });
+        return finish(1, 'judge output is not a JSON object');
+      }
+      writeFileSync(out, `${JSON.stringify(parsed, null, 2)}\n`);
+    } catch (e) {
+      rmSync(out, { force: true });
+      return finish(1, `judge output is not valid JSON: ${e.message}`);
+    }
+  }
+  return finish(0);
 }
 
 const args = process.argv.slice(2);

@@ -1,57 +1,79 @@
-# Subtract pass
+# Subtract pass: conceptual, structural and flow cuts on the Gate 2 winner
 
-One kept direction gets leaner before it is built at the next fidelity. Your prompt gives you:
-`LAB`, `DIRECTION_ID`, `DIR` (its folder at the stage just judged) and `GATE_FILE` (the owner's
-decisions at that gate).
+The owner locked in one winning direction at Gate 2. Before `build-harden` expands it to every
+scenario, edge case and data profile, you run **one** dedicated subtraction pass to strip out
+conceptual, structural and flow bloat so we harden a lean backbone.
 
-## Read
+Your prompt gives you: `LAB` (the lab's absolute path), `DIRECTION_ID`, `DIR` (the winner's folder
+at `sculpt`) and `GATE_FILE` (`LAB/stages/gates/gate-2.json`).
+
+Write **only** `DIR/cuts.md`. Do not edit `app/`, `states.json`, `meta.json` or any other file in
+`DIR`: `build-harden` applies `cuts.md` next.
+
+## Read first
 
 1. `LAB/AGENTS.md`, and follow it.
 2. `LAB/lab.json`: `first_class`, `edge_cases`, `constraints` and `viewports`.
-3. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule). The
-   owner's decisions bind as firmly as the spec.
-4. `LAB/taste.md`, and `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about. Parts the owner dropped at the gate (`parts` in the gate file, verdict `drop`) are the first cuts.
-5. Everything in `DIR`: the thesis, storyboards or prototype, `meta.json` and the captures.
-6. `GATE_FILE`: this direction's entry (under `kept` or `nudged`) and its note, the owner's overall
-   `note`, and `answers` to the council's questions.
+3. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md`, `LAB/brief/decisions.md` and
+   `LAB/brief/frame.md` (goals, non-goals, constraints; an assumption still marked `assumed` or
+   `open` is not a rule). `brief/decisions.md` binds as firmly as `spec.md`.
+4. `GATE_FILE`:
+   - The owner's verdict and notes for `DIRECTION_ID` (`kept` / `nudged`), overall `note`,
+     `answers`, `slot_verdicts` (`[{ direction, slot, verdict }]` — the inferred winning variant id
+     or synthesis call per variation slot, taking precedence over raw UI toggle state when present),
+     `active_variants` (the toggle left selected in the board), and `slot_notes` (what the owner
+     liked or disliked on specific variants, or on all of them: `[slot:X, all options]`).
+   - `parts` with verdict `drop` — these are mandatory first cuts.
+5. Everything in `DIR`: `app/`, `meta.json`, `states.json`, `captures/` and `captures/slots.json`.
 
-## Ask
+## What to cut (and what to leave alone)
 
-What can this direction lose and still meet every capability in the spec, every scenario, every
-first-class surface and every edge case? Look for:
+Focus **strictly on conceptual, structural and flow subtraction**. Ask: what can this direction
+lose and still fulfill every capability in `spec.md`, every scenario in `people-and-scenarios.md`,
+every first-class surface and every edge case?
 
-- duplicate paths to the same outcome
-- concepts that could merge
-- modes that could be one mode
-- controls that only exist for rare cases
-- settings a sensible default could replace
-- anything the owner's note or `brief/decisions.md` pushes against
+Hunt for:
 
-When `DIR` holds F1, F2 or F3 artifacts, also check **micro-UI chrome** across the screens:
+- **Dropped parts & losing concepts:** anything marked `drop` in `GATE_FILE`, concepts from
+  variation-slot options rejected by `slot_verdicts` / `active_variants`, or ideas the owner's gate
+  notes / `brief/decisions.md` pushed against.
+- **Duplicate paths** to the same outcome (two ways to start, filter, edit or commit the same job).
+- **Mergeable nouns** (two domain objects or collections that behave like one concept to the user).
+- **Collapsible modes or views** (separate edit/view, list/manage, or setup/work modes that can be
+  one direct surface).
+- **Rare-case controls & exposed plumbing** (controls only needed in edge cases, or system toggles
+  that should just happen automatically).
+- **Settings replaceable by a strong default** (knobs and preferences where one smart default covers
+  95% of cases).
 
-- redundant inner borders or dividers inside modals, drawers or panels already separated by space
-  or surface;
-- dynamic count badges or counters that repeat what the visible preview or list already shows;
-- floating external status chips (such as "From View") that belong inside the control they
-  describe;
-- exposed plumbing toggles (such as "Auto-run") that should just work by default;
-- non-default compact sizes or density tweaks with no scenario or constraint justifying them.
+**Leave micro-UI chrome to the automated Craft Floor.** Do **not** spend cuts on inner dividers,
+padding tweaks, badge styling, sibling button heights, long button labels or wording polish —
+`captures/craft-dom.json` and `tools/craft.mjs` enforce those automatically. Keep `cuts.md` 100%
+focused on mental model, nouns, modes, flows and structural simplicity.
 
-Before cutting anything—concept or chrome—ask **why it might be there**. If it carries a real
-domain need, **fold** that job into an existing control or surface instead of silently deleting it.
-A real cut moves a job into something that already exists. Hiding a common action behind a menu,
-sheet or second screen is not a cut: it adds a step, and often a mode.
+## Domain-safety rules
 
-Never cut a first-class surface, the handling of an edge case or constraint, or anything a decision
-in `brief/decisions.md` requires. If the owner's note asks to keep something, it stays.
+- **Ask why it might be there before cutting.** If an element carries a real domain job, **fold**
+  that job into an existing concept, control or surface instead of silently deleting it.
+- **Hiding is not cutting.** Pushing a frequent action behind a kebab menu, modal, sheet or second
+  screen adds a step and often creates a new mode — only cut when the job truly disappears or
+  merges cleanly.
+- **Hard floors:** never cut a first-class surface in `lab.json`, the handling of an edge case or
+  constraint, or anything required by `brief/decisions.md` or explicitly kept by the owner in
+  `GATE_FILE` (including winning variants or syntheses named in `slot_verdicts`).
 
 ## Write `DIR/cuts.md`
 
-1. **Cuts.** For each cut: what goes, *why it might be there*, what absorbs or folds its job, and
-   which spec capability (by number, for example "spec 3.2") or scenario (by number) proves
-   nothing is lost.
-2. **Rejected cuts.** The cuts you considered and rejected, each with the reason.
-3. **Result.** `Concept count: before N, after M`, and the new list of nouns.
+Use these exact three sections:
 
-Write nothing else. Don't edit the artifacts or any other file in `DIR`: the next stage's builder
-applies `cuts.md`. Return a one-paragraph summary.
+1. **Cuts.** For each cut:
+   - What goes (noun, mode, path, setting or dropped part).
+   - Why it might be there (what job it tried to do).
+   - What absorbs or folds that job (or why the job is unnecessary).
+   - Which spec capability (e.g. `spec 3.2`) or scenario (by number) proves nothing is lost.
+2. **Rejected cuts.** Concepts, modes or flows you seriously considered cutting and kept, each with
+   the concrete reason.
+3. **Result.** `Concept count: before N, after M`, followed by the updated list of nouns.
+
+Return a one-paragraph summary: how many cuts you made, the concept count change (`N → M`), and the
+single biggest structural simplification `build-harden` should make.

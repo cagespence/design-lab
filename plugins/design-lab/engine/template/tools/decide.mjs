@@ -18,7 +18,6 @@ const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/decisio
 
 export const DEFAULT_DECISIONS_CONFIG = {
   enabled: false,
-  mode: 'shadow',
   providers: 'auto',
   keychain: true,
   gemini_resolution: 'medium',
@@ -28,7 +27,6 @@ export const DEFAULT_DECISIONS_CONFIG = {
     fail: 0.75,
     uncertain_low: 0.40,
     split: 0.30,
-    audit_sample: 0.1,
   },
 };
 
@@ -379,8 +377,9 @@ export async function callJev({ state, questions, images = {}, model, maxSide = 
       const c = {};
       const t = copy.criteria.true ?? copy.criteria.true_description;
       const f = copy.criteria.false ?? copy.criteria.false_description;
-      if (typeof t === 'string' && t) c.true = t;
-      if (typeof f === 'string' && f) c.false = f;
+      const hasVal = (v) => (typeof v === 'string' && v.trim()) || (v != null && typeof v === 'object' && Object.keys(v).length > 0);
+      if (hasVal(t)) c.true = t;
+      if (hasVal(f)) c.false = f;
       if (Object.keys(c).length) copy.criteria = c;
       else delete copy.criteria;
     }
@@ -446,7 +445,39 @@ export async function callGemini({ state, questions, images = {}, model, resolut
   }
 
   // Filter out Jev-only `box` questions; map noul criteria to true_description/false_description;
-  // flatten choice object criteria { description, example } to strings referencing inline images.
+  // flatten structured object criteria uniformly for both noul and choice.
+  const imgKeys = new Set(Object.keys(images));
+  const flattenCriterion = (v) => {
+    if (typeof v === 'string') return v.trim();
+    if (v && typeof v === 'object') {
+      const parts = [];
+      const main = String(v.what ?? v.description ?? '').trim();
+      if (main) parts.push(main);
+      const notFor = typeof v.not_for === 'string'
+        ? v.not_for.trim()
+        : Array.isArray(v.not_for) && v.not_for.length
+          ? v.not_for.map((x) => String(x).trim()).filter(Boolean).join('; ')
+          : '';
+      if (notFor) parts.push(`Not for: ${notFor}.`);
+      if (Array.isArray(v.examples) && v.examples.length) {
+        const list = v.examples.map((x) => String(x).trim()).filter(Boolean);
+        if (list.length) parts.push(`Examples: ${list.join(', ')}.`);
+      }
+      if (v.example != null && String(v.example).trim()) {
+        const ex = String(v.example).trim();
+        parts.push(imgKeys.has(ex) ? `(see Image "${ex}")` : `Example: ${ex}.`);
+      }
+      if (parts.length) return parts.join(' ');
+      try {
+        const s = JSON.stringify(v);
+        return s && s !== '{}' && s !== '[]' ? s : '';
+      } catch {
+        return '';
+      }
+    }
+    return v != null ? String(v).trim() : '';
+  };
+
   const geminiQuestions = {};
   const skipped = [];
   for (const [qid, q] of Object.entries(questions)) {
@@ -457,24 +488,16 @@ export async function callGemini({ state, questions, images = {}, model, resolut
     const copy = { ...q };
     if (copy.type === 'noul' && copy.criteria && typeof copy.criteria === 'object') {
       const c = {};
-      const t = copy.criteria.true_description ?? copy.criteria.true;
-      const f = copy.criteria.false_description ?? copy.criteria.false;
-      if (typeof t === 'string' && t) c.true_description = t;
-      if (typeof f === 'string' && f) c.false_description = f;
+      const t = flattenCriterion(copy.criteria.true_description ?? copy.criteria.true);
+      const f = flattenCriterion(copy.criteria.false_description ?? copy.criteria.false);
+      if (t) c.true_description = t;
+      if (f) c.false_description = f;
       if (Object.keys(c).length) copy.criteria = c;
       else delete copy.criteria;
     } else if (copy.type === 'choice' && copy.criteria && typeof copy.criteria === 'object') {
       const flat = {};
       for (const [opt, val] of Object.entries(copy.criteria)) {
-        if (typeof val === 'string') {
-          flat[opt] = val;
-        } else if (val && typeof val === 'object') {
-          const desc = String(val.description ?? '').trim();
-          const ex = val.example ? `(see Image "${val.example}")` : '';
-          flat[opt] = [desc, ex].filter(Boolean).join(' ') || opt;
-        } else {
-          flat[opt] = String(val ?? opt);
-        }
+        flat[opt] = flattenCriterion(val) || opt;
       }
       copy.criteria = flat;
     }
@@ -874,7 +897,6 @@ if (isMain) {
       lab: rel(LAB) || '.',
       checked_at: new Date().toISOString(),
       enabled: Boolean(cfg.enabled),
-      mode: cfg.mode,
       providers_config: cfg.providers,
       gemini_resolution: cfg.gemini_resolution,
       thresholds: cfg.thresholds,
@@ -888,7 +910,7 @@ if (isMain) {
     if (asJson) {
       console.log(JSON.stringify(status, null, 2));
     } else {
-      console.log(`Decision engine: ${status.enabled ? 'enabled' : 'disabled'} (mode: ${status.mode}, providers: ${status.providers_config})`);
+      console.log(`Decision engine: ${status.enabled ? 'enabled' : 'disabled'} (providers: ${status.providers_config})`);
       console.log(`  jev:    ${auth.jev.available ? `ready (${auth.jev.source})` : 'not configured'}`);
       console.log(`  gemini: ${auth.gemini.available ? `ready (${auth.gemini.source})` : 'not configured'}`);
       console.log(`  keychain fallback: ${auth.keychain_allowed ? 'allowed (macOS orchestrator)' : 'off'}`);

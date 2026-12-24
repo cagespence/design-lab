@@ -1,6 +1,6 @@
 # Clean up voice notes from a gate review
 
-The owner talked while clicking and pointing through a design-lab gate board. Each note below came
+The owner talked while clicking through a design-lab gate board. Each note below came
 from local speech recognition (Whisper) and may have short-pause splits, filler words, or misheard
 product/UI terms. Clean them up while keeping the owner's voice intact.
 
@@ -20,14 +20,18 @@ Return **only** one JSON object — no prose before or after it.
    Never merge notes on different directions, unrelated parts, or **different variation options**
    (`about.slot` + `about.variant` differ). When a note references a variation slot (`about.slot`,
    `about.variant`, `about.variant_label`), preserve what the owner liked or disliked about that
-   specific variant using the slot and option labels in the input.
+   specific variant using the slot and option labels in the input. `about.slot_scope: "all"` means
+   the note is about every option of that slot: keep it apart from notes on one option.
+   A note with a `voice.trail` is one running note over several screens (each entry is where the
+   owner was when they said the words in `said`): keep its paragraphs, and use the trail to work out
+   what "this" and "here" mean.
 3. **Drop empty meta-narration.** If a note contains *only* navigation chatter ("let's check the
    next frame", "okay moving on") with no feedback, list its `id` in `removals`.
 4. **Only set `kind` when explicit and on a box mark.** If a note has a box region (`w > 0.005` or
    `h > 0.005`) and the owner explicitly asks to remove it ("remove this", "cut this", "kill this"),
    rework it ("rework this", "redesign this"), or see options ("show variations of this"), set
    `kind` to `"remove"`, `"rework"`, or `"variations"`. Otherwise omit `kind`.
-5. **Route clear answers to open chair questions.** If a note clearly answers one of the gate's
+5. **Route clear answers to open gate questions.** If a note clearly answers one of the gate's
    `questions` (by topic or phrasing), emit an entry in `answers` (`choice`: `"decide"` if they
    left it to the lab, `"both"` if they asked to explore both, else `null`). If the note *only*
    answered that question, include its `id` in `from_notes` and `removals`.

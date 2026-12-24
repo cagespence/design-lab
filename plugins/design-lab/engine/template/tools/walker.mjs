@@ -1,49 +1,147 @@
-// A small browser a walker agent drives one command at a time, the way a person would:
-// it only sees what's on screen, and acts on numbered controls.
+// A private headless browser a walker agent drives one command at a time, the way a person would.
 //
-//   node tools/walker.mjs start <session> <url> <viewport from lab.json> [shotsDir]
+//   node tools/walker.mjs start <session> <url> <viewport> [shotsDir]
 //   node tools/walker.mjs <session> look
 //   node tools/walker.mjs <session> click <n>
 //   node tools/walker.mjs <session> type <n> "<text>"
 //   node tools/walker.mjs <session> press <Key>
 //   node tools/walker.mjs <session> scroll up|down
+//   node tools/walker.mjs <session> goto <hash-or-url>     (switch scenario route in a grouped persona session)
+//   node tools/walker.mjs <session> profile <name>         (switch window.gateSetDataProfile(name) if present)
 //   node tools/walker.mjs <session> shot <label>
 //   node tools/walker.mjs <session> stop
-//
-// "start" runs a background server for the session, which stops by itself after 15 idle minutes.
-// Every action is logged to stages/tmp/walker/<session>.log.jsonl with "changed": whether anything
-// on screen changed. An action that changed nothing says so, and three in a row add a warning
-// (tools/walks-summary.mjs counts them as dead clicks).
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { appendFileSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DEFAULT_VIEWPORT, LAB, VIEWPORTS, ensureDir, playwright, viewportOptions } from './lib.mjs';
 
+function realOr(p) {
+  let cur = resolve(p);
+  const rest = [];
+  while (!existsSync(cur) && dirname(cur) !== cur) {
+    rest.unshift(basename(cur));
+    cur = dirname(cur);
+  }
+  try { return join(realpathSync(cur), ...rest); } catch { return resolve(p); }
+}
+const inside = (p, root) => {
+  const r = relative(root, p);
+  return r === '' || (!r.startsWith('..') && !isAbsolute(r));
+};
+const strictlyInside = (p, root) => {
+  const r = relative(root, p);
+  return r !== '' && !r.startsWith('..') && !isAbsolute(r);
+};
+
+const STAGES_REAL = realOr(join(LAB, 'stages'));
+const FORBIDDEN_STAGES = ['gates', 'runs', 'decisions'].map((d) => realOr(join(LAB, 'stages', d)));
+const SESSION_RE = /^[a-zA-Z0-9._-]+$/;
+
+function validateSession(session) {
+  const s = String(session ?? '');
+  if (!s || !SESSION_RE.test(s) || s === '.' || s.includes('..')) {
+    throw new Error(`Invalid session name "${session}": use only letters, digits, ".", "_", or "-" (no "/" or "..").`);
+  }
+  return s;
+}
+
+function validateShotsDir(shotsDir) {
+  const s = String(shotsDir ?? '').trim();
+  let candidate;
+  if (isAbsolute(s)) {
+    candidate = s;
+  } else if (/^(?:\.\/)?stages(?:\/|$)/.test(s)) {
+    candidate = resolve(LAB, s);
+  } else {
+    const cwdCand = realOr(resolve(s));
+    candidate = strictlyInside(cwdCand, STAGES_REAL) && !FORBIDDEN_STAGES.some((f) => inside(cwdCand, f))
+      ? cwdCand
+      : resolve(LAB, s);
+  }
+  const resolved = realOr(candidate);
+  if (!strictlyInside(resolved, STAGES_REAL)) {
+    throw new Error(`Invalid shotsDir "${shotsDir}": must be strictly inside stages/ (${STAGES_REAL}).`);
+  }
+  const hit = FORBIDDEN_STAGES.find((f) => inside(resolved, f));
+  if (hit) {
+    throw new Error(`Invalid shotsDir "${shotsDir}": cannot write inside protected folder (${relative(LAB, hit)}).`);
+  }
+  return resolved;
+}
+
+function validateNavUrl(raw, { allowHash = false, baseUrl = null } = {}) {
+  const s = String(raw ?? '').trim();
+  if (!s) throw new Error('Navigation URL/path is required.');
+  if (allowHash && s.startsWith('#')) {
+    if (!baseUrl) throw new Error('Cannot navigate to hash without an active page.');
+    return `${baseUrl}${s}`;
+  }
+  let filePath;
+  let search = '';
+  let hash = '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) {
+    if (!/^file:\/\//i.test(s)) {
+      throw new Error(`Blocked URL "${s}": walker only opens local files inside stages/.`);
+    }
+    let parsed;
+    try { parsed = new URL(s); } catch { throw new Error(`Malformed file URL "${s}".`); }
+    if (parsed.hostname && parsed.hostname !== 'localhost') {
+      throw new Error(`Blocked remote file URL "${s}".`);
+    }
+    search = parsed.search;
+    hash = parsed.hash;
+    const clean = new URL(parsed.href);
+    clean.search = '';
+    clean.hash = '';
+    filePath = fileURLToPath(clean);
+  } else {
+    const hashIdx = s.indexOf('#');
+    const pathPart = hashIdx >= 0 ? s.slice(0, hashIdx) : s;
+    hash = hashIdx >= 0 ? s.slice(hashIdx) : '';
+    const cwdCand = resolve(pathPart);
+    filePath = existsSync(cwdCand) ? cwdCand : resolve(LAB, pathPart);
+  }
+  const real = realOr(filePath);
+  if (!strictlyInside(real, STAGES_REAL) || FORBIDDEN_STAGES.some((f) => inside(real, f))) {
+    throw new Error(`Blocked path "${raw}": walker may only open files inside stages/ (excluding gates, runs, decisions).`);
+  }
+  return `${pathToFileURL(real).href}${search}${hash}`;
+}
+
 const SESSIONS = ensureDir(join(LAB, 'stages/tmp/walker'));
-const sessionFile = (s) => join(SESSIONS, `${s}.json`);
+const sessionFile = (s) => join(SESSIONS, `${validateSession(s)}.json`);
 const [first, ...rest] = process.argv.slice(2);
 
 async function startSession([session, url, viewport = DEFAULT_VIEWPORT, shotsDir]) {
   if (!session || !url) throw new Error(`usage: walker.mjs start <session> <url> <${Object.keys(VIEWPORTS).join('|')}> [shotsDir]`);
-  rmSync(sessionFile(session), { force: true });
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', session, url, viewport, shotsDir ?? join(SESSIONS, session)], { detached: true, stdio: 'ignore' });
+  const safeSession = validateSession(session);
+  const safeUrl = validateNavUrl(url);
+  const safeShotsDir = validateShotsDir(shotsDir ?? join(SESSIONS, safeSession));
+  rmSync(sessionFile(safeSession), { force: true });
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', safeSession, safeUrl, viewport, safeShotsDir], { detached: true, stdio: 'ignore' });
   child.unref();
-  for (let i = 0; i < 100 && !existsSync(sessionFile(session)); i++) await new Promise((r) => setTimeout(r, 150));
-  if (!existsSync(sessionFile(session))) throw new Error('walker server did not start');
-  console.log(await send(session, 'look', []));
+  for (let i = 0; i < 100 && !existsSync(sessionFile(safeSession)); i++) await new Promise((r) => setTimeout(r, 150));
+  if (!existsSync(sessionFile(safeSession))) throw new Error('walker server did not start');
+  console.log(await send(safeSession, 'look', []));
 }
 
 async function send(session, cmd, args) {
-  if (!existsSync(sessionFile(session))) throw new Error(`no session "${session}". Run start first.`);
-  const { port } = JSON.parse(readFileSync(sessionFile(session), 'utf8'));
+  const safeSession = validateSession(session);
+  if (cmd === 'goto') {
+    const dest = String(args[0] ?? '').trim();
+    if (!dest.startsWith('#')) validateNavUrl(dest);
+  }
+  if (!existsSync(sessionFile(safeSession))) throw new Error(`no session "${safeSession}". Run start first.`);
+  const { port } = JSON.parse(readFileSync(sessionFile(safeSession), 'utf8'));
   const res = await fetch(`http://127.0.0.1:${port}/`, { method: 'POST', body: JSON.stringify({ cmd, args }) });
-  return res.text();
+  const text = await res.text();
+  if (!res.ok) throw new Error(text || `walker request failed (${res.status})`);
+  return text;
 }
 
-// Runs inside the page. Numbers every control that is on screen and collects the text a person can see.
 function snapshot() {
   const vw = innerWidth, vh = innerHeight;
   const onScreen = (r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
@@ -88,9 +186,6 @@ function snapshot() {
   ].join('\n');
 }
 
-// Runs inside the page. What a person sees, as one string: the hash, the visible text, the controls
-// with their values and states, and the scroll position. Unlike snapshot() it touches nothing, so
-// taking it before an action can't renumber the controls the walker is about to use.
 function screenKey() {
   const vw = innerWidth, vh = innerHeight;
   const onScreen = (r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
@@ -112,21 +207,29 @@ function screenKey() {
 }
 
 async function serveSession([session, url, viewport, shotsDir]) {
+  const safeSession = validateSession(session);
+  const navUrl = validateNavUrl(url);
+  const safeShotsDir = validateShotsDir(shotsDir ?? join(SESSIONS, safeSession));
   const { chromium } = playwright();
   const browser = await chromium.launch();
   const page = await browser.newPage(viewportOptions(viewport));
   const errors = [];
+  const parsedNav = new URL(navUrl);
+  const initialHash = parsedNav.hash;
+  parsedNav.hash = '';
+  let baseUrl = parsedNav.href;
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(url.startsWith('/') ? `file://${resolve(url)}` : url, { waitUntil: 'load' });
+  await page.goto(navUrl, { waitUntil: 'load' });
   await page.waitForTimeout(250);
-  const log = join(SESSIONS, `${session}.log.jsonl`);
-  writeFileSync(log, ''); // a fresh log per session, so a re-run walk doesn't count the last one's dead clicks
+  const log = join(SESSIONS, `${safeSession}.log.jsonl`);
+  writeFileSync(log, '');
   let actions = 0;
   let unchangedStreak = 0;
+  let currentScenario = (initialHash.match(/^#(s\d+)/) ?? [])[1] ?? null;
   const screenHash = async () => createHash('sha1').update(await page.evaluate(screenKey).catch(() => '')).digest('hex');
   let idle;
   const bump = () => { clearTimeout(idle); idle = setTimeout(stop, 15 * 60 * 1000); };
-  async function stop() { await browser.close().catch(() => {}); rmSync(sessionFile(session), { force: true }); process.exit(0); }
+  async function stop() { await browser.close().catch(() => {}); rmSync(sessionFile(safeSession), { force: true }); process.exit(0); }
   const target = (n) => page.locator(`[data-walk-ref="${n}"]`).first();
 
   const server = createServer(async (req, res) => {
@@ -139,12 +242,49 @@ async function serveSession([session, url, viewport, shotsDir]) {
     const prevHash = isAction ? await screenHash() : null;
     try {
       if (cmd === 'look') out = await page.evaluate(snapshot);
-      else if (cmd === 'stop') { res.end(`stopped after ${actions} actions`); appendFileSync(log, JSON.stringify({ cmd }) + '\n'); return stop(); }
+      else if (cmd === 'stop') { res.end(`stopped after ${actions} actions`); appendFileSync(log, JSON.stringify({ cmd, scenario: currentScenario }) + '\n'); return stop(); }
       else if (cmd === 'shot') {
-        ensureDir(shotsDir);
-        const p = join(shotsDir, `${args[0] ?? `shot-${actions}`}.png`);
+        const label = String(args[0] ?? `shot-${actions}`);
+        if (!SESSION_RE.test(label) || label === '.' || label.includes('..')) {
+          res.writeHead(403);
+          return res.end(`Invalid shot label "${label}": use only letters, digits, ".", "_", or "-".`);
+        }
+        ensureDir(safeShotsDir);
+        const p = join(safeShotsDir, `${label}.png`);
+        if (!strictlyInside(realOr(p), safeShotsDir)) {
+          res.writeHead(403);
+          return res.end(`Blocked shot path "${label}": escapes shotsDir.`);
+        }
         await page.screenshot({ path: p });
         out = `saved ${p}`;
+      } else if (cmd === 'goto') {
+        const dest = String(args[0] ?? '');
+        let targetUrl;
+        try {
+          targetUrl = validateNavUrl(dest, { allowHash: true, baseUrl });
+        } catch (err) {
+          res.writeHead(403);
+          return res.end(err.message);
+        }
+        if (!dest.trim().startsWith('#')) {
+          const parsedDest = new URL(targetUrl);
+          parsedDest.hash = '';
+          baseUrl = parsedDest.href;
+        }
+        currentScenario = (new URL(targetUrl).hash.match(/^#(s\d+)/i) ?? [])[1] ?? currentScenario;
+        unchangedStreak = 0;
+        await page.goto(targetUrl, { waitUntil: 'load' });
+        await page.waitForTimeout(250);
+        out = `Navigated to ${dest}\n\n${await page.evaluate(snapshot)}`;
+      } else if (cmd === 'profile') {
+        const prof = String(args[0] ?? 'typical');
+        const ok = await page.evaluate((p) => {
+          if (typeof window.gateSetDataProfile !== 'function') return false;
+          window.gateSetDataProfile(p);
+          return true;
+        }, prof);
+        await page.waitForTimeout(200);
+        out = ok ? `Switched data profile to "${prof}".\n\n${await page.evaluate(snapshot)}` : `This prototype does not expose window.gateSetDataProfile().`;
       } else {
         actions += 1;
         if (cmd === 'click') await target(args[0]).click({ timeout: 3000 });
@@ -170,11 +310,11 @@ async function serveSession([session, url, viewport, shotsDir]) {
       if (unchangedStreak >= 3) out += '\nWarning: 3 actions in a row changed nothing on screen. Try another path or give up.';
     }
     if (errors.length) out += `\n\n(The page reported ${errors.length} script error(s).)`;
-    appendFileSync(log, JSON.stringify(isAction ? { cmd, args, actions, changed } : { cmd, args, actions }) + '\n');
+    appendFileSync(log, JSON.stringify(isAction ? { cmd, args, actions, changed, scenario: currentScenario } : { cmd, args, actions, scenario: currentScenario }) + '\n');
     res.end(out);
   });
   server.listen(0, '127.0.0.1', () => {
-    writeFileSync(sessionFile(session), JSON.stringify({ port: server.address().port, pid: process.pid }));
+    writeFileSync(sessionFile(safeSession), JSON.stringify({ port: server.address().port, pid: process.pid }));
     bump();
   });
 }

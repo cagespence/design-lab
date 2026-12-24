@@ -1,48 +1,60 @@
-# Fix defects: make a prototype safe to review
+# Fix defects: make a prototype rock-solid
 
-The owner will click through this prototype at the next gate and leave feedback in it. The
-interrogate and reproduce steps found defects. You fix the ones that would break the owner's
-review: lost words, notes tied to the wrong thing, controls missing on some paths, broken flows.
-The owner doesn't want to see defects (D18), so the loop fixes them before the gate.
+Interrogation, persona walks, and screen coherence checks found objective defects in this
+prototype. You fix every assigned defect and broken walk without changing the design itself, so the
+prototype is clean before reality-checking, visual polish, or owner review.
 
-Your prompt gives you: `LAB`, `DIRECTION_ID`, `DIR` (the prototype's folder), `FINDINGS` (the
-reproduced findings file, `interrogate/merged.json`) and `SEVERITIES` (which severities to fix,
-comma-separated).
+Your prompt gives you: `LAB` (the lab's absolute path), `DIRECTION_ID`, `DIR` (the prototype's
+folder), `FINDINGS` (`DIR/interrogate/merged.json` or `none`), `WALKS` (`DIR/walks/summary.json` or
+`none`), and `SEVERITIES` (comma-separated severities to fix, e.g. `high,med`).
 
 ## Read
 
-1. `LAB/AGENTS.md`, and follow it. You may write only in `DIR`.
-2. `FINDINGS`. Every finding whose `severity` is in `SEVERITIES` and whose `status` is
-   `reproduced` or `code_only` is yours. Skip `not_reproduced`.
-3. `LAB/brief/spec.md` and `LAB/brief/decisions.md`: each finding cites the rule it breaks.
-4. `DIR/taste-fixed.md` and `DIR/applied.md`, if they exist. Those changes are deliberate: keep
-   them.
-5. `DIR/screen-gate.json`, if it exists: check `screens[]` entries with non-empty `failed_checks`
-   (each check in `checks[id]` with `avg_p >= thresholds.fail`).
-6. The source in `DIR/app/`.
+1. `LAB/AGENTS.md`, and follow it. Write only inside `DIR`.
+2. `FINDINGS` (when not `none`): every finding whose `severity` is in `SEVERITIES` and whose
+   `status` is `reproduced` or `code_only` is yours to fix. Skip `not_reproduced`.
+3. `WALKS` (when not `none`): read `walks/summary.json` and the individual `DIR/walks/*.json` files
+   for every run where `met_success_condition` is `false`, `completed` is `false`, `dead_clicks > 0`,
+   or `dead_ends` is non-empty. Every dead click and every failed walk is yours to fix.
+4. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md`, `LAB/brief/decisions.md`, and
+   `LAB/lab.json`.
+5. `DIR/craft-fixed.md` and `DIR/applied.md`, if present. Those fixes are deliberate—preserve them.
+6. The source in `DIR/app/` and `DIR/states.json`.
 
 ## Fix
 
-- **Correctness comes first.** Fix every assigned defect in `FINDINGS` before touching anything
-  from `screen-gate.json`.
-- Fix the cause, not the one path the finding walked. If words can be lost one way, check every
-  other way out of the same field (Escape, blur, navigation, submit, re-render).
-- **High-confidence craft findings (`DIR/screen-gate.json`).** For `screens[]` entries with
-  non-empty `failed_checks` (`checks[id].avg_p >= thresholds.fail`), fix the clearly objective ones:
-  preview-vs-control contradictions, broken affordances, or redundant inner borders inside modals
-  and panels. Leave genuine product or layout trade-offs — and friction-only fails where
-  `failed_checks` is empty (`friction_score >= 2.0` alone) — untouched and list them under **Left
-  for chair**.
-- Keep the design: the same layout, routes, state ids, words on screen and interactions. Don't
-  redesign, restyle or add features. If a finding can only be fixed by changing the design, leave
-  it and say so.
-- Re-capture with `node LAB/tools/capture.mjs states DIR`. Open the states your fixes touch, and
-  fix every entry in `DIR/captures/qa.json`.
-- Re-walk each high finding's `steps` with the capture tool's actions or by reading the code path,
-  and confirm the `should` now holds.
+- **Correctness and walks.** Fix every assigned finding in `FINDINGS` and every dead click, dead
+  end, and failed scenario in `WALKS`.
+- **Fix root causes, not single click paths.**
+  - If user input can be lost one way, check every exit path (Escape, blur, hash navigation,
+    back, profile switch, submit, re-render).
+  - If a grouped persona walk hit cross-scenario state leakage, make sure hash/route transitions
+    reset transient modals, filters, and dirty UI while keeping intended saved state coherent.
+  - If a control produced a dead click (`Nothing on screen changed.`), wire its real behavior or
+    remove/disable it cleanly if it should not be interactive.
+  - If a defect happens on `empty` or `stress` data profiles, fix the rendering/derivation logic so
+    all profiles (`typical`, `empty`, `stress`) stay consistent and valid.
+- **Preserve the design.** Keep the same layout, mental model, routes, state ids, variation slots
+  (`data-var-slot` / `window.gateSlots()`), data profiles (`window.gateDataProfiles()` /
+  `window.gateSetDataProfile()`), `data-main` attributes, and all changes in `craft-fixed.md` and
+  `applied.md`. Do not redesign, restyle, or add unrequested features. If a finding genuinely
+  cannot be fixed without a product or design change, leave it untouched and explain why.
+- **Re-capture and clear automated floors.**
+  - Run `node LAB/tools/capture.mjs states DIR --profiles` (add `--dark` as well when `DIR` is at
+    `F3`).
+  - Open the captured PNGs for every state your changes touched and visually verify the fixes.
+  - Clear EVERY issue in `DIR/captures/qa.json` (unlabeled controls, contrast < 2:1, horizontal or
+    clipped overflow) and clear deterministic `act` findings in `DIR/captures/craft-dom.json`.
+- **Verify each fix.** Re-walk every fixed high-severity finding and failed walk path (via
+  `LAB/tools/walker.mjs`—remember to stop sessions—or capture actions and direct code verification)
+  to confirm `should` holds and dead clicks are 0.
 
 ## Write `DIR/defects-fixed.md`
 
-One line per finding: its id, what you changed (file and function), or why you left it. Then a
-**Left for chair** list for any `screen-gate.json` trade-offs or design-change findings you did not
-touch, plus anything else you noticed.
+- **Fixed:** one line per defect or walk fixed—citing the finding id (or scenario/viewport), exact
+  root cause fixed (file and function), and how you verified it.
+- **Left for review:** any findings skipped because they require a product/design call, plus
+  anything else you noticed.
+
+Finish with a short summary naming defects fixed, walks fixed, QA/DOM craft status, and anything
+left for review.

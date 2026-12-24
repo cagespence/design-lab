@@ -1,13 +1,13 @@
 export const meta = {
   name: 'design-lab-claude-batch',
-  description: 'Run up to 10 Claude agents from a design lab, each following one lab prompt file',
-  whenToUse: 'Every Claude-side step of a design lab loop. Args come from the run files tools/jobs.mjs writes.',
+  description: 'Run up to 10 Claude agents from a v2 design lab, each following one lab prompt file',
+  whenToUse: 'Every Claude-side step of a design-lab loop. Args come from the run files tools/jobs.mjs writes.',
   phases: [{ title: 'Run', detail: 'one agent per task, in parallel' }],
 }
 
 // args: { lab: "/abs/path/to/lab", count: N, run: "short name", agent_prefix: "design-lab" | null,
 //         tasks: [{ label, prompt_file, values: {..}, agent?, effort?, model?, schema? }] }
-// agent (judge, walker or builder) runs the task as the plugin agent type `<agent_prefix>:<agent>`,
+// agent (reviewer, walker or builder) runs the task as the plugin agent type `<agent_prefix>:<agent>`,
 // whose frontmatter fixes its tools and model. schema "json" asks for a bare JSON object.
 if (!args || !Array.isArray(args.tasks)) throw new Error('args.tasks is required; build it with tools/jobs.mjs')
 if (args.tasks.length > 10) throw new Error(`a run holds at most 10 agents; got ${args.tasks.length}. Split it with tools/jobs.mjs.`)
@@ -37,4 +37,4 @@ const results = await parallel(args.tasks.map((t) => () => {
 
 const ok = results.filter((r) => r && r.ok).length
 log(`${ok} of ${args.tasks.length} finished`)
-return results.map((r, i) => r ?? { label: args.tasks[i].label, ok: false, result: null })
+return results.map((r, i) => r ?? { label: args.tasks[i]?.label ?? `task-${i + 1}`, ok: false, result: null })

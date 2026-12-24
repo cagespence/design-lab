@@ -16,7 +16,7 @@ export function SizeControl({ label, value, min, max, onChange, target }) {
     if (el) el.style.setProperty('--tw', `${v}px`);
   };
   return (
-    <div className="size" role="group" aria-label={label}>
+    <div className="isl size" role="group" aria-label={label}>
       <IconButton icon="zoomout" label="Smaller tiles" onClick={() => onChange(clamp(value - 60))} disabled={value <= min} />
       <Slider value={live} min={min} max={max} step={1} onValueChange={move} onValueCommit={(x) => onChange(clamp(x))} className="size-slider">
         <SliderControl><SliderTrack><SliderIndicator /><SliderThumb aria-label={label} data-testid="size" /></SliderTrack></SliderControl>

@@ -1,137 +1,176 @@
-# F3 port: rebuild the chosen prototype in the design system
+# F3 port: rebuild the hardened prototype in the hi-fi design system
 
-The owner chose one prototype to take to hi-fi. You rebuild it in the design system. This is
-round 0 of F3. Polish rounds follow, and a council judges each round by comparing its screens with
-rival products' screens. Your prompt gives you: `LAB` (the lab's absolute path), `DIRECTION_ID`,
-`IN_DIR` (the chosen prototype), `DS_DIR` (the design system folder), `ROUND_ID` (this round's id)
-and `OUT_DIR`.
+The hardened prototype is verified and the visual direction is chosen. You build round 0 (`r0`) of
+F3: establish or apply the design system in `DS_DIR` and port `IN_DIR/app/` onto it cleanly in
+light and dark themes — preserving every flow, state, route and live data profile without breaking
+verified behavior.
 
-You may write in `DS_DIR` and `OUT_DIR`, and nowhere else.
+Your prompt gives you: `LAB` (the lab's absolute path), `DIRECTION_ID`, `IN_DIR`
+(`LAB/stages/harden/DIRECTION_ID`), `DS_DIR` (`LAB/stages/F3/ds`), `VISUAL_GATE`
+(`LAB/stages/gates/<visualGateId>.json`, or `"none"`), `ROUND_ID` (e.g. `DIRECTION_ID-r0`) and
+`OUT_DIR` (`LAB/stages/F3/DIRECTION_ID/r0`).
+
+You may write only inside `DS_DIR` and `OUT_DIR`.
 
 ## Read first
 
-1. `LAB/AGENTS.md`, and follow it.
-2. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md` and `LAB/brief/decisions.md` (and `LAB/brief/frame.md`: goals, non-goals and constraints; an assumption still marked `assumed` or `open` is not a rule).
-3. `LAB/lab.json`: `viewports`, `first_class`, `edge_cases`, `constraints` and `design_system`
-   (`name`, `source`, `notes`).
-4. `LAB/taste.md`, all of it. At F3 the owner's visual preferences matter most. Then
-   `LAB/taste/README.md` if it exists: the owner's kept and let-go screens and parts. Open the images; they show what the words in `taste.md` are about. At F3, the calibration picks matter as much as the gate notes.
-5. `IN_DIR`: the whole source in `app/`, `states.json`, `meta.json`, `thesis.md`, `sources.md` or
-   `applied.md` if they exist, and the PNGs in `captures/`. This is what you must keep.
+1. `LAB/AGENTS.md`, and follow it. Never read outside the lab.
+2. `LAB/brief/spec.md`, `LAB/brief/people-and-scenarios.md`, `LAB/brief/decisions.md` and
+   `LAB/brief/frame.md` (goals, non-goals, constraints; an assumption still marked `assumed` or
+   `open` is not a rule).
+3. `LAB/lab.json`: `viewports`, `first_class`, `edge_cases`, `constraints`, `design_system`
+   (`name`, `source`, `notes`) and active `craft.rules`.
+4. `VISUAL_GATE` (if not `"none"`): read the owner's chosen visual direction (`kept` / `nudged` id
+   and notes), then read that chosen folder under `LAB/stages/visual/<chosenId>/` (`tokens.css`,
+   `styles.css`, `thesis.md`, `captures/`).
+5. `IN_DIR`: the full source in `app/`, `states.json`, `meta.json` (note `craft_exemptions`,
+   `key_states`, `concept_count`, `nouns`, `edge_routes`, `assumes`), `applied.md`,
+   `reality-check.md` (if present — read all three buckets: **1. Deliberate north-star bets**,
+   **2. Accidental mismatches**, **3. Hard blockers**), `LAB/stages/gates/gate-2b.json` (if an
+   optional Phase 3 confirmation gate ran), and the PNGs in `captures/`.
 6. `DS_DIR/README.md` and every file it names, if it exists.
+7. `LAB/references/`: `INDEX.md` syntheses and `.measure.json` measurements for spacing, type,
+   elevation and dark-mode contrast cues (never copy any single product's look).
 
-## Step 1: the design system
+## Step 1: Set up the design system in `DS_DIR`
 
-One of three cases applies.
+One of three cases applies:
 
-**`DS_DIR/README.md` exists.** Use the design system as it is.
+- **Case 1 — `DS_DIR/README.md` already exists.** Use the design system in `DS_DIR` as is.
+- **Case 2 — `lab.json` `design_system.source` is set.** The orchestrator copied the product's
+  tokens and primitives into `DS_DIR`. Use **only** what is inside `DS_DIR` (never read
+  `design_system.source` or anything outside the lab). If `DS_DIR/README.md` is missing, write one
+  documenting the tokens, primitives and plain-HTML usage. If components came from a framework,
+  reproduce their markup, class names, token names and states in plain HTML/CSS with no build step.
+  Put any missing primitive needed by the prototype into `DS_DIR/additions.css` built strictly from
+  the system's own tokens, and list it in `DS_DIR/README.md` under `"Added by the lab"`.
+- **Case 3 — Build a focused design system in `DS_DIR`.** Guided by the chosen visual direction
+  from `VISUAL_GATE` (when not `"none"`), `brief/decisions.md`, `lab.json` `design_system.notes`,
+  and `LAB/references/`, build only what this prototype needs:
+  - **`tokens.css`**: semantic color tokens (background, surface, raised surface, sunken surface,
+    text, muted text, border, strong border, accent, accent-soft, focus, success, warning, danger,
+    and chart series if used). Light values under `:root`; dark values under
+    `@media (prefers-color-scheme: dark) { :root { … } }` **and** repeated under
+    `[data-theme="dark"] { … }` so both OS dark mode and explicit dark containers work. Plus type
+    scale (system font stacks or local font files in `DS_DIR` — never loaded from the network),
+    spacing scale, radii, borders, elevation and motion durations (respecting
+    `prefers-reduced-motion`).
+  - **`components.css`**: only the primitives this prototype uses (buttons, inputs, selects,
+    checkboxes, switches, tabs, menus, dialogs/sheets, tables, cards, chips/badges, toasts, empty
+    states, focus rings). Every interactive primitive defines hover, focus-visible, active and
+    disabled states.
+  - **WCAG contrast in both themes:** body text and labels >= `4.5:1` against their surface; large
+    text, icons and control borders >= `3:1`.
+  - **`README.md`**: principles tied to `VISUAL_GATE` / `brief/decisions.md` / reference files,
+    token list, primitive markup examples, and dark-mode contract.
+  - **`specimen.html`**: light and dark showcase frames using
+    `<section data-frame="ds-light-1" data-viewport="<first viewport in lab.json>" style="width:…px;height:…px">`
+    (and `data-theme="dark"` for dark frames). Check with `node LAB/tools/capture.mjs frames DS_DIR`
+    if your sandbox allows Chromium.
 
-**`lab.json` `design_system.source` is set.** The orchestrator copied the product's design system
-into `DS_DIR`. Use only what is in `DS_DIR`. Never read `design_system.source` or anything else
-outside the lab. If `DS_DIR` has no `README.md`, write one that documents what you found: where the
-tokens are, which primitives exist, and how to use them in plain HTML. If the system's components
-are written for a framework, reproduce their markup and styles in plain HTML and CSS, with the same
-class names, token names and states, and no build step. If the prototype needs something the
-system lacks, build it from the system's own tokens in `DS_DIR/additions.css`, and list it in
-`README.md` under "Added by the lab".
+## Step 2: Port `IN_DIR/app/` into `OUT_DIR/app/`
 
-**Otherwise,** build a small design system in `DS_DIR` from `taste.md`, the references in
-`LAB/references/` (each area's `INDEX.md`, then the images) and `lab.json` `design_system.notes`.
-Small means only what this prototype needs:
+Copy `IN_DIR/app/` to `OUT_DIR/app/`. Copy the `DS_DIR` CSS files you load into `OUT_DIR/app/ds/`
+and link them with relative paths (`capture.mjs` and the gate board serve only `app/`, so nothing
+may reference files outside `app/`). Remove `neutral-kit.css`. Zero network calls and zero external
+libraries. Strip any leftover `data-var-slot` / `gateSlots` scaffolding if any remained.
 
-- **`tokens.css`.** Color tokens with names that say what they are for: background, surface,
-  raised surface, text, muted text, border, accent, focus, success, warning, danger, and data
-  series if the product shows data. Light values under `:root`. Dark values under
-  `@media (prefers-color-scheme: dark) { :root { … } }`, repeated under `[data-theme="dark"]` so one
-  page can show both themes. Then a type scale (sizes, weights and line heights, in system font
-  stacks or font files kept in `DS_DIR`, never loaded from the network), a spacing scale, radii,
-  borders, elevation and motion durations.
-- **`components.css`.** The primitives the prototype uses, and only those: for example buttons,
-  inputs, selects, checkboxes, tabs, menus, dialogs and sheets, tables, cards, chips, toasts, empty
-  states and a focus ring. Every interactive primitive has hover, focus, active and disabled
-  states.
-- **Contrast.** Body text and labels at least 4.5:1 against their background; large text, icons
-  and control borders at least 3:1. In both themes.
-- **`README.md`.** The principles in a few sentences, each tied to a quote from `taste.md` or to a
-  reference file it draws on; the tokens; each primitive with its markup; how dark mode works.
-- **`specimen.html`.** Every token and primitive, in light and dark, in frames such as
-  `<section data-frame="ds-light-1" data-viewport="<first viewport in lab.json>" style="width:…px;height:…px">`,
-  each sized exactly to that viewport. Use as many frames as the content needs, and put dark frames
-  under `data-theme="dark"`. Check them with `node LAB/tools/capture.mjs frames DS_DIR` and open
-  the PNGs.
+**Preserve everything beneath the visual layer** *(except explicit Bucket 2 reality-check
+alignments or owner overrides in `brief/decisions.md` / `gate-2b.json` below)*:
 
-Learn from the references, but don't copy any one product's look. The council will put these
-screens next to rival products' screens, so aim for something that holds up beside the best of
-them.
+- Every route (`#sNN-*`, `#edge-*`), state, flow, step and control in the same order.
+- Every word on screen and every realistic figure from `data.js`.
+- Every interactive behavior, keyboard path and scripted agent reply.
+- **`window.gateScreen()` and `window.gateApplyScreen(s)`** (restoring route, open/selected/done
+  state and active data profile).
+- **`window.gateDataProfiles()` and `window.gateSetDataProfile(name)`** (`typical`, `empty`,
+  `stress` — verified to re-render cleanly in place in both light and dark themes!).
 
-## Step 2: rebuild the prototype in `OUT_DIR/app/`
+**Apply `IN_DIR/reality-check.md` (if present):**
 
-Copy `IN_DIR/app/` to `OUT_DIR/app/`. Copy the design system files you use into `OUT_DIR/app/ds/`
-and load them from there: `capture.mjs` serves only `app/`, and the board ships only `app/`, so
-nothing may load from outside it. Remove `neutral-kit.css`. If `IN_DIR/app/` still holds variation
-slot scaffolding (`data-var-slot`, `gateSlots`, `gateSetSlot`) from an earlier gate's micro-round,
-bake in the owner's chosen variant or synthesis from `taste.md` / the last gate record and strip
-the slot scaffolding so F3 starts clean. No network and no external libraries.
+- **Bucket 2 — Accidental mismatches (apply cleanly during this port):** apply every small alignment
+  listed under `## 2. Accidental mismatches` (such as real field/role names, units, status values,
+  pagination caps, host shell boundaries, or route conventions) cleanly inside `OUT_DIR/app/` (and
+  `data.js` if affected) without altering verified flows, and log each applied fix under
+  `"Reality-check alignments"` in `OUT_DIR/changes.md`.
+- **Bucket 1 — Deliberate north-star bets (preserve verbatim):** keep every intentional leap listed
+  under `## 1. Deliberate north-star bets` intact — do **not** roll it back to match today's
+  codebase unless the owner explicitly overrode it in `brief/decisions.md` or `gate-2b.json`. Keep
+  these documented in `meta.json` `assumes`.
+- **Bucket 3 — Hard blockers:** only alter flows or constraints for Bucket 3 items when an owner
+  decision is recorded in `brief/decisions.md` or `gate-2b.json`; otherwise leave the flow intact
+  and note it under `"Found, not fixed"` in `OUT_DIR/changes.md`.
 
-**Keep everything but the visual layer:**
+**Upgrade the visual layer cleanly:**
 
-- every route, state, flow, step and control, in the same order
-- every word on screen
-- `data.js` and every number derived from it
-- the behavior of every control, including scripted agent replies
-
-**Change the visual layer:**
-
-- Every color, size, space, radius, shadow and font comes from a design system token. When you
-  finish, search the CSS for raw color values and pixel sizes. Each one that is left needs a
-  reason.
-- Every control uses the design system's primitive for it.
-- Within each screen, fix hierarchy, density, alignment and spacing so the most important thing
-  reads first, as the design system and `taste.md` direct. Layout may shift within a screen. What
-  is on the screen, and how a person moves between screens, stays.
-- Style every state each control and region has: hover, focus, active, selected, disabled,
-  loading, empty and error.
-- Dark mode follows `prefers-color-scheme`, which is what `capture.mjs --dark` sets. Every screen
-  works in both themes: no hard-coded white panels, no text or chart lines that vanish on dark.
-- Charts and other data displays use the design system's series tokens, with labels readable in
-  both themes.
-- Icons come from the design system if it has them. Otherwise use simple inline SVG, with one
-  stroke width and one size scale throughout.
-
-Every viewport in `lab.json` still works at its exact width and height, and every first-class
-surface is styled too. A surface that lives inside another product keeps its plain, unbranded host;
-only your product's part uses the design system.
-
-If you find a broken flow, don't fix it here: a fix would change the flow. List it in `changes.md`
-under "Found, not fixed".
+- Every color, font, size, spacing step, radius and shadow comes from `OUT_DIR/app/ds/` tokens.
+  Audit your CSS for stray raw colors or magic pixel values before finishing.
+- Every control uses its design-system primitive and styles all states (hover, focus-visible,
+  active, selected, disabled, loading, empty, error).
+- Refine within-screen hierarchy, alignment, density and spacing rhythm without altering flows or
+  navigation structure.
+- **Light + dark themes:** dark mode responds automatically to `prefers-color-scheme: dark` (used
+  by `capture.mjs --dark`) and `[data-theme="dark"]`. Zero hard-coded white panels, invisible
+  borders, or vanished chart/icon strokes in dark mode.
+- **Every viewport and first-class surface:** every viewport in `lab.json` fits cleanly at exact
+  dimensions. If a first-class surface lives inside a third-party host product, keep the host plain
+  and unbranded while styling your product's own surface with the design system.
+- **Never silently change a broken flow:** if you notice a flow bug, leave the flow intact and log
+  it under `"Found, not fixed"` in `OUT_DIR/changes.md`.
 
 ## Also write
 
-- **`OUT_DIR/states.json`**: `IN_DIR/states.json` with the same hashes, viewports, captions and
-  actions, and with every id's prefix changed to `ROUND_ID` (`ROUND_ID-s01-start-<viewport>`). If
-  the markup changed under a selector in `actions`, update the selector.
-- **The screen hooks**: keep `window.gateScreen()` and `window.gateApplyScreen(s)` from `IN_DIR`
-  working (add them if `IN_DIR` lacks them): the first returns a short string naming exactly which
-  screen the prototype is on, the second puts it back there. The board uses them to reopen the
-  owner's notes on the screen they were made on.
-- **`OUT_DIR/meta.json`**:
-  `{ "id": "ROUND_ID", "direction": "DIRECTION_ID", "name", "one_liner", "key_states": ["the same 3 states as IN_DIR, renamed"], "concept_count": N, "nouns": ["…"] }`.
-  Concept count and nouns stay as they were in `IN_DIR`, since the flows didn't change.
-- **`OUT_DIR/changes.md`**: which design system case applied; how the neutral kit mapped onto the
-  design system (a short table); what you added to the design system and why; anything you
-  couldn't map; "Found, not fixed".
+- **`OUT_DIR/states.json`:** copy `IN_DIR/states.json` with identical hashes, viewports, captions
+  and actions, renaming every id prefix to `ROUND_ID` (`ROUND_ID-s01-start-VIEWPORT`,
+  `ROUND_ID-edge-empty-VIEWPORT`). Update an action selector only if the markup changed under it.
+- **`OUT_DIR/meta.json`:**
+  ```json
+  {
+    "id": "ROUND_ID",
+    "direction": "DIRECTION_ID",
+    "name": "…",
+    "one_liner": "…",
+    "bet": "…",
+    "key_states": ["same key states as IN_DIR, prefixed with ROUND_ID"],
+    "concept_count": 0,
+    "nouns": ["…"],
+    "craft_exemptions": [],
+    "edge_routes": {},
+    "assumes": []
+  }
+  ```
+  Preserve `concept_count`, `nouns`, `craft_exemptions`, `edge_routes` and `assumes` from
+  `IN_DIR/meta.json`.
+- **`OUT_DIR/changes.md`:** which design system case applied (and which visual direction from
+  `VISUAL_GATE` guided it); a short neutral-kit → design-system mapping table; any additions to
+  `DS_DIR` and why; `"Reality-check alignments"` (every Bucket 2 fix applied from
+  `IN_DIR/reality-check.md` and confirmation that Bucket 1 north-star bets stayed intact, or `None`
+  if no `reality-check.md` exists); anything unmapped; `"Found, not fixed"`.
+
+## Craft Floor
+
+- Follow active `lab.json` `craft.rules` (`no_system_talk`, `no_history_on_work_surface`,
+  `no_scores_shown`) unless exempted in `meta.json` `craft_exemptions`.
+- No on-screen instructions or keyboard legends ("Click to…", "Press Space to…").
+- Keep control labels concise (`<=3` words), avoid nested boxes-in-boxes, align sibling control
+  heights side by side (within 4px), and keep `data-main` on the one primary element each screen is
+  for.
+- Clear **both** `OUT_DIR/captures/qa.json` and deterministic `act` findings in
+  `OUT_DIR/captures/craft-dom.json` across **light mode, dark mode, and all three data profiles**
+  (`typical`, `empty`, `stress`)!
 
 ## Check
 
-Run `node LAB/tools/capture.mjs states OUT_DIR --dark`. It captures every state in light and dark.
-Open PNGs of each kind (scenario, edge, first-class surface, each viewport) in both themes. Compare
-each with the same state in `IN_DIR/captures/`: the same content and controls must be there. Use
-that tool, not a browser pane: other agents share the pane at the same time, so it can show you
-their work.
+Run `node LAB/tools/capture.mjs states OUT_DIR --dark --profiles` if your sandbox allows Chromium.
+Confirm `OUT_DIR/captures/profiles.json` lists `["typical", "empty", "stress"]`. Open PNGs across
+scenarios, `#edge-*` routes, viewports, light + dark themes and `--empty`/`--stress` profiles,
+comparing against `IN_DIR/captures/` so no content or control disappeared. Fix every `qa.json` and
+`craft-dom.json` (`act`) issue before finishing.
 
-Fix every entry in `OUT_DIR/captures/qa.json`, in both themes: controls with no label, or with a
-label too faint to read. A light label on a light button renders blank, and judges count a blank
-Save or Cancel as a broken flow.
+If your sandbox blocks Chromium, note it at the top of `changes.md` and in your summary and finish
+— the orchestrator captures and checks right after via `tools/pipeline.mjs`. Never use a shared
+browser pane, and keep scratch files in `OUT_DIR/scratch/` (never inside `app/`).
 
-Keep scratch files inside `OUT_DIR`. Finish with a short summary: which design system case
-applied, what you added to it, and anything that didn't work.
+Finish with a short summary: which design system case applied, visual gate guidance used, any DS
+additions, confirmation that `gateScreen`/`gateDataProfiles` work across light and dark, and
+whether capture ran cleanly or awaits `pipeline.mjs`.

@@ -41,6 +41,7 @@ const server = spawn('node', [SERVER, '--lab', lab, '--port', String(PORT)], { s
 await new Promise((ok) => server.stdout.once('data', ok));
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await ctx.addInitScript(() => { try { localStorage.setItem('gate-board:home', 'grid'); } catch { /* frames */ } });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
@@ -140,13 +141,13 @@ try {
   await check('F2 combine round: a mix opens on its live prototype, with Frames beside it', async () => {
     await at('#edge-combine-open');
     await page.locator('.scrim iframe').first().waitFor();
-    assert(await page.getByRole('radio', { name: /Frames/ }).count() + await page.getByText(/^Frames/).count() > 0, 'Frames switch');
+    await T('start').click();
+    assert(await T('to-frames').count() === 1, 'its frames are in the Screens menu');
   });
   await check('D5 + row 99 (again here): parts on a frame as regions; a tag starts a note on the part', async () => {
     await at('#s03-thread');
     assert(await page.locator('.partr').count() > 0, 'part regions');
     await T('part-tag').first().click();
-    assert(await T('comment').getAttribute('aria-pressed') === 'true', 'comment mode on');
     assert(await T('notecard').count() > 0, 'note card open');
   });
   await check('B3 edge-nogate: says nothing waits and links to the last gate', async () => {
@@ -173,7 +174,7 @@ try {
             if (t && after && t.right > after.left + 1) out.push('title runs under the controls');
             const name = bar.querySelector('.t-main')?.getBoundingClientRect();
             if (name && (name.top < bb.top - 1 || name.bottom > bb.bottom + 1)) out.push(`title taller than the bar (${Math.round(name.height)})`);
-            for (const el of bar.querySelectorAll('button, .pos')) {
+            for (const el of bar.querySelectorAll('button:not([aria-hidden]), .pos')) {
               const b = el.getBoundingClientRect();
               if (b.width && (b.right > bb.right + 1 || b.left < bb.left - 1)) out.push(`bar: ${el.textContent || el.getAttribute('aria-label')}`);
               if (b.width && b.width < 24) out.push(`bar squeezed: ${el.textContent || el.getAttribute('aria-label')} ${b.width}`);
@@ -208,6 +209,7 @@ try {
 } finally {
   await browser.close();
   server.kill();
+  rmSync(lab, { recursive: true, force: true });
 }
 console.log(results.join('\n'));
 console.log(failed ? `${failed} failed` : `all ${results.length} passed`);

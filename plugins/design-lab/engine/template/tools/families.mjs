@@ -34,12 +34,12 @@ if (cmd === 'list') {
     if (fam.runner === 'cli') {
       console.log(`  model         ${fam.model ?? 'the CLI default'}${fam.effort ? ` (default effort ${fam.effort})` : ''}${fam.model_prefix && !String(fam.model ?? '').startsWith(fam.model_prefix) ? `  WARNING: not a ${fam.model_prefix}… model, so this family may not be what its name says` : ''}`);
       console.log(`  images        ${fam.image_args ? 'attached with ' + fam.image_args.join(' ') : 'listed in the prompt; the agent opens them'}`);
-      const conc = fam.judge_concurrency && fam.judge_concurrency !== fam.concurrency ? `${fam.concurrency} workers / ${fam.judge_concurrency} judges` : `${fam.concurrency}`;
+      const conc = fam.judge_concurrency && fam.judge_concurrency !== fam.concurrency ? `${fam.concurrency} workers / ${fam.judge_concurrency} reviewers` : `${fam.concurrency}`;
       console.log(`  jobs at once  ${conc}, stopped after ${fam.timeout_minutes} min`);
     }
-    console.log(`  browser       ${fam.browser ? 'yes: walks, browser interrogation, reproduce, F2 builds' : 'no'}`);
+    console.log(`  browser       ${fam.browser ? 'yes: walks, browser interrogation, reproduce, harden & port builds' : 'no (orchestrator captures via tools/pipeline.mjs)'}`);
   }
-  if (Object.keys(FAMILIES).length === 1) console.log('\nOnly Claude is on. Every task runs on Claude, and councils can\'t measure own-family preference. Turn on another family in lab.json "families".');
+  if (Object.keys(FAMILIES).length === 1) console.log('\nOnly Claude is on. Turn on codex or gemini in lab.json "families" for multi-family build & critic diversity.');
 } else if (cmd === 'test') {
   const wanted = (names.length ? names : Object.keys(FAMILIES)).filter((n) => FAMILIES[n]?.runner === 'cli');
   if (!wanted.length) { console.log('No command-line families to test. Turn one on in lab.json "families".'); process.exit(0); }

@@ -1,7 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { frameKey } from '../model/agentNotes.js';
 import { open, showFrame } from '../model/view.js';
 import { Pick } from './Grid.jsx';
+import { InDock } from './Dock.jsx';
 import { Icon } from './icons.jsx';
+import { Told } from './Scenario.jsx';
 import { SizeControl } from './SizeControl.jsx';
 import { FrameImage, GroupPicture } from './Thumb.jsx';
 
@@ -20,13 +23,28 @@ export function Across({ g, view, set, doc }) {
   }, []);
   const tw = view.atw ?? fit;
   const dirs = g.dirs.filter((d) => !view.filter.dirs || view.filter.dirs.includes(d.id));
+  // Come from a screen: the same one in each direction, next to each other, before everything else.
+  const here = view.card.moment ? dirs.map((d) => ({ d, f: d.groups.find((x) => x.scn === scn)?.frames.find((f) => frameKey(d, f) === view.card.moment) })) : [];
   // A frame or prototype opened from here comes back here (C3, m17).
   const go = (d, patch) => set((v) => open(patch(v), { t: 'item', dir: d.id, scn }, v.card));
   return (
     <div className="across" ref={ref} style={{ '--tw': `${tw}px` }} data-testid="across">
-      <div className="across-tools">
-        <SizeControl label="Tile size" target=".across" value={tw} min={120} max={640} onChange={(x) => set((v) => ({ ...v, atw: x }))} />
-      </div>
+      <InDock><SizeControl label="Tile size" target=".across" value={tw} min={120} max={640} onChange={(x) => set((v) => ({ ...v, atw: x }))} /></InDock>
+      <Told s={g.scenarioText(scn)} />
+      {here.filter((x) => x.f).length > 1 && (
+        <section className="arow" aria-label="The screen you were on" data-testid="across-now">
+          <div className="arh"><span className="an">The screen you were on</span></div>
+          <div className="anow" style={{ '--n': Math.min(3, here.length) }}>
+            {here.map(({ d, f }) => (
+              <div key={d.id} className="atile">
+                {f ? <button className="th" onClick={() => go(d, (v) => showFrame(v, d.id, scn, f.id))} aria-label={`${d.name}: open ${f.caption}`}><FrameImage frame={f} fit="cover" /></button>
+                  : <div className="th none"><span className="muted">No such screen</span></div>}
+                <span className="lb"><b>{d.name}</b></span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {dirs.map((d) => {
         const gr = d.groups.find((x) => x.scn === scn);
         const notes = doc.notes.filter((n) => n.about?.direction === d.id && n.about?.scenario === scn && ((n.text ?? '').trim() || n.kind));
@@ -55,7 +73,7 @@ export function Across({ g, view, set, doc }) {
                     <div key={f.id} className="atile">
                       <button className="th" onClick={() => go(d, (v) => showFrame(v, d.id, scn, f.id))} aria-label={`Open ${f.caption}`}>
                         <FrameImage frame={f} fit="cover" />
-                        {n > 0 && <span className="cnt">{n}</span>}
+                        {n > 0 && <span className="cnt"><Icon name="notes16" />{n}</span>}
                       </button>
                       <span className="lb" title={f.caption}>{f.key && <span className="key">key</span>}{f.caption}</span>
                     </div>

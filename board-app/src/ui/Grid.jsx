@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { keyOf } from '../model/gate.js';
+import { keyOf, orderedSketchGroups } from '../model/gate.js';
 import { open } from '../model/view.js';
+import { agentNotes, inScenario } from '../model/agentNotes.js';
+import { Counts } from './Counts.jsx';
 import { Icon } from './icons.jsx';
 import { FrameImage, GroupPicture, StandIn } from './Thumb.jsx';
 
@@ -50,32 +52,48 @@ export function Grid({ g, view, set, doc, tw, inert }) {
       </div>
     );
   } else if (g.kind === 'sketches') {
-    body = (
-      <div className="cards">
-        {g.dirs.filter(dirOk).map((d) => {
-          const last = view.last === d.id;
-          const n = notesOn((a) => a.direction === d.id);
-          return (
-            <div key={d.id} className="tile" data-dir={d.id} data-last={last ? '' : undefined}>
-              <button className="th" onClick={() => openCard({ t: 'sketch', dir: d.id })} aria-label={`Open ${d.name}`}>
-                <FrameImage frame={d.frames[0]} fit="cover" />
-                {n > 0 && <span className="cnt" title={`${n} ${n === 1 ? 'note' : 'notes'}`}>{n}</span>}
-                {last && <span className="lasttag">Last viewed</span>}
-              </button>
-              <div className="nm" title={d.name}>{d.name}</div>
-              {d.pick && <Pick />}
-              <div className="ol" title={d.pitch}>{d.pitch}</div>
+    const sections = orderedSketchGroups(g, view.filter);
+    const renderTile = (d) => {
+      const last = view.last === d.id;
+      const n = notesOn((a) => a.direction === d.id);
+      const line = d.pitch || d.bet || '';
+      return (
+        <div key={d.id} className="tile" data-dir={d.id} data-last={last ? '' : undefined}>
+          <button className="th" onClick={() => openCard({ t: 'sketch', dir: d.id })} aria-label={`Open ${d.name}`}>
+            <FrameImage frame={d.frames[0]} fit="cover" />
+            {n > 0 && <span className="cnt" title={`${n} ${n === 1 ? 'note' : 'notes'}`}><Icon name="notes16" />{n}</span>}
+            {last && <span className="lasttag">Last viewed</span>}
+          </button>
+          <div className="nm" title={d.name}>{d.name}</div>
+          {d.pick && <Pick />}
+          {line && <div className="ol" title={line}>{line}</div>}
+          {d.frames.length > 1 && <div className="cf"><span>{d.frames.length} frames</span></div>}
+        </div>
+      );
+    };
+    if (g.clusters?.length > 0) {
+      body = sections.map((sec, i) => (
+        <section key={sec.name ?? `cluster-${i}`} className="csec" data-cluster={sec.name ?? 'other'}>
+          {sec.name && (
+            <div className="clh">
+              <h2 className="cln">{sec.name}</h2>
+              {sec.tradeoff && <span className="clt">{sec.tradeoff}</span>}
             </div>
-          );
-        })}
-      </div>
-    );
+          )}
+          <div className="cards">{sec.dirs.map(renderTile)}</div>
+        </section>
+      ));
+    } else {
+      body = <div className="cards">{sections.flatMap((sec) => sec.dirs).map(renderTile)}</div>;
+    }
   } else {
+    const canAcross = g.dirs.length >= 2;
     body = g.dirs.filter(dirOk).map((d) => (
       <section key={d.id} className="dsec" aria-label={d.name} id={`dir-${d.id}`} data-dir={d.id}>
-        <div className="colh" title={`${d.name}${d.pitch ? `: ${d.pitch}` : ''}`}>
+        <div className="colh" title={d.name}>
           <h2 className="cn">{d.name}</h2>
           {d.pick && <Pick />}
+          {d.cluster && <span className="cluster-tag">{d.cluster}</span>}
           <span className="cp">{d.pitch}</span>
           {d.base && <span className="cb" data-testid="mix-base">Built on {d.base.name}{d.stance ? ` · ${d.stance}` : ''}</span>}
         </div>
@@ -85,20 +103,28 @@ export function Grid({ g, view, set, doc, tw, inert }) {
             const last = view.last === keyOf(card);
             const name = g.scenarioName(gr.scn);
             const n = notesOn((a) => a.direction === d.id && a.scenario === gr.scn);
+            const said = agentNotes(g, d).filter((a) => inScenario(a, { scn: gr.scn })).length;
             return (
               <div key={gr.scn} className="tile" data-dir={d.id} data-last={last ? '' : undefined} data-scn={gr.scn}>
                 <button className="th" onClick={() => openCard(card)} aria-label={`Open ${d.name}: ${name}`}>
                   <GroupPicture group={gr} />
                   {gr.start && <span className="play-mark" aria-hidden="true"><Icon name="play" /></span>}
-                  {n > 0 && <span className="cnt" title={`${n} ${n === 1 ? 'note' : 'notes'}`}>{n}</span>}
+                  <Counts mine={n} agents={said} />
                   {last && <span className="lasttag">Last viewed</span>}
                 </button>
-                <button className="sn" onClick={() => openCard({ t: 'across', scn: gr.scn })} title={`${name}: see it in every direction`}
-                  aria-label={`${name}: see this scenario in every direction`}>
-                  {g.hero.includes(gr.scn) && <Icon name="star" className="hero" />}
-                  <span className="sn-t">{name}</span>
-                  <Icon name="across" className="sn-ic" />
-                </button>
+                {canAcross ? (
+                  <button className="sn" onClick={() => openCard({ t: 'across', scn: gr.scn })} title="See it in every direction"
+                    aria-label={`${name}: see this scenario in every direction`}>
+                    {g.hero.includes(gr.scn) && <Icon name="star" className="hero" />}
+                    <span className="sn-t">{name}</span>
+                    <Icon name="across" className="sn-ic" />
+                  </button>
+                ) : (
+                  <div className="sn-static" title={name}>
+                    {g.hero.includes(gr.scn) && <Icon name="star" className="hero" />}
+                    <span className="sn-t">{name}</span>
+                  </div>
+                )}
                 <div className="cf">
                   {gr.start && <span className="live-tag"><Icon name="play" />Prototype</span>}
                   {gr.start && gr.frames.length > 0 && <span className="dot">·</span>}
@@ -119,7 +145,6 @@ export function Grid({ g, view, set, doc, tw, inert }) {
   );
 }
 
-// The judges' pick is a small hint, not a button, with no scores (B2, D15).
-// The judges show only as a small hint on their pick, never as a button (B2, parked level 7).
-export const Pick = () => <span className="pick" title="The judges would carry this one forward"><Icon name="star" /><span className="pick-t">Judges' pick</span></span>;
+// Subtle standout indicator surfaced by the synthesizer, never a score or vote.
+export const Pick = () => <span className="pick" title="Picked out by the agents"><Icon name="star" /><span className="pick-t">Standout</span></span>;
 export { StandIn };

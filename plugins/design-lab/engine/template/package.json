@@ -5,7 +5,6 @@
   "description": "A design lab created by the design-lab engine. Run `npm install` once, then follow RUNBOOK.md.",
   "scripts": {
     "check": "node tools/check.mjs",
-    "rubrics": "node tools/rubrics.mjs",
     "board": "node tools/board.mjs"
   },
   "dependencies": {

@@ -1,10 +1,19 @@
 {
   "name": "design-lab",
-  "version": "0.7.0",
-  "description": "Set up and run a design lab: problem framing (assume, then confirm), tracks by entry point, reference scouting, judge calibration, F0–F3 fidelity stages with blind councils, persona walks, and a gate board you decide on from your phone.",
+  "version": "2.0.0",
+  "description": "Set up and run a design lab: framing probes, two-stage cached scouting, wide F0 concepts, clickable backbones with swappable design axes, automated hardening and verification, visual direction micro-gate, and parallel hi-fi polish.",
   "author": {
     "name": "Cage Spence"
   },
-  "homepage": "https://github.com/cagespence/design-lab",
-  "repository": "https://github.com/cagespence/design-lab"
+  "keywords": [
+    "design",
+    "ux",
+    "prototyping",
+    "multi-agent",
+    "design-review",
+    "workflow"
+  ],
+  "engines": {
+    "claude-code": ">=2.1.323"
+  }
 }

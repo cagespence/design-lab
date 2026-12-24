@@ -1,49 +1,86 @@
-// Build blind judge packs for one council.
+// Build clean review packs for auditors, unscored critics, the synthesizer, or F3 visual rivals.
+// No 1–10 scoring rubrics or calibration needed.
 //
-//   node tools/pack.mjs <stage> <councilDir> <directionDir>... [--scenarios 1,2,3] [--seats a,b]
+//   node tools/pack.mjs <stage> <reviewDir> <directionDir>... [--scenarios 1,2] [--blind]
 //
-// Each seat gets its own shuffled A/B/C labels. The label→direction mapping is written to
-// <councilDir>/mapping.json, outside every pack. Judges only ever see <councilDir>/packs/<seat>/.
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+// Writes:
+//   <reviewDir>/review.json            stage, directions, scenarios, blind flag
+//   <reviewDir>/pack/<id-or-label>/    contact sheets, key frames, thesis/assumes, walks.md
+//   <reviewDir>/mapping.json           label -> direction id (when --blind, e.g. F3 rivals)
+import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { LAB, LABELS, STAGES, VIEWPORTS, ensureDir, groupOf, playwright, readJson, rel, shuffle, writeJson } from './lib.mjs';
+import { LAB, LABELS, VIEWPORTS, ensureDir, groupOf, playwright, readJson, rel, shuffle, writeJson } from './lib.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name) => { const i = args.indexOf(name); if (i < 0) return null; const v = args[i + 1]; args.splice(i, 2); return v; };
+const has = (name) => { const i = args.indexOf(name); if (i < 0) return false; args.splice(i, 1); return true; };
 const scenarioFlag = flag('--scenarios');
-const seatFlag = flag('--seats');
-const [stage, councilArg, ...dirArgs] = args;
-if (!STAGES[stage] || !councilArg || dirArgs.length < 2) {
-  console.error('usage: pack.mjs <F0|F1|F2|F3> <councilDir> <directionDir> <directionDir>... [--scenarios 1,2] [--seats a,b]');
+const blind = has('--blind');
+const [stage, reviewArg, ...dirArgs] = args;
+if (!stage || !reviewArg || dirArgs.length < 1) {
+  console.error('usage: pack.mjs <stage> <reviewDir> <directionDir>... [--scenarios 1,2] [--blind]');
   process.exit(2);
 }
-const councilDir = ensureDir(resolve(councilArg));
-const seats = STAGES[stage].council.filter((s) => !seatFlag || seatFlag.split(',').includes(s.seat));
-const scenarios = scenarioFlag ? new Set(scenarioFlag.split(',').map((n) => `s${n.padStart(2, '0')}`)) : null;
+const reviewDir = ensureDir(resolve(reviewArg));
+const scenarios = scenarioFlag ? new Set(scenarioFlag.split(',').map((n) => `s${n.trim().padStart(2, '0')}`)) : null;
+const stageLower = stage.toLowerCase();
+const isSketch = ['f0', 'probes', 'visual'].includes(stageLower);
+const UTILITY_DIRS = new Set(['review', 'final', 'ds', 'rivals']);
 
-const directions = dirArgs.map((d) => {
+const directions = [];
+for (const d of dirArgs) {
   const dir = resolve(d);
-  const meta = readJson(join(dir, 'meta.json'));
+  if (dir === reviewDir) continue;
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) continue;
+  const hasMeta = existsSync(join(dir, 'meta.json'));
   const manifestPath = join(dir, 'captures/manifest.json');
-  const captures = existsSync(manifestPath) ? readJson(manifestPath) : [];
-  if (!captures.length && stage !== 'F0') throw new Error(`${meta.id}: no captures. Run tools/capture.mjs first.`);
-  return { id: meta.id, dir, meta, captures };
-});
+  const hasManifest = existsSync(manifestPath);
+  if (UTILITY_DIRS.has(basename(dir)) && !hasMeta && !hasManifest) continue;
+  const meta = hasMeta ? readJson(join(dir, 'meta.json')) : { id: basename(dir), name: basename(dir) };
+  const captures = hasManifest ? readJson(manifestPath) : [];
+  if (!captures.length && !['f0', 'probes'].includes(stageLower)) throw new Error(`${meta.id}: no captures. Run tools/capture.mjs first.`);
+  directions.push({ id: meta.id ?? basename(dir), dir, meta, captures });
+}
+if (!directions.length) {
+  console.error(`pack.mjs: no valid direction folders found for ${stage}.`);
+  process.exit(1);
+}
 
-const { chromium } = playwright();
-const browser = await chromium.launch();
+let browser = null;
+async function getBrowser() {
+  if (!browser) {
+    const { chromium } = playwright();
+    browser = await chromium.launch();
+  }
+  return browser;
+}
 
-// One contact sheet per group (scenario, edge cases, or other screens): one row per viewport in
-// lab.json order. Wide viewports show two-up at half size, narrow ones in a row at 60%. Captions
-// sit above each frame.
 const isScenario = (g) => /^s\d\d$/.test(g);
-const groupTitle = (g) => (g === 'edges' ? 'Edge cases' : isScenario(g) ? `Scenario ${Number(g.slice(1))}` : 'Other screens');
+const groupTitle = (g) => (g === 'edges' ? 'Edge cases' : isScenario(g) ? `Scenario ${Number(g.slice(1))}` : 'Screens');
 const frameWidth = (vp) => { const w = VIEWPORTS[vp]?.width ?? 1440; return w >= 800 ? 720 : Math.round(w * 0.6); };
-async function contactSheet(direction, group, items, out) {
-  // Inline the images: a page made with setContent may not load file:// URLs.
+
+const redactText = (text, d, label) => {
+  if (!blind) return text;
+  let out = String(text ?? '');
+  const tokens = [...new Set([d.id, d.meta?.direction, d.meta?.name].filter((t) => typeof t === 'string' && t.length >= 2))]
+    .sort((a, b) => b.length - a.length);
+  for (const tok of tokens) out = out.replaceAll(tok, label);
+  return out;
+};
+
+const redactFilename = (name, d) => {
+  let out = String(name ?? '');
+  const tokens = [...new Set([d.id, ...(blind ? [d.meta?.direction] : [])].filter((t) => typeof t === 'string' && t.length >= 2))]
+    .sort((a, b) => b.length - a.length);
+  for (const tok of tokens) out = out.replaceAll(tok, 'dir');
+  return out;
+};
+
+async function contactSheet(direction, group, items, out, label) {
   const mime = (f) => ({ '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }[f.slice(f.lastIndexOf('.')).toLowerCase()] ?? 'image/png');
   const src = (c) => `data:${mime(c.file)};base64,${readFileSync(join(LAB, c.file)).toString('base64')}`;
-  const img = (c, w) => `<figure><figcaption>${c.caption.replace(/</g, '&lt;')}${c.theme === 'dark' ? ' (dark)' : ''}</figcaption><img src="${src(c)}" style="width:${w}px"></figure>`;
+  const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const img = (c, w) => `<figure><figcaption>${escHtml(redactText(c.caption ?? '', direction, label))}${c.theme === 'dark' ? ' (dark)' : ''}${c.profile ? ` [${escHtml(c.profile)}]` : ''}</figcaption><img src="${src(c)}" style="width:${w}px"></figure>`;
   const vps = [...Object.keys(VIEWPORTS), ...new Set(items.map((c) => c.viewport).filter((v) => !VIEWPORTS[v]))];
   const rows = vps.map((vp) => items.filter((c) => c.viewport === vp).map((c) => img(c, frameWidth(vp))).join('')).filter(Boolean);
   const html = `<!doctype html><meta charset="utf-8"><style>
@@ -51,41 +88,50 @@ async function contactSheet(direction, group, items, out) {
     h1{font-size:16px;margin:0 0 8px} .grid{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}
     figure{margin:0} figcaption{max-width:720px;margin-bottom:4px;color:#333} img{display:block;border:1px solid #bbb}
   </style><h1>${groupTitle(group)}</h1>${rows.map((r) => `<div class="grid">${r}</div>`).join('')}`;
-  const page = await browser.newPage({ viewport: { width: 1492, height: 800 } });
-  await page.setContent(html, { waitUntil: 'load' });
-  const broken = await page.evaluate(() => [...document.images].filter((i) => !i.naturalWidth).length);
-  if (broken) throw new Error(`${direction.id} ${group}: ${broken} image(s) failed to load in the contact sheet`);
-  await page.screenshot({ path: out, fullPage: true });
-  await page.close();
+  const b = await getBrowser();
+  const page = await b.newPage({ viewport: { width: 1492, height: 800 } });
+  try {
+    await page.setContent(html, { waitUntil: 'load' });
+    const broken = await page.evaluate(() => [...document.images].filter((i) => !i.naturalWidth).length);
+    if (broken) throw new Error(`${direction.id} ${group}: ${broken} image(s) failed to load in contact sheet`);
+    await page.screenshot({ path: out, fullPage: true });
+  } finally {
+    await page.close();
+  }
 }
 
+const packDir = join(reviewDir, 'pack');
+rmSync(packDir, { recursive: true, force: true });
+ensureDir(packDir);
+
+const order = blind ? shuffle(directions, `${reviewDir}:blind`) : directions;
 const mapping = {};
-for (const { seat } of seats) {
-  const order = shuffle(directions, `${councilDir}:${seat}`);
-  const packDir = ensureDir(join(councilDir, 'packs', seat));
-  const captions = {};
-  const readme = [`# Judge pack (${stage})`, '', `${order.length} directions, labeled ${LABELS.slice(0, order.length).join(', ')} in random order. Each label is a different direction for the same brief.`, ''];
-  mapping[seat] = {};
+const captions = {};
+const readme = [`# Review pack (${stage})`, '', `${order.length} direction(s)${blind ? `, blind-labeled ${LABELS.slice(0, order.length).join(', ')}` : ''}.`, ''];
+
+try {
   for (const [i, d] of order.entries()) {
-    const label = LABELS[i];
-    mapping[seat][label] = d.id;
+    const label = blind ? LABELS[i] : d.id;
+    mapping[label] = d.id;
     const labelDir = ensureDir(join(packDir, label));
     const files = [];
-    // What the direction leans on (meta.json assumes), so judges don't score a stated answer as
-    // missing. Only the parts and needs: never the id or family, which would unblind the pack.
+
     const assumes = d.meta.assumes ?? [];
     if (assumes.length) {
       const lines = assumes.map((a) => (typeof a === 'string' ? `- ${a}` : `- **${a.part ?? ''}**: ${a.needs ?? ''}`));
-      writeFileSync(join(labelDir, 'assumes.md'), ['# What this direction assumes', '', 'Parts that depend on technology or data the brief does not promise. A stated assumption is an answer, not a gap.', '', ...lines, ''].join('\n'));
+      writeFileSync(join(labelDir, 'assumes.md'), redactText(['# What this direction assumes', '', ...lines, ''].join('\n'), d, label));
       files.push('assumes.md');
     }
-    if (stage === 'F0') {
-      copyFileSync(join(d.dir, 'thesis.md'), join(labelDir, 'thesis.md'));
+    if (existsSync(join(d.dir, 'thesis.md'))) {
+      if (blind) writeFileSync(join(labelDir, 'thesis.md'), redactText(readFileSync(join(d.dir, 'thesis.md'), 'utf8'), d, label));
+      else copyFileSync(join(d.dir, 'thesis.md'), join(labelDir, 'thesis.md'));
       files.push('thesis.md');
+    }
+    if (isSketch) {
       for (const c of d.captures) {
-        const name = `sketch-${c.viewport}.png`;
+        const name = redactFilename(`frame-${c.id}.png`, d);
         copyFileSync(join(LAB, c.file), join(labelDir, name));
-        captions[`${label}/${name}`] = c.caption;
+        captions[`${label}/${name}`] = redactText(`${c.viewport}: ${c.caption ?? ''}`, d, label);
         files.push(name);
       }
     } else {
@@ -99,41 +145,48 @@ for (const { seat } of seats) {
       }
       for (const [g, items] of [...groups].sort()) {
         const name = `${g}.png`;
-        await contactSheet(d, g, items, join(labelDir, name));
-        captions[`${label}/${name}`] = `${groupTitle(g)}: ${items.length} frames, one row per viewport (${Object.keys(VIEWPORTS).join(', ')})`;
+        await contactSheet(d, g, items, join(labelDir, name), label);
+        captions[`${label}/${name}`] = `${groupTitle(g)}: ${items.length} frames`;
         files.push(name);
       }
       const keys = d.meta.key_frames ?? d.meta.key_states ?? [];
       for (const k of keys) {
         const c = d.captures.find((x) => x.id === k);
         if (!c) continue;
-        const name = `key-${basename(c.file)}`.replace(d.id, 'dir');
+        const name = redactFilename(`key-${basename(c.file)}`, d);
         copyFileSync(join(LAB, c.file), join(labelDir, name));
-        captions[`${label}/${name}`] = `Key frame at full size: ${c.caption}`;
+        captions[`${label}/${name}`] = redactText(`Key frame: ${c.caption ?? ''}`, d, label);
         files.push(name);
       }
-      const walks = join(d.dir, 'walks');
-      if (stage === 'F2' && existsSync(walks)) {
-        const summary = readJson(join(walks, 'summary.json'));
-        writeFileSync(join(labelDir, 'walks.md'), summary.markdown.replaceAll(d.id, 'this direction'));
+      const walksSummary = join(d.dir, 'walks/summary.json');
+      if (existsSync(walksSummary)) {
+        const summary = readJson(walksSummary);
+        writeFileSync(join(labelDir, 'walks.md'), redactText(String(summary.markdown ?? '').replaceAll(d.id, label), d, label));
         files.push('walks.md');
       }
+      const slotsPath = join(d.dir, 'captures/slots.json');
+      if (existsSync(slotsPath)) {
+        if (blind) writeFileSync(join(labelDir, 'slots.json'), redactText(readFileSync(slotsPath, 'utf8'), d, label));
+        else copyFileSync(slotsPath, join(labelDir, 'slots.json'));
+        files.push('slots.json');
+      }
     }
-    readme.push(`## ${label}`, '', ...files.map((f) => `- ${f}`), '');
+    readme.push(`## ${label}${blind ? '' : ` — ${d.meta.name ?? d.id}`}`, '', ...files.map((f) => `- ${f}`), '');
   }
-  writeFileSync(join(packDir, 'README.md'), readme.join('\n'));
-  writeJson(join(packDir, 'captions.json'), captions);
+} finally {
+  await browser?.close();
 }
 
-await browser.close();
-writeJson(join(councilDir, 'mapping.json'), mapping);
-writeJson(join(councilDir, 'council.json'), {
+writeFileSync(join(packDir, 'README.md'), readme.join('\n'));
+writeJson(join(packDir, 'captions.json'), captions);
+writeJson(join(reviewDir, 'mapping.json'), mapping);
+writeJson(join(reviewDir, 'review.json'), {
   stage,
-  seats,
+  blind,
   scenarios: scenarioFlag ?? 'all',
   directions: directions.map((d) => {
     const builder = existsSync(join(d.dir, 'builder.json')) ? readJson(join(d.dir, 'builder.json')) : {};
-    return { id: d.id, dir: rel(d.dir), family: builder.family ?? d.meta.family ?? null };
+    return { id: d.id, name: d.meta.name ?? d.id, dir: rel(d.dir), family: builder.family ?? d.meta.family ?? null, rival: !!d.meta.rival };
   }),
 });
-console.log(`packed ${directions.length} directions for ${seats.length} seats in ${rel(councilDir)}`);
+console.log(`packed ${directions.length} direction(s) for ${stage} into ${rel(reviewDir)}${blind ? ' (blind)' : ''}`);
