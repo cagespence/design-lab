@@ -16,6 +16,8 @@ prototypes, on one origin at `http://127.0.0.1:4317/`.
   controls in one with `<InDock to="left|right|place">`. `Display.jsx` is the View menu
 - `src/ui/icons.jsx`: Microsoft's Fluent icons (MIT), only the ones the board uses, at the size each was drawn for. A
   control that is on shows the filled one
+- A tooltip is a name and its keys, a few words on one line (`Tip` in `src/ui/IconButton.jsx`). It never explains how
+  something works; `test/tools.mjs` checks the length
 - `src/board.css`: controls sit in floating groups (`.isl`) on a neutral surface, clear of the window's edge, and the
   design lies between them. One group height, one control height, one corner. A choice of view goes in the View menu,
   not in another switch. Something used now and then goes in the menu of the thing it belongs to, not in the bar

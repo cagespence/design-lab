@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@ui-sdk/react/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
+import { Tooltip, TooltipTrigger } from '@ui-sdk/react/tooltip';
 import { counts } from '../data/feedback.js';
 import { dirById } from '../model/gate.js';
 import { targetOf } from '../model/marks.js';
@@ -10,6 +10,7 @@ import { homeOf } from '../model/view.js';
 import { AgentButton, agentsOpen } from './AgentNotes.jsx';
 import { Display } from './Display.jsx';
 import { SaveStatus, SubmitControl } from './Header.jsx';
+import { Tip } from './IconButton.jsx';
 import { Icon } from './icons.jsx';
 import { VariationsAction } from './Slots.jsx';
 import { TalkButton, VoiceSlot } from './VoiceBar.jsx';
@@ -29,7 +30,7 @@ export function DockButton({ icon, label, tip, keys, children, className = '', .
       <TooltipTrigger render={<Button className={`dk ${className}`} aria-label={rest['aria-label'] ?? label} {...rest} />}>
         <Icon name={icon} on={!!rest['aria-pressed']} /><span className="dk-w">{label}</span>{children}
       </TooltipTrigger>
-      <TooltipContent>{tip ?? label}{keys && <kbd>{keys}</kbd>}</TooltipContent>
+      <Tip keys={keys}>{tip ?? label}</Tip>
     </Tooltip>
   );
 }
@@ -48,8 +49,8 @@ export function Dock({ g, view, set, state, act, setLeft, setRight }) {
       {!ro && (
         <div className="isl tools" role="toolbar" aria-label="Tools">
           {canComment && (
-            <DockButton icon="addcomment" label="Comment" keys="C" className="cmb" data-testid={c ? 'comment' : 'cv-comment'} aria-pressed={view.marking}
-              tip={view.marking ? 'Click anything, or drag a box. Press again to use the design' : 'Comment: click anything, or drag a box. Or hold ⌥ and click any time'} onClick={() => act.toggle()} />
+            <DockButton icon="addcomment" label="Comment" keys={view.marking ? 'C' : ['C', '⌥ click']} className="cmb" data-testid={c ? 'comment' : 'cv-comment'} aria-pressed={view.marking}
+              tip={view.marking ? 'Stop commenting' : 'Comment'} onClick={() => act.toggle()} />
           )}
           <TalkButton prefix={c ? 'card' : ''} />
           <VoiceSlot />

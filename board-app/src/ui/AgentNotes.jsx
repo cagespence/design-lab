@@ -171,7 +171,7 @@ export function AgentButton({ g, d, view, set, frame }) {
   const on = agentsOpen(view);
   return (
     <DockButton icon="agent" label="Agents" className="agent-b" aria-pressed={on} data-testid="card-agents" aria-label={`${on ? 'Hide' : 'Show'} what the agents said (${list.length}, ${here} on this screen)`}
-      tip={`What the agents said about ${d.name}${here ? `, ${here} on this screen` : ''}`}
+      tip={`${on ? 'Hide' : 'Show'} agents' notes`}
       onClick={() => (frame ? set((v) => ({ ...goNote({ ...v, last: null }, frameCard(g, d, frame)), panelCard: true, ptab: 'agents' })) : set((v) => ({ ...v, panelCard: !on, ptab: 'agents' })))}>
       <span className="dk-n">{list.length}</span>
     </DockButton>

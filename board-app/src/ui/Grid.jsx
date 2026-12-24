@@ -90,7 +90,7 @@ export function Grid({ g, view, set, doc, tw, inert }) {
     const canAcross = g.dirs.length >= 2;
     body = g.dirs.filter(dirOk).map((d) => (
       <section key={d.id} className="dsec" aria-label={d.name} id={`dir-${d.id}`} data-dir={d.id}>
-        <div className="colh" title={`${d.name}${d.pitch ? `: ${d.pitch}` : ''}`}>
+        <div className="colh" title={d.name}>
           <h2 className="cn">{d.name}</h2>
           {d.pick && <Pick />}
           {d.cluster && <span className="cluster-tag">{d.cluster}</span>}
@@ -113,7 +113,7 @@ export function Grid({ g, view, set, doc, tw, inert }) {
                   {last && <span className="lasttag">Last viewed</span>}
                 </button>
                 {canAcross ? (
-                  <button className="sn" onClick={() => openCard({ t: 'across', scn: gr.scn })} title={`${name}: see it in every direction`}
+                  <button className="sn" onClick={() => openCard({ t: 'across', scn: gr.scn })} title="See it in every direction"
                     aria-label={`${name}: see this scenario in every direction`}>
                     {g.hero.includes(gr.scn) && <Icon name="star" className="hero" />}
                     <span className="sn-t">{name}</span>
@@ -146,5 +146,5 @@ export function Grid({ g, view, set, doc, tw, inert }) {
 }
 
 // Subtle standout indicator surfaced by the synthesizer, never a score or vote.
-export const Pick = () => <span className="pick" title="Highlighted by the synthesizer as a distinct standout bet"><Icon name="star" /><span className="pick-t">Standout</span></span>;
+export const Pick = () => <span className="pick" title="Picked out by the agents"><Icon name="star" /><span className="pick-t">Standout</span></span>;
 export { StandIn };

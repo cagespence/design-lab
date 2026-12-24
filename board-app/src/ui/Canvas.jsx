@@ -342,14 +342,14 @@ export function Canvas({ g, view, set, doc, act, draft, readOnly }) {
       {cur && (
         <InDock to="place" when={!view.card}>
           <div className="isl isl-t">
-            <IconButton icon="back" label="Back out (Esc)" data-testid="cv-out" onClick={() => { act.settle(); set((v) => ({ ...v, cf: null, marking: false })); }} />
+            <IconButton icon="back" label="Back out" keys="Esc" data-testid="cv-out" onClick={() => { act.settle(); set((v) => ({ ...v, cf: null, marking: false })); }} />
             <span className="ctitle" data-testid="cv-bar"><b className="t-main cv-dir">{cur.row.d.name}</b><span className="t-sub cv-cur" title={cur.f.caption}>{cur.f.caption ?? cur.f.label}</span></span>
           </div>
           {cur.row.frames.length > 1 && (
             <span className="isl stepper">
-              <IconButton icon="left" label="Previous frame (←)" disabled={cur.i === 0} onClick={() => step(-1, 0)} />
+              <IconButton icon="left" label="Previous frame" keys="←" disabled={cur.i === 0} onClick={() => step(-1, 0)} />
               <span className="pos">{cur.i + 1} of {cur.row.frames.length}</span>
-              <IconButton icon="right" label="Next frame (→)" disabled={cur.i === cur.row.frames.length - 1} onClick={() => step(1, 0)} />
+              <IconButton icon="right" label="Next frame" keys="→" disabled={cur.i === cur.row.frames.length - 1} onClick={() => step(1, 0)} />
             </span>
           )}
         </InDock>

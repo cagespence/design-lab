@@ -61,17 +61,17 @@ export function CardBar({ g, view, set, readOnly }) {
   return (
     <div className="where cbar">
       <div className="isl isl-t">
-        <IconButton icon="back" className="ib backb" label={`Back to ${backTo} (Esc)`} onClick={() => set((v) => close(v))} data-testid="back" />
+        <IconButton icon="back" className="ib backb" label={`Back to ${backTo}`} tip="Back" keys="Esc" onClick={() => set((v) => close(v))} data-testid="back" />
         <div className="ctitle" title={itemLabel(g, c)}>
           {title}
         </div>
       </div>
       <div className="isl stepper" role="group" aria-label="Previous and next">
-        <IconButton icon="left" label={canStep(g, view, -1) ? `Previous: ${stepLabel(g, view, -1)}` : 'Previous'} disabled={!canStep(g, view, -1)}
+        <IconButton icon="left" label={canStep(g, view, -1) ? `Previous: ${stepLabel(g, view, -1)}` : 'Previous'} tip="Previous" disabled={!canStep(g, view, -1)}
           onClick={() => set((v) => step(g, v, -1))} data-testid="prev" />
         {c.scn ? <Scenario g={g} scn={c.scn} at={at} unit={unit} others={c.t === 'item' ? d.groups.map((x) => x.scn) : g.scenarios} tell={c.t === 'item'} go={(scn) => go({ ...c, scn })} />
           : at && <span className="pos" data-testid="pos">{at}</span>}
-        <IconButton icon="right" label={canStep(g, view, 1) ? `Next: ${stepLabel(g, view, 1)}` : 'Next'} disabled={!canStep(g, view, 1)}
+        <IconButton icon="right" label={canStep(g, view, 1) ? `Next: ${stepLabel(g, view, 1)}` : 'Next'} tip="Next" disabled={!canStep(g, view, 1)}
           onClick={() => set((v) => step(g, v, 1))} data-testid="next" />
       </div>
       {readOnly && <span className="isl tag" data-kind="readonly"><Icon name="eye" />Read only</span>}
@@ -153,7 +153,7 @@ function OtherWay({ g, view, set }) {
   if (!gr?.start || !gr.frames.length) return null;
   const to = (mode) => set((v) => sameMoment(g, v, { ...v, mode }).view);
   if (effMode(g, view) === 'proto') return <button data-testid="to-frames" onClick={() => to('frames')}><span className="way-c"><Icon name="frames16" /></span>See the screens as pictures</button>;
-  return <Button data-variant="solid" data-testid="to-proto" title="Run the prototype from this moment" onClick={() => to('proto')}><Icon name="play" /><span>Run</span></Button>;
+  return <Button data-variant="solid" data-testid="to-proto" title="Run from here" onClick={() => to('proto')}><Icon name="play" /><span>Run</span></Button>;
 }
 
 function ItemBody({ g, view, set, doc, mk, varCtrl }) {
@@ -621,7 +621,7 @@ function Running({ g, view, set, src, from, now, startGroups, cur, picture, prof
   ));
   return (
     <div className="isl">
-      <IconButton icon="restart" label={`Start over, from “${from}”`} onClick={onRestart} data-testid="restart" />
+      <IconButton icon="restart" label={`Start over, from “${from}”`} tip="Start over" onClick={onRestart} data-testid="restart" />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger className="dk start-b" data-testid="start" data-now={now} data-profile={profiles.length > 1 ? activeProfile : undefined} aria-label={`Screens of the prototype, now “${now}”`}><Icon name="frames" /><span>Screens</span><Icon name="down" /></PopoverTrigger>
         <PopoverContent className="pop run-pop" align="center" sideOffset={10} data-testid="running">
@@ -679,7 +679,7 @@ function PairBody({ g, view, set, state, store, voice }) {
               <b>{s.toUpperCase()}</b><span className="lbl" title={p[s].caption}>{p[s].caption}</span><span className="spacer" />
               {ro ? (pick === s ? <b>Picked</b> : null) : (
                 <Button data-variant={pick === s ? 'solid' : undefined} aria-pressed={pick === s} data-testid={`pick-${s}`}
-                  title={pick === s ? 'Picked. Click again to take it back' : undefined} onClick={() => choose(s)}>
+                  title={pick === s ? 'Click to unpick' : undefined} onClick={() => choose(s)}>
                   {pick === s ? <><Icon name="check" />Picked</> : 'This one'}
                 </Button>
               )}

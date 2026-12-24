@@ -58,6 +58,20 @@ try {
     assert(kinds.size === 1, JSON.stringify(seen));
   });
 
+  await check('tooltips are a few words on one line', async () => {
+    const seen = {};
+    const tips = async (where) => {
+      for (const b of await page.locator('[data-slot="tooltip-trigger"]:visible:not([data-disabled])').all()) {
+        await b.hover(); const tip = page.locator('[data-slot="tooltip-content"][data-open]').last(); await tip.waitFor(); await sleep(60);
+        const text = await tip.innerText(), box = await tip.boundingBox(); seen[text.replace(/\s+/g, ' ')] = 1;
+        assert(text.length <= 32 && box.width <= 260 && box.height <= 40, `${where}: "${text}" is ${text.length} letters, ${Math.round(box.width)} by ${Math.round(box.height)}`);
+      }
+    };
+    await home(); await T('talk').waitFor(); await tips('canvas');
+    await run(); await tips('prototype');
+    if (process.env.SHOW) console.log(Object.keys(seen).join(' | '));
+  });
+
   await check('a reply to an agent keeps its field while it is typed', async () => {
     await run(); await T('card-agents').click();
     await T('agent-reply').first().click();

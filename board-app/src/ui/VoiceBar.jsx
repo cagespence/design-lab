@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@ui-sdk/react/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
+import { Tooltip, TooltipTrigger } from '@ui-sdk/react/tooltip';
 import { useMeter, useVoiceControl } from '../voice/context.js';
 import { Icon } from './icons.jsx';
-import { IconButton } from './IconButton.jsx';
+import { IconButton, Tip } from './IconButton.jsx';
 
 // Talk: on, words go to a running note on the screen in view until something is placed.
 export function TalkButton({ prefix = '' }) {
@@ -18,7 +18,7 @@ export function TalkButton({ prefix = '' }) {
         {live ? <span className="vstopi" aria-hidden="true" /> : <Icon name="mic" />}
         <span className="dk-w">{live ? 'Stop' : 'Talk'}</span>
       </TooltipTrigger>
-      <TooltipContent>{live ? 'Stop talking' : 'Talk while you look around, or hold ⌥ and click to talk about one thing'}<kbd>T</kbd></TooltipContent>
+      <Tip keys="T">{live ? 'Stop talking' : 'Talk'}</Tip>
     </Tooltip>
   );
 }
@@ -29,7 +29,7 @@ export function CleanButton({ prefix = '' }) {
   if (!voice?.available || !voice.claude || voice.recording || !voice.cleanableCount) return null;
   return (
     <Button className="cleanb" disabled={voice.cleaning} data-testid={prefix ? `${prefix}-voice-clean` : 'voice-clean'} onClick={() => voice.clean()}
-      title="Fix misheard words, drop the ums and join split thoughts in your voice notes">
+      title="Fix misheard words and ums">
       <Icon name="sparkle" /><span>{voice.cleaning ? 'Cleaning…' : `Clean up ${voice.cleanableCount}`}</span>
     </Button>
   );

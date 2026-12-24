@@ -99,7 +99,7 @@ export function CardPanel({ g, view, set, state, store }) {
       <div className="pscroll" data-scroll="card" key={tab}>
         {tab === 'agents' ? <AgentList g={g} d={dirById(g, c.dir)} view={view} set={set} store={store} doc={doc} ro={ro} /> : body}
         {tab === 'mine' && elsewhere > 0 && (
-          <Button className="quiet allnotes" data-testid="all-notes" title="Every note at this gate, beside the grid"
+          <Button className="quiet allnotes" data-testid="all-notes" title="Every note at this gate"
             onClick={() => set((v) => ({ ...close(v, true), panelHome: true, left: false }))}>
             All notes <b>{counts(doc).notes}</b>
           </Button>
@@ -158,7 +158,7 @@ function LeftButton({ g, doc, on, set }) {
   const k = g.kind === 'pairs' ? openPairs(g, doc).length : openDirs(g, doc).length + openQs(g, doc).length;
   if (!k && !on) return null;
   return (
-    <Button className="leftb" aria-pressed={on} data-testid="left" title="Show only what has nothing from you yet"
+    <Button className="leftb" aria-pressed={on} data-testid="left" title="Hide what you've covered"
       onClick={() => set((v) => ({ ...v, left: !v.left }))}>
       <Icon name="filter" /><span>What's left</span><span className="n" data-testid="left-n">{k}</span>
     </Button>
@@ -307,11 +307,11 @@ function NoteItem({ g, n, doc, ro, store, state, view, remove, go, across }) {
           <div className="on">
             {kind && <span className="nkind" data-kind={n.kind}><Icon name={`k-${n.kind}`} />{kind}</span>}
             {fulfilled && (
-              <button type="button" className="var-ready-badge" data-testid="var-ready-badge" onClick={() => go(n)} title="Variations ready — click to view and flip in place">
+              <button type="button" className="var-ready-badge" data-testid="var-ready-badge" onClick={() => go(n)} title="See the variations">
                 <Icon name="check" />Variations ready
               </button>
             )}
-            {on && (noteCard(g, n) ? <button className="lnk" onClick={() => go(n)} title={`Show it: ${on}`}>{on}</button> : <span title={on}>{on}</span>)}
+            {on && (noteCard(g, n) ? <button className="lnk" onClick={() => go(n)} title={on}>{on}</button> : <span title={on}>{on}</span>)}
           </div>
         )}
         {ro ? (hasWords(n) ? <p className="ro-text" data-clamp={long && !all ? '' : undefined}>{n.text}</p> : null) : (

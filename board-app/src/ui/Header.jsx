@@ -97,7 +97,7 @@ export function SubmitControl({ state, onSubmit }) {
         <TooltipTrigger render={<span className="submitted" data-testid="submitted" tabIndex={0} />}>
           <Icon name="check" />Submitted
         </TooltipTrigger>
-        <TooltipContent>Sent {when(state.doc.submitted_at)}. You can still add notes; they're read as added after you submitted.</TooltipContent>
+        <TooltipContent>Sent {when(state.doc.submitted_at)}. You can still add notes</TooltipContent>
       </Tooltip>
     );
   }

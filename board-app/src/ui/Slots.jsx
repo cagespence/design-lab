@@ -169,7 +169,7 @@ export function VariationsAction({ g, doc, varStatus, onRequest, readOnly, reque
     const n = varStatus?.requests?.length || pending.length;
     return (
       <span className="isl var-status" data-status={status} data-testid={tid('variations-status')} role="status"
-        title="Your variations are being generated right inside this gate. Keep reviewing — they will appear automatically when ready.">
+        title="You can keep reviewing">
         <span className="var-dot" aria-hidden="true" />
         <span>{status === 'building' ? 'Building variations…' : `Variations requested${n ? ` (${n})` : ''}…`}</span>
       </span>
@@ -182,7 +182,7 @@ export function VariationsAction({ g, doc, varStatus, onRequest, readOnly, reque
       data-testid={tid('request-variations')}
       disabled={requesting}
       onClick={onRequest}
-      title="Generate 3 variations + Original right inside this gate without adding a stage"
+      title="Makes 3 versions of each"
     >
       <Icon name="k-variations" />
       <span>{requesting ? 'Requesting…' : 'Request variations'}</span>
