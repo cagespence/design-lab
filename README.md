@@ -4,6 +4,8 @@
 
 design-lab is a Claude Code plugin that takes a product problem from rough ideas to a polished, clickable prototype. Agents do the drawing, building and testing. You look at real screens, say what you think, and make the calls.
 
+<img width="2542" height="1379" alt="image" src="https://github.com/user-attachments/assets/e8d5d2c8-2c97-440c-9784-644c59869f2f" />
+
 ## Why use it
 
 Ask an AI for a design and you get one answer, usually the obvious one, already polished enough that it's hard to question. design-lab is built to avoid that.
