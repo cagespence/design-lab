@@ -1,0 +1,19 @@
+{
+  "name": "design-lab",
+  "version": "2.0.0",
+  "description": "Set up and run a design lab: framing probes, two-stage cached scouting, wide F0 concepts, clickable backbones with swappable design axes, automated hardening and verification, visual direction micro-gate, and parallel hi-fi polish.",
+  "author": {
+    "name": "Cage Spence"
+  },
+  "keywords": [
+    "design",
+    "ux",
+    "prototyping",
+    "multi-agent",
+    "design-review",
+    "workflow"
+  ],
+  "engines": {
+    "claude-code": ">=2.1.323"
+  }
+}

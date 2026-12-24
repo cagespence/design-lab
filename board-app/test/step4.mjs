@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SERVER = resolve(HERE, '../../plugins/design-lab-v2/engine/template/tools/board.mjs');
+const SERVER = resolve(HERE, '../../plugins/design-lab/engine/template/tools/board.mjs');
 const SRC_LAB = process.env.GATE_BOARD_LAB;
 if (!SRC_LAB) { console.error('Set GATE_BOARD_LAB to the lab folder that holds handoff/.'); process.exit(2); }
 const PORT = 4400 + Math.floor(Math.random() * 400);

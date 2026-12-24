@@ -1,7 +1,7 @@
-// End-to-end test of design-lab-v2 on a throwaway lab: every phase (0 Probes -> 1 F0 -> 2 Sculpt
+// End-to-end test of design-lab on a throwaway lab: every phase (0 Probes -> 1 F0 -> 2 Sculpt
 // + Swappable Axes -> 3 Harden + Data Profiles + Grouped Walks + Fix-Defects + Reality Check ->
 // 4 Visual Micro-Gate + Port + Parallel Polish Takes + Handoff), guards, multi-family builds,
-// refs-cache, pipeline, deduplicated screen-gate, craft-dom + craft exemptions, and live Board UI.
+// refs-cache, pipeline, craft-dom + craft exemptions, and live Board UI.
 //
 //   PLAYWRIGHT_FROM=board-app/package.json node test/smoke.mjs [--keep]
 import { spawn, spawnSync } from 'node:child_process';
@@ -11,9 +11,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ENGINE = join(REPO, 'plugins/design-lab-v2/engine');
+const ENGINE = join(REPO, 'plugins/design-lab/engine');
 const keep = process.argv.includes('--keep');
-const ROOT = mkdtempSync(join(tmpdir(), 'design-lab-v2-smoke-'));
+const ROOT = mkdtempSync(join(tmpdir(), 'design-lab-smoke-'));
 const LAB = join(ROOT, 'lab');
 const BIN = join(ROOT, 'bin');
 const REFS_CACHE = join(ROOT, 'refs-cache');
@@ -93,19 +93,19 @@ try {
   const boardHtml = join(ENGINE, 'template/board/app/index.html');
   ok(existsSync(boardHtml) && /<script[^>]+src="[^"]+\.js"/.test(readFileSync(boardHtml, 'utf8')), 'built board ships in template/board/app');
 
-  for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab-v2/.claude-plugin/plugin.json']) {
+  for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab/.claude-plugin/plugin.json']) {
     const j = JSON.parse(readFileSync(join(REPO, f), 'utf8'));
     const ver = j?.version ?? j?.plugins?.[0]?.version;
-    ok(j?.name === 'design-lab-v2' && ver === '2.0.0', `${f} is valid JSON (design-lab-v2 @ 2.0.0)`);
+    ok(j?.name === 'design-lab' && ver === '2.0.0', `${f} is valid JSON (design-lab @ 2.0.0)`);
   }
   for (const s of ['new', 'run']) {
-    const md = readFileSync(join(REPO, `plugins/design-lab-v2/skills/${s}/SKILL.md`), 'utf8');
+    const md = readFileSync(join(REPO, `plugins/design-lab/skills/${s}/SKILL.md`), 'utf8');
     const fm = md.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
     ok(new RegExp(`^name: ${s}\\ndescription: .+`).test(fm), `skill ${s} has valid frontmatter`);
     if (s === 'run') ok(/^disable-model-invocation: true$/m.test(fm), 'skill run sets disable-model-invocation: true');
   }
   for (const a of ['builder', 'reviewer', 'walker']) {
-    const md = readFileSync(join(REPO, `plugins/design-lab-v2/agents/${a}.md`), 'utf8');
+    const md = readFileSync(join(REPO, `plugins/design-lab/agents/${a}.md`), 'utf8');
     const fm = md.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
     const tools = (fm.match(/^tools: (.+)$/m)?.[1] ?? '').split(/,\s*/);
     ok(new RegExp(`^name: ${a}$`, 'm').test(fm) && /^maxTurns: \d+/m.test(fm) && tools.includes('Read') && !tools.some((t) => /^mcp__|Browser|WebFetch/.test(t)) && (a !== 'reviewer' || !tools.includes('Bash')),
@@ -123,9 +123,9 @@ try {
     ...walk(join(ENGINE, 'template/prompts')),
     ...walk(join(ENGINE, 'template/runbook')),
     ...walk(join(ENGINE, 'template/tools')),
-    ...walk(join(REPO, 'plugins/design-lab-v2/skills')),
-    ...walk(join(REPO, 'plugins/design-lab-v2/agents')),
-  ].filter((p) => /\.(md|mjs|js)$/.test(p));
+    ...walk(join(REPO, 'plugins/design-lab/skills')),
+    ...walk(join(REPO, 'plugins/design-lab/agents')),
+  ].filter((p) => /\.(md|mjs|js)$/.test(p) && !p.endsWith('agents/judge.md')); // the judge is there for v1 labs
   const staleHits = [];
   for (const f of checkFiles) {
     const txt = readFileSync(f, 'utf8');
@@ -142,6 +142,49 @@ try {
   ok(refused.status !== 0, 'init refuses non-empty directory');
   const upDry = run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'upgrade', LAB, '--dry-run'], { cwd: ROOT });
   ok(/Would upgrade/.test(upDry.stdout), 'upgrade --dry-run runs cleanly');
+
+  // A lab from version 1: the new board and nothing else, unless it asks to move and stands where the two meet.
+  const lab = (...a) => spawnSync(process.execPath, [join(ENGINE, 'bin/lab.mjs'), ...a], { cwd: ROOT, encoding: 'utf8' });
+  const v1Lab = (name, gates) => {
+    const dir = join(ROOT, name);
+    lab('init', dir, '--no-git');
+    const put = (p, v) => { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), typeof v === 'string' ? v : JSON.stringify(v)); };
+    rmSync(join(dir, 'critics'), { recursive: true });
+    put('RUNBOOK.md', 'version 1 runbook'); put('tools/taste.mjs', '// v1'); put('tools/board.mjs', '// v1 board'); put('board/app/assets/old.js', '// v1');
+    put('.engine.json', { engine_version: '0.7.0', files: {} });
+    for (const [id, stage, state] of gates) {
+      put(`board/gates/${id}/gate.json`, { gate_id: id, stage });
+      if (state === 'recorded') put(`stages/gates/${id}.json`, { gate_id: id });
+      if (state === 'notes') put(`stages/gates/${id}.feedback.json`, { notes: [{ id: 'n1', text: 'Keep this' }] });
+      if (state === 'opened') put(`stages/gates/${id}.feedback.json`, { notes: [] });
+    }
+    return { dir, up: (...a) => lab('upgrade', dir, ...a), at: (p) => join(dir, p), text: (p) => readFileSync(join(dir, p), 'utf8') };
+  };
+  const boardSrc = readFileSync(join(ENGINE, 'template/tools/board.mjs'), 'utf8');
+  const meets = [['calibration', 'Calibration', 'recorded'], ['gate-1', 'F0', 'recorded'], ['gate-2', 'F1', 'opened']];
+  const v1a = v1Lab('v1-board', meets);
+  v1a.up('--dry-run');
+  ok(v1a.text('tools/board.mjs') === '// v1 board' && existsSync(v1a.at('board/app/assets/old.js')), 'a v1 lab: upgrade --dry-run changes nothing');
+  const v1aUp = v1a.up();
+  const v1aRec = JSON.parse(v1a.text('.engine.json'));
+  ok(v1aUp.status === 0 && v1a.text('tools/board.mjs') === boardSrc && !existsSync(v1a.at('board/app/assets/old.js')) && existsSync(v1a.at('board/app/index.html')), 'a v1 lab: upgrade brings the new board and clears the old one', v1aUp.stderr);
+  ok(v1a.text('RUNBOOK.md') === 'version 1 runbook' && existsSync(v1a.at('tools/taste.mjs')) && !existsSync(v1a.at('critics')) && existsSync(v1a.at('board/gates/gate-2/gate.json')), 'a v1 lab: its loop and gates are left alone');
+  ok(v1aRec.engine_version === '0.7.0' && v1aRec.board_version === '2.0.0' && /--to-v2/.test(v1aUp.stdout), 'a v1 lab: still says version 1, and hears it could move');
+  ok(walk(v1a.at('.engine-backup')).some((p) => p.endsWith('tools/board.mjs')), 'a v1 lab: what it had changed is backed up');
+  ok(v1a.up().status === 0 && !/had changed/.test(v1a.up().stdout), 'a v1 lab: upgrading again finds nothing of its own to back up');
+  const v1aMove = v1a.up('--to-v2');
+  ok(v1aMove.status === 0 && existsSync(v1a.at('stages/v1-gates/gate-2/board/gate.json')) && existsSync(v1a.at('stages/v1-gates/gate-2/gate-2.feedback.json')) && !existsSync(v1a.at('board/gates/gate-2')) && existsSync(v1a.at('stages/gates/gate-1.json')),
+    '--to-v2 sets the open storyboard gate aside and keeps gate 1', v1aMove.stderr);
+  ok(v1a.text('RUNBOOK.md') !== 'version 1 runbook' && readdirSync(v1a.at('critics')).length > 3 && JSON.parse(v1a.text('.engine.json')).engine_version === '2.0.0', '--to-v2 brings the v2 loop and its critics');
+  ok(v1a.up('--to-v2').status === 1, '--to-v2 on a v2 lab is refused');
+  for (const [name, gates, why] of [
+    ['v1-early', [['calibration', 'Calibration', 'recorded'], ['gate-1', 'F0', 'opened']], /isn't recorded yet/],
+    ['v1-late', [['gate-1', 'F0', 'recorded'], ['gate-2', 'F1', 'recorded'], ['gate-3', 'F2', 'opened']], /gate-2 \(F1\) is recorded/],
+    ['v1-noted', [['gate-1', 'F0', 'recorded'], ['gate-2', 'F1', 'notes']], /already left notes on gate-2/],
+  ]) {
+    const l = v1Lab(name, gates); const r = l.up('--to-v2');
+    ok(r.status === 1 && why.test(r.stderr) && l.text('tools/board.mjs') === '// v1 board' && l.text('RUNBOOK.md') === 'version 1 runbook', `--to-v2 is refused, and changes nothing: ${name}`, r.stderr);
+  }
 
   const hook = (payload) => run(process.execPath, ['tools/guard.mjs'], { input: typeof payload === 'string' ? payload : JSON.stringify(payload) }).stdout;
   ok(/permissionDecision":"deny/.test(hook('{not-json')), 'guard fails closed on malformed JSON');
@@ -380,8 +423,6 @@ try {
   ok(g1Data.questions?.[0]?.id === 'q1', 'gate.mjs sanitizes uppercase synthesis question IDs (Q1 -> q1)');
   W('stages/gates/gate-1.feedback.json', { format: 1, gate: 'gate-1', submitted: true, notes: [{ id: 'n1', about: { direction: 'f0-01-document' }, text: 'Keep this backbone' }, { id: 'n2', about: { direction: 'f0-02-canvas' }, text: 'Also keep canvas to compare' }, { id: 'a1', about: { question: 'q1' }, choice: 'both', text: 'Try both as a variation axis' }], picks: [] });
   W('stages/gates/gate-1.verdicts.json', { 'f0-01-document': 'keep', 'f0-02-canvas': 'keep', 'f0-08-triage': 'scrap' });
-  tool('triage.mjs', 'gate-1', '--mock');
-  ok(has('stages/gates/gate-1.triage.json') && has('stages/gates/gate-1.triage.md'), 'advisory triage.mjs runs cleanly in mock mode');
   tool('gate.mjs', 'record', 'gate-1');
   W('stages/gates/gate-1.axes.json', g1Data.open_axes);
 
@@ -462,11 +503,8 @@ try {
 
   makeProto('sculpt', 'f0-01-document', false, true);
   makeProto('sculpt', 'f0-02-canvas', false, true);
-  tool('pipeline.mjs', 'post-build', 'sculpt', '--screen-gate', '--mock');
+  tool('pipeline.mjs', 'post-build', 'sculpt', '--mock');
   ok(R('stages/sculpt/f0-01-document/captures/slots.json').length === 1, 'capture.mjs discovers pre-wired sculpt design axes (slots.json)');
-  const sg = R('stages/sculpt/f0-01-document/screen-gate.json');
-  const sgKeys = Object.keys(sg.screens[0].checks);
-  ok(sgKeys.includes('preview_control_mismatch') && !sgKeys.includes('nested_chrome_border') && !sgKeys.includes('control_size_mismatch'), 'screen-gate.mjs is deduplicated against craft.mjs');
 
   tool('pack.mjs', 'sculpt', 'stages/sculpt/review', 'stages/sculpt/f0-01-document', 'stages/sculpt/f0-02-canvas', '--blind', '--scenarios', '1,2');
   // Re-packing when stages/sculpt/review is passed in the directory list must skip utility folders without crashing

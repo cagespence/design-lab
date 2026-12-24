@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-export const ENGINE = join(REPO, 'plugins/design-lab-v2/engine');
+export const ENGINE = join(REPO, 'plugins/design-lab/engine');
 
 const CSS = `*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font:15px/1.5 system-ui;color:#1c1c1e;background:#fff}
 header{display:flex;align-items:center;gap:24px;padding:14px 32px;border-bottom:1px solid #e4e4e7}header b{font-size:16px}nav{display:flex;gap:16px;color:#6b6b70}

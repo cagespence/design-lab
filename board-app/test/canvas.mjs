@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const ENGINE = join(REPO, 'plugins/design-lab-v2/engine');
+const ENGINE = join(REPO, 'plugins/design-lab/engine');
 const PORT = 5250 + Math.floor(Math.random() * 300);
 const BASE = `http://127.0.0.1:${PORT}`;
 const results = []; let failed = 0;

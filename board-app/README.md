@@ -4,7 +4,7 @@ The gate board the owner uses at each gate. React 19 with [ui-sdk](https://ui-sd
 `@ui-sdk/core/web.css` for its tokens and default look), built with Vite.
 
 `npm run build` writes the built files into the engine template at
-`plugins/design-lab-v2/engine/template/board/app/`. Labs get them with the engine (`lab.mjs upgrade`) and
+`plugins/design-lab/engine/template/board/app/`. Labs get them with the engine (`lab.mjs upgrade`) and
 need no build step. `tools/board.mjs` in the template serves them, with every gate's data, frames and
 prototypes, on one origin at `http://127.0.0.1:4317/`.
 

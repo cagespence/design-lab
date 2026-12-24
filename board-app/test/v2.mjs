@@ -1,4 +1,4 @@
-// Comprehensive self-contained Playwright tests for design-lab-v2 board-app features & fixes:
+// Comprehensive self-contained Playwright tests for design-lab board-app features & fixes:
 //   1. Multi-frame visual / Probes sketches (light desktop + phone + dark ordering, Strip + keyboard stepping)
 //   2. F0 clusters, multi-standout badges (unranked), PartCrop (no stray ", step 1" + src fallback),
 //      InfoPopover (bet/tradeoff, all 5 critic points with issue + suggestion, audit pass+gaps, markdown thesis),
@@ -23,7 +23,7 @@ import { chromium } from 'playwright';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../..');
-const ENGINE = join(REPO, 'plugins/design-lab-v2/engine');
+const ENGINE = join(REPO, 'plugins/design-lab/engine');
 const SERVER = join(ENGINE, 'template/tools/board.mjs');
 const PORT = 4900 + Math.floor(Math.random() * 300);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -59,7 +59,7 @@ const W = (lab, relPath, value) => {
 const R = (lab, relPath) => JSON.parse(readFileSync(join(lab, relPath), 'utf8'));
 
 function makeV2Lab() {
-  const lab = mkdtempSync(join(tmpdir(), 'design-lab-v2-board-'));
+  const lab = mkdtempSync(join(tmpdir(), 'design-lab-board-'));
   W(lab, 'lab.json', { name: 'V2 Lab' });
   mkdirSync(join(lab, 'stages/gates'), { recursive: true });
 

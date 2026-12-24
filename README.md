@@ -1,8 +1,8 @@
-# design-lab-v2
+# design-lab
 
 An AI-native, first-principles design loop for Claude Code (with optional Codex & Gemini via `agy`).
 
-Bring a problem, feature, redesign or product idea plus whatever context you have. `design-lab-v2`
+Bring a problem, feature, redesign or product idea plus whatever context you have. `design-lab`
 gets concrete UI in front of you fast, replaces static wireframes and noisy scoring councils with
 clickable backbones, swappable design axes, automated craft/verification floors, and parallel hi-fi
 polish—ending with a verified clickable prototype and a `<500-word` handoff for engineering.
@@ -31,24 +31,41 @@ polish—ending with a verified clickable prototype and a `<500-word` handoff fo
 
 ## Install
 
-In Claude Code (from a local clone or marketplace):
+In Claude Code:
 
 ```
-/plugin marketplace add /path/to/design-lab-v2
-/plugin install design-lab-v2@design-lab-v2
+/plugin marketplace add cagespence/design-lab
+/plugin install design-lab@design-lab
 ```
 
 Start a project:
 
 ```
-/design-lab-v2:new
+/design-lab:new
 ```
 
 Open Claude Code **inside the new lab folder** (so the fail-closed isolation guard loads) and run:
 
 ```
-/design-lab-v2:run
+/design-lab:run
 ```
+
+## Labs started on version 1
+
+A lab carries its own copy of the loop, so a version 1 lab keeps working and can finish as it began. Give it the
+new gate board, which reads its gates and its notes:
+
+```bash
+node plugins/design-lab/engine/bin/lab.mjs upgrade <lab>
+```
+
+Add `--dry-run` to see what would change. Add `--to-v2` to move the lab to the version 2 loop as well. The two
+line up at one point only: gate 1, your pick of the first ideas, is recorded, and there's nothing from you on a
+later gate. An open storyboard gate is set aside in `stages/v1-gates/`. Anywhere else the move is refused and
+nothing changes.
+
+Version 1 is the tag [`v0.7.0`](https://github.com/cagespence/design-lab/tree/v0.7.0). Its `report` skill isn't in
+version 2.
 
 ## How the loop runs
 
@@ -67,5 +84,5 @@ flowchart TD
 ## More
 
 - [Reference](docs/REFERENCE.md): every tool, stage, track, guard, board feature, and `lab.json` setting.
-- [PROCESS.md](plugins/design-lab-v2/engine/template/PROCESS.md): why v2 is shaped this way.
-- [RUNBOOK.md](plugins/design-lab-v2/engine/template/RUNBOOK.md): orchestrator guide, split per phase in [runbook/](plugins/design-lab-v2/engine/template/runbook/).
+- [PROCESS.md](plugins/design-lab/engine/template/PROCESS.md): why the loop is shaped this way.
+- [RUNBOOK.md](plugins/design-lab/engine/template/RUNBOOK.md): orchestrator guide, split per phase in [runbook/](plugins/design-lab/engine/template/runbook/).

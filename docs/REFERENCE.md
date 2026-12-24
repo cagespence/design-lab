@@ -1,7 +1,7 @@
-# design-lab-v2 Reference
+# design-lab Reference
 
-Details for people running or modifying `design-lab-v2`. See [README.md](../README.md) for the
-overview and [PROCESS.md](../plugins/design-lab-v2/engine/template/PROCESS.md) for the design
+Details for people running or modifying `design-lab`. See [README.md](../README.md) for the
+overview and [PROCESS.md](../plugins/design-lab/engine/template/PROCESS.md) for the design
 philosophy.
 
 ## The five-phase loop
@@ -24,7 +24,7 @@ Phase 4: Visual Direction Micro-Gate (if no DS) → Port (r0) → 2–3 Parallel
 
 ## Evaluation & Craft Floor (zero numeric scoring)
 
-`design-lab-v2` removes judge calibration, 1–10 rubrics, Borda counts, Round-2 deliberation, noise
+`design-lab` removes judge calibration, 1–10 rubrics, Borda counts, Round-2 deliberation, noise
 floors, and subjective exemplar loops. Instead:
 
 - **Tier 0 — Always-on deterministic floor inside `capture.mjs`:**
@@ -36,16 +36,12 @@ floors, and subjective exemplar loops. Instead:
     pass 1.
   - Multi-profile capture (`--profiles`): tests `typical`, `empty`, and `stress` data profiles
     exposed via `window.gateDataProfiles()` / `window.gateSetDataProfile(name)`.
-- **Tier 1 — Silent craft check + deduplicated whole-screen coherence (orchestrator-only):**
+- **Tier 1 — Silent craft check (orchestrator-only):**
   - `tools/craft.mjs`: combines `craft-dom.mjs` with optional Jev element checks
     (`decisions.enabled: true`) and enforces active `lab.json` `craft.rules` (`no_system_talk`,
     `no_history_on_work_surface`, `no_scores_shown`), honoring per-direction `craft_exemptions` from
     `lenses.json` / `meta.json`. Fixed silently by `jobs.mjs craft-fix` (max 2 rounds); `level_up`
     items surface as owner product questions via the Synthesizer.
-  - `tools/screen-gate.mjs`: trimmed strictly to whole-screen coherence issues element crops cannot
-    see (`preview_control_mismatch`, `misplaced_section_fields`, `unbalanced_stacked_rows`,
-    `hidden_destructive_action`, `visual_hierarchy_unclear`, `overall_craft_friction`, plus `--box`).
-  - `tools/triage.mjs`: advisory D31 note triage after `gate.mjs record` (never writes verdicts).
 - **Tier 2 — Binary Verification, Unscored Critics & Synthesis:**
   - `prompts/audit.md`: pass/fail brief, reading-rule, decision, first-class & edge-case coverage.
   - `prompts/critic.md`: 2–3 sharply opinionated critics (`critics/*.md`) writing 3–5 concrete
@@ -91,16 +87,15 @@ floors, and subjective exemplar loops. Instead:
     scenario has a `Title` of 2–5 words, the last column of its table; labs without one show the person.
   - Keys: `V` use, `C` comment, `T` talk, `N` notes, `[` / `]` options, `←` / `→` previous and next.
 
-## Key tools (`plugins/design-lab-v2/engine/template/tools/`)
+## Key tools (`plugins/design-lab/engine/template/tools/`)
 
 | Tool | Purpose |
 |---|---|
-| `pipeline.mjs` | Per-direction deterministic post-build runner (`capture` → `craft` → optional `screen-gate`) |
+| `pipeline.mjs` | Per-direction deterministic post-build runner (`capture` → `craft`) |
 | `craft-dom.mjs` | Zero-secret deterministic DOM craft linter (shared by `capture.mjs` and `craft.mjs`) |
 | `capture.mjs` | Headless Playwright frame/state capture + `qa.json` + `craft-dom.json` + slots + `--profiles` |
 | `craft.mjs` | Tier 0 + optional Tier 1 Jev element craft check with per-lens `craft_exemptions` and `--dark` |
-| `screen-gate.mjs` | Deduplicated whole-screen coherence check (Tier 1, shadow mode by default) |
-| `refs-cache.mjs` | Cross-lab reference library cache (`~/.design-lab-v2/references` or `$DESIGN_LAB_REFS`) |
+| `refs-cache.mjs` | Cross-lab reference library cache (`~/.design-lab/references` or `$DESIGN_LAB_REFS`) |
 | `pack.mjs` | Builds review packs (contact sheets, key frames, `walks.md`, `slots.json`) for critics/auditors |
 | `rivals.mjs` | Assembles light & dark rival benchmarks from `references/` for F3 visual polish |
 | `gate.mjs` | Builds `gate.json` from `synthesis.json` OR raw stage folders, live-refreshes variations, records feedback |
@@ -120,18 +115,32 @@ Because `tools/pipeline.mjs` runs Playwright captures and craft checks outside C
 families build across `probes`, `F0`, `sculpt`, `variations`, `visual-directions`, and `polish-parallel`,
 as well as running `audit`, `critic`, and `interrogate-static`.
 
+## Upgrading a lab
+
+`lab.mjs upgrade <lab>` replaces the files the engine owns and keeps a copy of any the lab had changed in
+`.engine-backup/`. What it does depends on the version in the lab's `.engine.json`:
+
+| Lab | `upgrade` | `upgrade --to-v2` |
+|---|---|---|
+| Version 2 | The whole engine | Refused: already there |
+| Version 1 | The gate board only (`board/app`, `board.mjs`, `voice.mjs`, `voice-worker.py`, `voice-clean.md`). `engine_version` stays; `board_version` is added | The whole engine and the critics, if gate 1 (F0) is recorded and no later gate is recorded or holds your notes. Later open gates move to `stages/v1-gates/` |
+
+A version 1 lab isn't moved by default because its gates are numbered differently: its gate 2 is the storyboards,
+version 2's is the backbone, so `check.mjs` would name the wrong next step. The `judge` agent is still in the
+plugin for these labs only.
+
 ## Isolation & guards
 
 - `tools/guard.mjs` (Claude Code PreToolUse hook, `"onFailure": "block"`) and `.agents/agy-guard.mjs`
   (Antigravity CLI hook) fail closed, keep lab agents inside the lab, protect orchestrator files,
-  block Keychain and orchestrator-only API scripts (`decide.mjs`, `craft.mjs`, `screen-gate.mjs`,
-  `triage.mjs`, `refs-cache.mjs`, `pipeline.mjs`), while allowing builders to run local `capture.mjs`
-  and `walker.mjs`.
+  block Keychain and orchestrator-only API scripts (`decide.mjs`, `craft.mjs`,
+  `refs-cache.mjs`, `pipeline.mjs`), while allowing builders to run local `capture.mjs` and
+  `walker.mjs`.
 - `check.mjs` verifies that the current Claude Code session loaded the guard hook before any agents
   run.
-- Plugin agents (`design-lab-v2:builder`, `design-lab-v2:reviewer`, `design-lab-v2:walker`) enforce
+- Plugin agents (`design-lab:builder`, `design-lab:reviewer`, `design-lab:walker`) enforce
   tool sets and `maxTurns` caps (300 / 80 / 200), backed by `jobs.mjs verify`.
-- `/design-lab-v2:run` sets `disable-model-invocation: true` so multi-agent loops start only on
+- `/design-lab:run` sets `disable-model-invocation: true` so multi-agent loops start only on
   explicit owner invocation.
 
 ## Running tests

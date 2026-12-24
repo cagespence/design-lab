@@ -16,7 +16,7 @@ import { chromium } from 'playwright';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../..');
-const ENGINE = join(REPO, 'plugins/design-lab-v2/engine');
+const ENGINE = join(REPO, 'plugins/design-lab/engine');
 const SERVER = join(ENGINE, 'template/tools/board.mjs');
 const PORT = 4600 + Math.floor(Math.random() * 300);
 const BASE = `http://127.0.0.1:${PORT}`;
