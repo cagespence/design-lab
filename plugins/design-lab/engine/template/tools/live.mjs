@@ -210,7 +210,20 @@ const targetsOf = (live, entries) => (entries.some((e) => !e.target) ? live.targ
 
 function beat(gate, more = {}) { try { writeJson(listeningPath(LAB, gate), { ...tryJson(listeningPath(LAB, gate), {}), at: nowIso(), ...more }); } catch { /* the next one */ } }
 
-async function wait(gate, settle, max) {
+// It is started beside the commands that do the steps it just gave (open, commit, a file for the listener), so for
+// the first seconds a step has to outlast them: one that was there at the start is in hand, and one that shows up
+// may be on its way to the next command. A new note always gets through at once.
+async function wait(gate, settle, max, calm = settle * 2.5) {
+  const calmed = Date.now() + calm * 1000, since = new Map();
+  let inHand = null;
+  const wakes = (steps) => {
+    const now = Date.now(), open = steps.filter((s) => s.do !== 'wait' && !s.in_progress), names = open.map((s) => JSON.stringify([s.do, s.run, s.why]));
+    inHand ??= new Set(names);
+    for (const k of since.keys()) if (!names.includes(k)) since.delete(k);
+    for (const k of names) if (!since.has(k)) since.set(k, now);
+    if (now >= calmed) return open.length > 0;
+    return open.some((s, i) => !inHand.has(names[i]) && (s.do === 'listen' || now - since.get(names[i]) >= calm * 400));
+  };
   const end = Date.now() + max * 1000, me = { pid: process.pid, until: new Date(end).toISOString() }, file = listeningPath(LAB, gate);
   const stop = () => { if (tryJson(file)?.pid === process.pid) rmSync(file, { force: true }); process.exit(143); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop); process.on('SIGHUP', stop);
@@ -233,7 +246,7 @@ async function wait(gate, settle, max) {
         const live = readLive(LAB, gate);
         if (live && orphans(LAB, gate, live).length) update(LAB, gate, (doc) => dropOrphans(LAB, gate, doc));
         const now = nextFor(gate, { settle });
-        if (now.closed || now.steps.some((s) => s.do !== 'wait' && !s.in_progress)) { beat(gate, me); return now; }
+        if (now.closed || wakes(now.steps)) { beat(gate, me); return now; }
         broken = 0;
       } catch (e) { error = e; if (++broken > 30) throw e; } // a file half written by hand, a full disk for a moment
     }

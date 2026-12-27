@@ -382,6 +382,15 @@ try {
     core.update(LAB, G, (d) => { for (const e of d.entries) if (e.status === 'queued') { e.status = 'undone'; e.dropped = true; } });
   }
   ok(whole, 'a button pressed while a round is being shown: the design is always exactly one of its versions');
+  note(G, 'n70', 'calmer, please'); hear([E('n70', 'calmer, please')]);
+  const calm = spawned(['tools/live.mjs', 'wait', G, '--settle', '1', '--max', '20']);
+  let up = null; calm.done.then((r) => { up = r; });
+  await until(() => R(`${LIVE}/listening.json`).pid === calm.child.pid); await sleep(400);
+  does('open', G); await sleep(2600);
+  ok(up === null, "wait started beside the command for a step doesn't hand that step out again", up?.out);
+  note(G, 'n71', 'and quieter'); await until(() => up, 4000);
+  ok(up?.json().steps[0].do === 'listen', 'a new note still wakes it', up?.out);
+  hear([RECORD('n71', 'and quieter', { intent: 'other' })]); build('Calmer'); does('commit', G);
   const wa = spawned(['tools/live.mjs', 'wait', G, '--settle', '0', '--max', '3']);
   await until(() => R(`${LIVE}/listening.json`).pid === wa.child.pid);
   const second = spawned(['tools/live.mjs', 'wait', G, '--settle', '0', '--max', '2']);
@@ -408,7 +417,7 @@ try {
   await next(() => core.update(LAB, G, (d) => { d.race++; }), 'live.json changed by another process');
   await next(() => core.updateRules(LAB, (d) => { d.race++; }), 'rules.json changed');
   rmSync(p(`${LIVE}/listening.json`), { force: true }); await sleep(250);
-  const heardNow = await next(() => W(`${LIVE}/listening.json`, { pid: 1, at: new Date(Date.now() - 19.7e3).toISOString() }), 'someone is listening');
+  const heardNow = await next(() => W(`${LIVE}/listening.json`, { pid: 1, at: new Date(Date.now() - 59.7e3).toISOString() }), 'someone is listening');
   const goneQuiet = await until(() => events.findLast((x) => x.ev === 'live' && x.data.listening === false && x.at > events.at(-2)?.at), 2000);
   ok(heardNow?.listening === true && goneQuiet, 'and stops listening without any file changing');
   const n19 = makeRound('n19', 'round corners', 'Round corners');

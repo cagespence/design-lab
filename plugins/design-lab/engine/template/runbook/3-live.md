@@ -26,8 +26,9 @@ Without `SendMessage`, start a new one each time.
 
 1. Start `node tools/live.mjs wait <gate>` with Bash, `run_in_background: true` and `timeout: 1800000`. **It must be
    running whenever the gate is open, also while agents build.** The board tells the owner whether anyone is listening.
-2. It exits when there is something to do, and prints the steps. Do each one, then start `wait` again **straight
-   away**, before the agents you started have finished.
+2. It exits when there is something to do, and prints the steps. Do each one, and start `wait` again **straight
+   away**, in the same message as those commands. Never put a `sleep` before it: the board would say nobody is
+   listening, and `wait` already gives the steps you have in hand time to finish.
 3. Whenever an agent finishes, run `node tools/live.mjs next <gate>` and do what it says.
 
 | Step | What to do |

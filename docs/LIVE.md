@@ -181,7 +181,7 @@ on every screen, always acted on. Rules without one are looked at by the builder
 | Command | Does |
 |---|---|
 | `start <gateId> --mode ideas\|rounds\|final --dir <stageDir> [--only id,id]` | Makes the folder and `live.json`, snapshots `r00`, copies each target to `work/`. Safe to run again: adds new targets, keeps history |
-| `wait <gateId> [--settle 4] [--max 1700]` | Blocks until there is something to do, then prints the same JSON as `next` and exits 0. Keeps `listening.json` fresh every 5 s. A note counts once it has words and hasn't changed for `--settle` seconds. Run it in the background, always |
+| `wait <gateId> [--settle 4] [--max 1700]` | Blocks until there is something to do, then prints the same JSON as `next` and exits 0. Keeps `listening.json` fresh every 5 s. A note counts once it has words and hasn't changed for `--settle` seconds. Started beside the commands for the last steps, it gives them 10 s to finish (`--settle` × 2.5) before it hands the same step out again; a new note always wakes it. Run it in the background, always |
 | `next <gateId> [--json]` | Prints what to do now, in order: `{ "gate", "steps": [{ "do", "why", "run"?, "brief"?, "prompt"?, "agent"?, "entries"? }] }` |
 | `listen <gateId>` | Collects unread and edited notes (and `not_that` returns) into `briefs/listen-<n>.json`, marks them as being read, prints the brief's path |
 | `heard <gateId> <file>` | Checks a listener's output and applies it: entries, rules, repeats, stop_asking. Exits 1 with every problem listed if it doesn't fit |
@@ -240,7 +240,7 @@ Prompts: `live-listen.md`, `live-build.md`, `live-riff.md`, `live-fresh.md`, `id
 ## 7. The board
 
 The server (`tools/board.mjs`):
-- `GET /api/gates/<g>/live` → `publicLive`: `live.json` without `heard`, `reading`, `counters`, plus `rules` (all of them, on and off), `listening` (`true` when `listening.json` is under 20 s old), and for every round `snapshots: { "<targetId>": { "prototype": "stages/live/…/app/index.html" | null, "images": { "<stateId>": "stages/live/…/captures/x.png" } } }`, for every option `prototype`. `404` when the gate has no live state.
+- `GET /api/gates/<g>/live` → `publicLive`: `live.json` without `heard`, `reading`, `counters`, plus `rules` (all of them, on and off), `listening` (`true` when `listening.json` is under 60 s old), and for every round `snapshots: { "<targetId>": { "prototype": "stages/live/…/app/index.html" | null, "images": { "<stateId>": "stages/live/…/captures/x.png" } } }`, for every option `prototype`. `404` when the gate has no live state.
 - `POST /api/gates/<g>/live/action` with `{ type, …fields }` → the action, `400` with a reason when it can't be done, `409` when `<g>` isn't the live gate.
 - SSE event `live` on the gate's stream (`/feedback/events`), the same body as the GET, whenever `live.json`, `rules.json` or the listening state changes.
 - Served files stay `stages/` and `board/`. `work/`, `briefs/` and `heard/` are refused (404).

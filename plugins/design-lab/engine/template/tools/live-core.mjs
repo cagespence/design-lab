@@ -15,7 +15,7 @@ import { constants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, re
 import { dirname, join, relative, resolve } from 'node:path';
 
 export const NAME = /^[a-z0-9][a-z0-9-]*$/;
-export const LISTENING_FOR = 20e3;     // a heartbeat older than this: nobody is listening
+export const LISTENING_FOR = 60e3;     // a heartbeat older than this: nobody is listening. Longer than the gap between two waits
 export const READING_FOR = 12 * 60e3;  // a listener that hasn't answered by now isn't going to
 const MODES = ['ideas', 'rounds', 'final'];
 
