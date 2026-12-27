@@ -36,10 +36,10 @@ Without `SendMessage`, start a new one each time.
 | `apply-heard` | `live.mjs heard <gate> <file>`. If it lists problems, send them to the listener word for word |
 | `build` | `live.mjs open <gate>`, then send its brief to the builder |
 | `check` | `live.mjs check <gate>`. Clean: commit. Findings: send them to the builder once, check again, commit |
-| `commit` | `live.mjs commit <gate>`. The owner sees the round the moment this ends |
+| `commit` | `live.mjs commit <gate>`. The owner sees the round the moment this ends. Exit 3 means they undid or chose something meanwhile: the round has been moved to the current version, so send the builder the message it prints |
 | `options` | `live.mjs options <gate> <entry>`, `jobs.mjs riffs <gate> <option>`, run the files, then `options-ready` |
 | `fresh-eyes` | `live.mjs fresh <gate>`, start a new agent with its brief, then `live.mjs fresh <gate> <file>` |
-| `design-system` | See below |
+| `more-ideas`, `design-system`, `one-check` | Longer steps, described below and in the other phase files. Say you've started with `live.mjs doing <gate> <step>`, or `wait` keeps waking you for it |
 | `wait` | Start `wait` in the background if it isn't running, and end your turn |
 
 Ending your turn is fine only while `wait` is running: it wakes you. **Never end your turn with a live gate open and

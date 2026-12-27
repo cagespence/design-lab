@@ -18,6 +18,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import zlib, { brotliCompressSync } from 'node:zlib';
 import { EventEmitter } from 'node:events';
 import { createVoice } from './voice.mjs';
+import { act, isListening, publicLive, rulesPath, statOf } from './live-core.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
@@ -110,6 +111,8 @@ function labFile(relPath) {
   try { real = realpathSync(abs); } catch { return null; }
   if (!SERVED.some((root) => { const r = join(LAB, root); return real === r || real.startsWith(r + sep); })) return null;
   const st = statSync(real);
+  // What the live loop's agents pass around, and work nobody has checked yet. (Any case: a Mac's disk doesn't mind.)
+  if (/^stages\/live\/[^/]+\/(work|briefs|heard)(\/|$)/i.test(real.slice(LAB.length + 1).split(sep).join('/'))) return { missing: true };
   if (st.isDirectory()) {
     const index = join(real, 'index.html');
     if (!existsSync(index)) return { missing: true };
@@ -295,6 +298,27 @@ function announceVariations(gate) {
   broadcastSse(gate, 'variations', compact);
 }
 
+// The live loop's state, for as long as a page is open on the gate. Asking the disk for three times beats watching:
+// the folder may not be there yet, and nobody listening any more is the one change that no file tells.
+const LIVE_EVERY = 120;
+const liveSent = new Map(), liveTimers = new Map();
+const liveSign = (gate) => [join(LAB, 'stages', 'live', gate, 'live.json'), rulesPath(LAB)].map((p) => { const s = statOf(p); return s ? `${s.ino}:${s.mtimeMs}:${s.size}` : ''; }).join('|') + isListening(LAB, gate);
+function announceLive(gate, sign = liveSign(gate)) {
+  let body;
+  try { body = publicLive(LAB, gate); } catch { return; } // read again at the next look
+  liveSent.set(gate, sign);
+  if (body) broadcastSse(gate, 'live', JSON.stringify(body));
+}
+function watchLive(gate) {
+  if (liveTimers.has(gate)) return;
+  liveSent.set(gate, liveSign(gate));
+  liveTimers.set(gate, setInterval(() => {
+    if (!listeners.get(gate)?.size) { clearInterval(liveTimers.get(gate)); liveTimers.delete(gate); return; }
+    const sign = liveSign(gate);
+    if (sign !== liveSent.get(gate)) announceLive(gate, sign);
+  }, LIVE_EVERY));
+}
+
 let watching = false;
 const gateWatchers = new Map();
 function watchFeedback(gate) {
@@ -434,6 +458,7 @@ async function handle(req, res) {
       res.write('retry: 2000\n\n');
       if (!listeners.has(gate)) listeners.set(gate, new Set());
       listeners.get(gate).add(res);
+      watchLive(gate);
       const ping = setInterval(() => {
         try {
           if (res.destroyed || res.writableEnded) { clearInterval(ping); listeners.get(gate)?.delete(res); return; }
@@ -442,6 +467,19 @@ async function handle(req, res) {
       }, 25000);
       req.on('close', () => { clearInterval(ping); listeners.get(gate)?.delete(res); });
       return;
+    }
+
+    if (parts[3] === 'live' && parts.length === 4) {
+      if (req.method !== 'GET') return fail(res, 405, 'GET');
+      const body = publicLive(LAB, gate);
+      return body ? sendJson(req, res, body) : fail(res, 404, `${gate} has no live rounds`);
+    }
+    if (parts[3] === 'live' && parts[4] === 'action' && parts.length === 5) {
+      if (req.method !== 'POST') return fail(res, 405, 'POST');
+      if (liveGate() !== gate) return fail(res, 409, `${gate} is not the live gate; earlier gates are read-only`);
+      let body;
+      try { body = JSON.parse((await readBody(req, MAX_FEEDBACK)).toString('utf8')); } catch (e) { return fail(res, e.status ?? 400, e.status ? 'too large' : 'not JSON'); }
+      try { const done = act(LAB, gate, body); announceLive(gate); return json(res, 200, done); } catch (e) { return fail(res, e.status ?? 500, e.message); }
     }
 
     if (parts[3] === 'variations' && parts.length === 4 && req.method === 'GET') {

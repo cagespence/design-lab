@@ -85,7 +85,7 @@ agents. Targets' own folders are changed only by `live.mjs commit`, `undo`, `res
 {
   "id": "e7",
   "notes": ["n6"],                    // note ids in the gate's feedback. Empty when the lab raised it
-  "source": "owner" | "fresh_eyes" | "check" | "undo" | "tool:antigravity",
+  "source": "owner" | "fresh_eyes" | "check" | "undo" | "lab" | "tool:antigravity",
   "said": "the approve button feels clunky",       // the owner's words, verbatim (the part this entry is about)
   "heard": "Approving takes too much effort for something you do 40 times a day",  // ≤25 words, plain; the owner reads it
   "intent": "change" | "doubt" | "rule" | "keep" | "question" | "answer" | "fact" | "approve" | "undo" | "stop_asking" | "other",
@@ -99,6 +99,7 @@ agents. Targets' own folders are changed only by `live.mjs commit`, `undo`, `res
   "assumed": "…" | null,              // a call the lab made instead of asking (≤20 words; the owner reads it)
   "rule": "rule-2" | null,
   "repeat_of": "e3" | "rule-1" | null,             // the owner has said this before: the lab's mistake
+  "replaces": "d1" | "e3" | "rule-1" | null,       // the newest word wins: what this one takes the place of
   "status": "queued" | "building" | "done" | "choose" | "answered" | "undone" | "blocked",
   "round": "r04" | null, "option": "o1" | null,
   "changed": ["Approve is one tap; undo shows for 6 seconds"],   // what changed, from the builder (each ≤15 words)
@@ -110,6 +111,9 @@ agents. Targets' own folders are changed only by `live.mjs commit`, `undo`, `res
 
 `status` flow: route `build`/`rule` → `queued` → `building` → `done`; route `options` → `queued` →
 `choose` (options are ready, the owner's turn) → `done`; route `answer`/`record` → `answered` at once.
+An entry a newer one `replaces` before it was built becomes `undone`, with the reason in `why_blocked`. If the newer one
+turns out to be misheard, what it replaced comes back. Entries carried over from an earlier gate have ids like `gate-1:e3`,
+and notes nobody had read there are copied to the next gate as `chat-N`.
 
 ### Round
 
@@ -123,6 +127,7 @@ agents. Targets' own folders are changed only by `live.mjs commit`, `undo`, `res
   "turned_down": ["Swipe to approve"],
   "undone": false, "by": "lab" | "antigravity" }
 ```
+Ids can skip (a round that was given up); `n` never does, and it is what the owner sees.
 
 Snapshots: `rounds/<id>/<targetId>/…` is a full copy of each target's `app/`, `states.json`, `meta.json`,
 `captures/` (F0: `frames/`, `thesis.md`, `meta.json`, `captures/`). Only targets a round changed are
@@ -182,14 +187,17 @@ on every screen, always acted on. Rules without one are looked at by the builder
 | `heard <gateId> <file>` | Checks a listener's output and applies it: entries, rules, repeats, stop_asking. Exits 1 with every problem listed if it doesn't fit |
 | `open <gateId> [--entries e7,e8] [--kind change\|look]` | Opens a round with the queued build entries, syncs `work/` with the current version, writes `briefs/r04.json`, prints its path |
 | `check <gateId>` | Captures only the changed screens in `work/` and runs the free craft checks on them. Prints `clean`, or the findings to send back to the builder (once: the second time it says to commit anyway) |
-| `commit <gateId>` | Reads `work/<target>/round.json`, copies `work/` over the targets, snapshots, marks entries done, refreshes the gate, rewrites `record.md`. Refuses (exit 3, says what to do) if the round is stale |
+| `commit <gateId>` | Reads `work/<target>/round.json`, copies `work/` over the targets, snapshots, marks entries done, refreshes the gate, rewrites `record.md`. If the owner undid or chose something meanwhile, the round is stale: it moves the round to the current version, prints what to tell the builder, and exits 3 |
 | `abandon <gateId> [--why "…"]` | Drops the open round, puts `work/` back, entries return to `queued` (or `blocked` after two tries) |
-| `options <gateId> <entryId> [--count 2]` | Opens an option set: copies the current version to each `options/<oid>/<key>/`, writes `briefs/<oid>.json`. `jobs.mjs riffs <gateId> <oid>` makes the run files |
-| `options-ready <gateId> <oid>` | Captures the options' changed screens, reads each `option.json`, publishes the set |
+| `options <gateId> <entryId>\|look [--count 2]` | Opens an option set: copies the current version to each `options/<oid>/<key>/`, writes `briefs/<oid>.json`. `jobs.mjs riffs <gateId> <oid>` makes the run files |
+| `options-ready <gateId> <oid> [--partial]` | Captures the options' changed screens, reads each `option.json`, publishes the set |
 | `undo\|restore\|choose\|rule-off …` | The same functions the server uses, by hand |
 | `fresh <gateId> [<file>]` | Without a file: writes the brief (`briefs/f1.json`) and prints it. With one: applies the answer |
 | `submit <gateId> --from <folder> --by <tool> [--as option\|round]` | Takes in a version made elsewhere (see 8). Default: an option set, "theirs" against now |
 | `baton <gateId> --out <folder>` | Writes the hand-over folder for another tool (see 8) |
+| `say <gateId> "<words>"` | The owner said it in chat: adds it as a note, so it goes through the same loop |
+| `rule "<text>" [--said "…"] [--check '<json>']` | Adds an owner rule outside a live gate |
+| `doing <gateId> more-ideas\|design-system\|one-check` | That step has been started, so `wait` stops waking for it |
 | `record <gateId>` | Rewrites `record.md` |
 | `status <gateId>` | One screen of text |
 
