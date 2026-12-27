@@ -188,7 +188,7 @@ const STATUS = { queued: ['Up next', 'wait'], building: ['Building', 'busy'], ch
 export function statusOf(e) {
   if (e.misheard) return { words: 'Not what you meant', tone: 'off' };
   if (e.status === 'done') return { words: 'Changed', tone: 'done' };
-  if (e.status === 'answered' && !e.answer) return { words: 'Noted', tone: 'done' };
+  if (e.status === 'answered' && (!e.answer || e.route === 'record')) return { words: 'Noted', tone: 'done' };
   const [words, tone] = STATUS[e.status] ?? ['Heard', 'wait'];
   return { words, tone };
 }
