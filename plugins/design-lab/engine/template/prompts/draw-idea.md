@@ -21,7 +21,9 @@ mental model weaker, don't make it. Keep what it `gives_up` given up. `first_scr
 **The second set.** The owner reacted to the first set and asked for more. `BRIEF` holds `reactions` (what they said, what was heard in
 it, on which part), what they said about `everywhere`, `dont_undo`, and `exists` (every idea already drawn: yours must not be one of
 them). Read for the reason behind a reaction: "I like the big number" may be about knowing at once whether things are fine, and that
-can live without a number. `signal: "thin"` means they said little: be bolder, not vaguer.
+can live without a number. `avoid` is what gave them trouble in any concept, with what they were told about it:
+solve the reason behind each one in yours too. A concept marked `disliked` is there for want of a better one: take what
+works in it and leave what they disliked. `signal: "thin"` means they said little: be bolder, not vaguer.
 - **`builds_on`**: open `base.dir`. Start from what they liked there, follow your `angle`, and go further than that concept did. Not the
   same concept with its complaints fixed: the next idea after it.
 - **`combines`**: `combine` lists the concepts and what they liked in each. Put those parts under **one** way of thinking about the job:

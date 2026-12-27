@@ -6,7 +6,7 @@
 //
 // Pictures are only taken when Playwright finds a browser. Everything else needs nothing.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -511,7 +511,7 @@ try {
   section('17. The ideas');
   rmSync(p('stages/live'), { recursive: true });
   for (const [id, name] of [['f0-01-list', 'List first'], ['f0-02-map', 'Map first'], ['f0-03-day', 'Day by day'], ['f0-04-chat', 'Ask for it']]) concept(id, name);
-  W('board/gates/gate-1/gate.json', { gate_id: 'gate-1', status: 'live', stage: 'F0', published_at: new Date(Date.now() + 5000).toISOString(), live: { mode: 'ideas' }, items: [] });
+  W('board/gates/gate-1/gate.json', { gate_id: 'gate-1', status: 'live', stage: 'F0', published_at: new Date(Date.now() + 5000).toISOString(), live: { mode: 'ideas' }, items: ['f0-01-list', 'f0-02-map', 'f0-03-day', 'f0-04-chat'].map((id) => ({ kind: 'direction', id, images: [], frames: [] })) });
   does('start', 'gate-1', '--mode', 'ideas', '--dir', 'stages/F0');
   note('gate-1', 'n1', 'never use tables', { about: { direction: 'f0-01-list' } }); note('gate-1', 'n2', 'bigger map', { about: { direction: 'f0-02-map' } });
   hear([E('n1', 'never use tables', { intent: 'rule', route: 'rule', reach: 'everywhere', target: null }), E('n2', 'bigger map', { target: null })], { rules: [{ entry: 0, text: 'No tables', why: null, check: null }] }, 'gate-1');
@@ -531,7 +531,8 @@ try {
   ok(more.type === 'more_ideas' && ms1?.run.some((r) => r.includes('jobs.mjs next-four gate-1')) && ms1.run.at(-1) === 'node tools/live.mjs start gate-1 --mode ideas --dir stages/F0' && (await post({ type: 'approve_flow' }, 'gate-1')).status === 400, 'four more');
   does('doing', 'gate-1', 'more-ideas');
   does('start', 'gate-1', '--mode', 'ideas', '--dir', 'stages/F0'); ok(!state('gate-1').more_ideas.done_at, 'starting again before they are drawn changes nothing');
-  concept('f0-05-both', 'Both at once'); does('start', 'gate-1', '--mode', 'ideas', '--dir', 'stages/F0');
+  concept('f0-05-both', 'Both at once'); { const g = R('board/gates/gate-1/gate.json'); W('board/gates/gate-1/gate.json', { ...g, items: [...g.items, { kind: 'direction', id: 'f0-05-both', images: [], frames: [] }] }); } // as gate.mjs add does
+  does('start', 'gate-1', '--mode', 'ideas', '--dir', 'stages/F0');
   ok(state('gate-1').more_ideas.done_at && lastRound('gate-1').kind === 'ideas' && has('stages/live/gate-1/rounds/' + lastRound('gate-1').id + '/f0-05-both/thesis.md') && !kinds('gate-1').includes('more-ideas') && state('gate-1').actions.at(-1).status === 'done', 'the new ones join, and it is done');
   const d2 = feedback('gate-1'); W(FB('gate-1'), { ...d2, submitted: true, submitted_at: new Date().toISOString(), picks: [{ pair: 'direction', pick: 'f0-01-list' }] });
   ok(steps('gate-1')[0].do === 'record-gate', 'a pick: record the gate');
@@ -557,6 +558,136 @@ try {
     const cm = real('commit', G);
     ok(cm.status === 0 && says('Needed asap') && statSync(p(`stages/sculpt/${T}/captures/s01-start.png`)).size > 1000 && state().leftovers.some((f) => f.check === 'owner_rule'), 'and what is left waits for the next brief', cm.stdout + cm.stderr);
   }
+
+  // ---------------------------------------------------------------- 19
+  section('19. Found in review: heard once, nothing stuck, nothing lost on the way to the next gate');
+  const clear = () => { for (const d of ['live', 'gates', 'rules.json', 'sculpt', 'F0', 'harden', 'F3']) rmSync(p('stages', d), { recursive: true, force: true }); rmSync(p('board/gates'), { recursive: true, force: true }); };
+  const newRounds = ({ ds = false } = {}) => { clear(); prototype(`stages/sculpt/${T}`, T, 'Inbox first'); if (ds) W('stages/F3/ds/tokens.css', ':root{}'); W(`board/gates/${G}/gate.json`, { gate_id: G, status: 'live', stage: 'sculpt', revision: 1, live: { mode: 'rounds' }, scenarios: [], items: [{ kind: 'direction', id: T, name: 'Inbox first', dir: `stages/sculpt/${T}`, images: [], frames: [] }] }); does('start', G, '--mode', 'rounds', '--dir', 'stages/sculpt'); };
+  const newIdeas = () => { clear(); concept('f0-01-list', 'List first'); concept(T, 'Inbox first'); does('start', 'gate-1', '--mode', 'ideas', '--dir', 'stages/F0'); };
+  const toRounds = () => { prototype(`stages/sculpt/${T}`, T, 'Inbox first'); does('start', G, '--mode', 'rounds', '--dir', 'stages/sculpt'); };
+  const toFinal = () => { prototype(`stages/harden/${T}`, T, 'Inbox first'); does('start', 'gate-final', '--mode', 'final', '--dir', 'stages/harden'); return state('gate-final').entries; };
+  const press = (type, more = {}, gate = G) => core.act(LAB, gate, { type, ...more }), rulesNow = () => R('stages/rules.json').rules, roundOut = (id) => state().rounds.find((r) => r.id === id).undone;
+  const lookOn = (line = 'Look') => { press('approve_flow'); does('open', G, '--kind', 'look'); build(line); does('commit', G); };
+  const RULE = (id, said, more = {}) => E(id, said, { intent: 'rule', route: 'rule', reach: 'everywhere', target: null, ...more }), DOUBT = (id, said) => E(id, said, { intent: 'doubt', sure: false, route: 'options', question: 'Which one?' });
+  const ago = (hours) => new Date(Date.now() - hours * 36e5), step_ = (name, gate) => steps(gate).find((s) => s.do === name);
+
+  newRounds(); note(G, 'n1', 'bigger names. dates right'); listen();
+  W(`${LIVE}/heard/1.json`, { batch: 7, entries: [E('n1', 'bigger names'), E('n1', 'dates right')] }); does('heard', G, `${LIVE}/heard/1.json`);
+  ok(state().entries.length === 2 && !kinds().includes('apply-heard'), 'a wrong number inside the listener file does not keep waking the loop', kinds().join());
+  does('not-that', G, 'e1', '--words', 'larger names'); const nb = listen(); does('not-that', G, 'e2', '--words', 'dates to the right');
+  answer(G, nb.batch, [E('n1', 'larger names')]); const nc = listen();
+  ok(nc?.notes[0].was_heard.words === 'dates to the right', "a second \"that's not what I meant\", while the first is being read, is read afterwards", JSON.stringify(nc?.notes));
+  answer(G, nc.batch, [E('n1', 'dates to the right')]);
+  for (const e of state().entries.filter((x) => x.status === 'queued')) does('not-that', G, e.id, '--words', `not ${e.said}`);
+  const nd = listen(); ok(nd.notes[0].was_heard.words === 'not larger names / not dates to the right', 'two at once: the listener gets both', JSON.stringify(nd.notes[0].was_heard));
+  note(G, 'n2', 'two'); const ne = listen(); for (const b of [nd.batch, ne.batch]) answer(G, b, []);
+  ok(!kinds().includes('apply-heard'), 'two files sent back at the same time do not take turns waking it');
+
+  newRounds(); core.updateRules(LAB, (d) => { core.addRule(d, { text: 'No tables' }); });
+  note(G, 'n1', 'no red ever'); hear([RULE('n1', 'no red ever', { replaces: 'rule-1' })], { rules: [{ entry: 0, text: 'Never red' }] });
+  note(G, 'n1', 'really no red ever'); hear([RULE('n1', 'no red ever')], { rules: [{ entry: 0, text: 'Never red' }] });
+  ok(rulesNow().length === 2 && rulesNow()[1].on && rulesNow()[0].on && rulesNow()[1].from.entry === lastEntry().id, 'an edited note that still says the rule keeps that rule; what only the old words replaced is back', JSON.stringify(rulesNow()));
+  unnote(G, 'n1'); steps(); ok(!rulesNow()[1].on && !state().entries.length, 'a note deleted before it was built takes its rule with it');
+  note(G, 'n2', 'wider'); hear([E('n2', 'wider')]); note(G, 'n2', ''); ok(!kinds().includes('build'), 'so does one that was emptied');
+  core.updateRules(LAB, (d) => { d.rules[0].at = ago(1).toISOString(); }); press('rule_off', { rule: 'rule-1' });
+  ok(step_('build') && /first made with this rule on/.test(lastEntry().task), 'a rule the prototype was made with: turning it off puts back what it left out');
+
+  newRounds({ ds: true }); press('approve_flow'); does('doing', G, 'design-system'); does('open', G, '--kind', 'look'); does('abandon', G, '--why', 'died');
+  ok(step_('design-system') && !step_('design-system').in_progress, 'a look round that was dropped is offered again at once');
+  does('open', G, '--kind', 'look'); core.update(LAB, G, (d) => { d.open_round.sent_at = ago(3).toISOString(); });
+  const age = (d) => { for (const n of readdirSync(d)) { const f = join(d, n); if (statSync(f).isDirectory()) age(f); utimesSync(f, ago(3), ago(3)); } }; age(p(`${LIVE}/work/${T}`));
+  ok(/open gate-live --kind look$/.test(step_('build')?.run[1]), 'its builder gone: opened again as a look round');
+  build('Look'); does('commit', G); press('finish'); does('doing', G, 'one-check'); does('undo', G, lastRound().id);
+  ok(state().status.doing === 'idle', 'the look taken off during the check: the board no longer says checking'); lookOn('Look 2'); press('finish');
+  ok(step_('one-check') && !step_('one-check').in_progress, 'and finishing again starts the check again');
+  does('doing', G, 'one-check'); core.update(LAB, G, (d) => { d.started['one-check'] = d.began['one-check'] = ago(2).toISOString(); });
+  ok(step_('one-check').run.length === 1 && /not finished/.test(step_('one-check').why) && /Don't start it again/.test(step_('one-check').why), 'a check that takes over an hour is not started from the beginning');
+
+  newRounds(); press('approve_flow'); const looksOnce = () => { does('options', G, 'look'); const s = state().options.at(-1); for (const o of s.options) riff(s.id, o.key, `Look ${o.key}`); does('options-ready', G, s.id); return s.id; };
+  does('options', G, 'look'); does('options', G, lastEntry().id, '--again');
+  ok(state().options.at(-1).look && state().options.at(-1).options.length === 3 && state().entries.length === 1, 'looks that never came are made again as looks');
+  does('not-that', G, lastEntry().id); does('choose', G, looksOnce(), 'a'); does('undo', G, lastRound().id); press('approve_flow'); does('choose', G, looksOnce(), 'now');
+  ok(state().phase === 'look' && state().flow_approved_at, 'a look taken off, looks shown again, and kept plain: that settles it');
+  note(G, 'n1', 'dunno'); hear([DOUBT('n1', 'dunno')]); does('options', G, lastEntry().id); const bs = state().options.at(-1).id;
+  for (const k of ['a', 'b']) W(`${LIVE}/options/${bs}/${k}/option.json`, '{ broken'); live('options-ready', G, bs); core.update(LAB, G, (d) => { d.options.at(-1).at = ago(1).toISOString(); });
+  ok(/--again/.test(step_('options')?.run[0]), 'versions that never became right are made again');
+  W(`${LIVE}/options/${bs}/a/option.json`, { key: 'a', name: 'Fine', gives_up: 'x', changed_screens: [] }); live('options-ready', G, bs);
+  ok(/--partial/.test(step_('options-ready')?.run[0]), 'or the ones that are right are shown');
+
+  newRounds(); W('stages/gates/gate-1.json', { submitted: true, kept: [{ id: T }] }); const next_ = () => JSON.parse(run(['tools/check.mjs', '--json']).stdout).next;
+  press('approve_flow'); press('finish'); ok(kinds()[0] === 'design-system' && next_().step === 'live rounds', 'finish while the look is still to go on: the look first, and check.mjs agrees', next_().step);
+  newRounds(); W('stages/gates/gate-1.json', { submitted: true, kept: [{ id: T }] }); press('finish');
+  ok(kinds()[0] === 'one-check' && !kinds().includes('design-system') && next_().step === 'subtract' && /wait gate-live/.test(next_().detail), '"Finish without the look": straight to the check, and check.mjs says to keep listening', JSON.stringify(next_()));
+  toFinal(); ok(state('gate-final').phase === 'look', 'and nothing at the sign-off waits for a look that never comes');
+
+  newRounds({ ds: true }); lookOn(); makeRound('n1', 'cards', 'Cards'); note(G, 'n2', 'dunno'); hear([DOUBT('n2', 'dunno')]); does('options', G, lastEntry().id, '--count', '1'); riff('o1', 'a', 'Swipe'); does('options-ready', G, 'o1');
+  press('finish'); does('doing', G, 'one-check'); does('undo', G, 'r02'); does('choose', G, 'o1', 'now'); makeRound('n3', 'wider', 'Wider'); note(G, 'n4', 'dunno yet'); hear([DOUBT('n4', 'dunno yet')]); does('options', G, lastEntry().id, '--count', '1'); riff('o2', 'a', 'Hold'); does('options-ready', G, 'o2'); does('choose', G, 'o2', 'a'); does('doing', G, 'one-check');
+  const fe = toFinal();
+  ok(fe.some((e) => e.heard === 'Take out “Cards” here too') && fe.some((e) => e.said === 'wider') && fe.some((e) => /chose “Hold”/.test(e.task) && e.route === 'build') && fe.length === 3, 'undone, built and chosen after the full prototype was begun: all three go into it', JSON.stringify(fe.map((e) => e.heard)));
+
+  newIdeas(); for (const [id, w] of [['n1', 'dunno'], ['n2', 'or this']]) { note('gate-1', id, w); hear([DOUBT(id, w)], {}, 'gate-1'); }
+  does('options', 'gate-1', 'e1', '--count', '1'); W('stages/live/gate-1/options/o1/a/option.json', { key: 'a', name: 'Swipe', gives_up: 'x', changed_screens: [] }); does('options-ready', 'gate-1', 'o1'); does('choose', 'gate-1', 'o1', 'a', '--words', 'but blue');
+  note('gate-1', 'n3', 'never read'); toRounds();
+  ok(state().entries.some((e) => /but blue/.test(e.task) && e.route === 'build') && state().entries.some((e) => e.said === 'or this' && e.route === 'options' && e.question), 'picked before a choice was built and a doubt was shown: both come along', JSON.stringify(state().entries));
+  rmSync(p(FB(G))); core.update(LAB, G, (d) => { d.chat = {}; }); for (let i = 0; i < 2; i++) { core.update(LAB, 'gate-1', (d) => { d.closed_at = null; }); toRounds(); }
+  ok(feedback(G).notes.map((n) => n.text).join() === 'never read', 'killed before the unread notes were carried over: starting again carries them, once');
+
+  newIdeas(); press('more_ideas', {}, 'gate-1'); note('gate-1', 'n1', 'no tables'); hear([RULE('n1', 'no tables')], { rules: [{ entry: 0, text: 'No tables' }] }, 'gate-1');
+  does('open', 'gate-1'); build('No tables', { gate: 'gate-1' }); does('commit', 'gate-1'); concept('f0-05-both', 'Both at once'); does('start', 'gate-1', '--mode', 'ideas', '--dir', 'stages/F0');
+  ok(step_('build', 'gate-1') && /Both at once/.test(lastEntry('gate-1').task) && lastEntry('gate-1').rule === 'rule-1', 'a rule built while the next four were being drawn reaches them too');
+  newIdeas(); press('more_ideas', {}, 'gate-1'); note('gate-1', 'n1', 'no tables'); hear([RULE('n1', 'no tables')], { rules: [{ entry: 0, text: 'No tables' }] }, 'gate-1');
+  does('open', 'gate-1'); concept('f0-05-both', 'Both at once'); does('start', 'gate-1', '--mode', 'ideas', '--dir', 'stages/F0'); W(`stages/live/gate-1/briefs/${state('gate-1').open_round.id}.json`, R('stages/live/gate-1/briefs/r01.json')); build('No tables', { gate: 'gate-1' }); does('commit', 'gate-1');
+  ok(step_('build', 'gate-1') && lastEntry('gate-1').status === 'queued', 'also when they join in the middle of that round');
+
+  clear(); W('board/gates/gate-1/gate.json', { gate_id: 'gate-1', status: 'live', stage: 'F0', items: ['a1', 'b1', T].map((id) => ({ kind: 'direction', id, parts: [{ id: 'p1', name: `Part ${id}` }] })), live: { mode: 'ideas' } });
+  const pickOne = (pick, at = new Date()) => { W(FB('gate-1'), { format: 1, gate: 'gate-1', submitted: true, submitted_at: at.toISOString(), notes: ['a1', 'b1'].map((d) => ({ id: `n${d}`, kind: 'keep', text: 'keep', about: { direction: d, part: 'p1' } })), picks: [{ pair: 'direction', pick }] }); run(['tools/gate.mjs', 'record', 'gate-1']); };
+  pickOne('a1'); pickOne('b1'); ok(R('stages/gates/gate-1.grafts.json').b1?.[0]?.from === 'a1', 'a different pick after all: its kept parts come along too');
+  concept(T, 'Inbox first'); does('start', 'gate-1', '--mode', 'ideas', '--dir', 'stages/F0'); pickOne('a1', ago(-0.1));
+  ok(JSON.parse(does('next', 'gate-1')).closed, 'a phone whose clock is ahead does not keep a recorded gate open');
+
+  // Undo means all of a round, its rules too.
+  newRounds(); core.updateRules(LAB, (d) => { core.addRule(d, { text: 'No tables' }); }); note(G, 'n1', 'wider'); note(G, 'n2', 'no legends');
+  hear([E('n1', 'wider'), RULE('n2', 'no legends', { replaces: 'rule-1' })], { rules: [{ entry: 1, text: 'No legends' }] }); does('open', G); build('Wider, no legends'); does('commit', G);
+  const onNow = () => rulesNow().map((r) => (r.on ? 'on' : 'off')).join(), was19 = onNow();
+  does('undo', G, 'r01'); ok(was19 === 'off,on' && onNow() === 'on,off' && now() === text(page(`${LIVE}/rounds/r00/${T}`)), 'a round undone: the rule that came with it is off, and the one it replaced holds again', `${was19} / ${onNow()}`);
+  does('restore', G, 'r01'); ok(onNow() === 'off,on' && says('Wider, no legends'), 'the round brought back: so are its rules', onNow());
+  makeRound('n3', 'cards', 'Cards'); press('undo', { round: 'r01' });
+  ok(lastEntry().undoes === 'r01' && onNow() === 'on,off', 'the builder has to take it out: the rule is off before it starts', onNow());
+  does('open', G); ok(!R(`${LIVE}/briefs/${state().open_round.id}.json`).rules?.some((r) => r.text === 'No legends'), 'and is not in its brief'); build('Cards only'); does('commit', G);
+  ok(roundOut('r01') && onNow() === 'on,off', 'and stays off after');
+  note(G, 'n4', 'no legends after all'); hear([RULE('n4', 'no legends after all', { repeat_of: 'rule-2' })]); steps();
+  ok(onNow() === 'on,on' && lastEntry().status === 'queued', 'said again after the undo: it holds from now on', onNow());
+  press('rule_off', { rule: 'rule-2' }); does('restore', G, 'r01'); ok(rulesNow()[1].on === false, 'a rule they turned off themselves does not come back with a round', onNow());
+  newRounds(); note(G, 'n1', 'no legends'); hear([RULE('n1', 'no legends')], { rules: [{ entry: 0, text: 'No legends' }] }); does('open', G); build('No legends'); does('commit', G); makeRound('n2', 'cards', 'Cards');
+  does('restore', G, 'r00'); const back0 = onNow(); does('undo', G, lastRound().id); ok(back0 === 'off' && onNow() === 'on', 'the same when they go back to an older version, and undo that', `${back0} / ${onNow()}`);
+
+  // The next four, half drawn.
+  newIdeas(); W('board/gates/gate-1/gate.json', { gate_id: 'gate-1', status: 'live', stage: 'F0', revision: 1, live: { mode: 'ideas' }, items: ['f0-01-list', T].map((id) => ({ kind: 'direction', id, images: [], frames: [] })) });
+  press('more_ideas', {}, 'gate-1'); concept('f0-05-both', 'Both at once'); concept('f0-06-half', 'Half'); rmSync(p('stages/F0/f0-06-half/captures'), { recursive: true });
+  const again1 = () => does('start', 'gate-1', '--mode', 'ideas', '--dir', 'stages/F0'), taken = () => state('gate-1').targets.map((t) => t.id).join(), early1 = again1();
+  ok(taken() === `f0-01-list,${T}` && !state('gate-1').more_ideas.done_at && /f0-05-both, f0-06-half/.test(early1), 'started again while the next four are being drawn: none is taken in, and they are still to come', early1);
+  const boardHas = (...ids) => W('board/gates/gate-1/gate.json', { ...R('board/gates/gate-1/gate.json'), items: ['f0-01-list', T, ...ids].map((id) => ({ kind: 'direction', id, images: [], frames: [] })) });
+  boardHas('f0-05-both', 'f0-06-half'); again1(); ok(taken() === `f0-01-list,${T},f0-05-both` && !state('gate-1').more_ideas.done_at, 'one on the board without its pictures waits', taken());
+  concept('f0-06-half', 'Half'); again1(); ok(taken().endsWith('f0-06-half') && state('gate-1').more_ideas.done_at, 'and comes in once it has them', taken());
+
+  section('20. Killed at any moment');
+  newRounds(); makeRound('n1', 'wider', 'Wider'); W(`${LIVE}/.journal.json`, { live: { ...state(), revision: state().revision + 1 }, puts: [{ from: `${LIVE}/rounds/r01/${T}`, to: `stages/sculpt/${T}` }] }); rmSync(p(`stages/sculpt/${T}/app`), { recursive: true });
+  const gatePage = `board/gates/${G}/gate.json`, rev0 = R(gatePage).revision; utimesSync(p(gatePage), ago(1), ago(1));
+  const waits1 = () => spawned(['tools/live.mjs', 'wait', G, '--settle', '0', '--max', '1']).done; await waits1();
+  ok(has(page(`stages/sculpt/${T}`)) && says('Wider') && R(gatePage).revision === rev0 + 1, "listening again finishes what was half done, and tells the board");
+  await waits1(); ok(R(gatePage).revision === rev0 + 1, 'once');
+  note(G, 'n2', 'cards'); hear([E('n2', 'cards')]); does('open', G); build('Cards'); core.update(LAB, G, (d, put) => { core.addRound(d, put, { kind: 'restore', title: 'Back', from: { [T]: `${LIVE}/rounds/r00/${T}` } }); }); does('open', G, '--rebase');
+  const mineStill = () => { const f = page(`${LIVE}/work/${T}/scratch/before`); return has(f) && text(f).includes('Cards'); }, redo = () => { W(`${LIVE}/.journal.json`, { live: state(), puts: [{ from: `stages/sculpt/${T}`, to: `${LIVE}/work/${T}`, whole: true, keep_old: true }] }); core.recover(LAB, G); };
+  redo(); ok(mineStill(), "after the builder's copy was moved aside: it is still there");
+  renameSync(p(`${LIVE}/work/${T}/scratch/before`), p(`${LIVE}/aside`)); rmSync(p(`${LIVE}/work/${T}`), { recursive: true }); mkdirSync(p(`${LIVE}/.swap`)); renameSync(p(`${LIVE}/aside`), p(`${LIVE}/.swap/0-old`)); redo();
+  ok(mineStill() && !text(page(`${LIVE}/work/${T}`)).includes('Cards'), 'and in the middle of moving it');
+  does('abandon', G);
+  const wrongs = []; let kills = 0;
+  const kill = async (...args) => { const c = spawned(['tools/live.mjs', ...args]); const t = setTimeout(() => c.child.kill('SIGKILL'), 45 + Math.random() * 60); if ((await c.done).status == null) kills++; clearTimeout(t); steps(); const v = core.versionRound(state(), T); if (now() !== text(page(`${LIVE}/rounds/${v.id}/${T}`)) || readdirSync(p(LIVE)).some((f) => /^\.(journal|swap)/.test(f))) wrongs.push(args[0]); };
+  for (let i = 0; i < 12; i++) { await kill('open', G); if (!state().open_round) { note(G, `k${i}`, `kill ${i}`); hear([E(`k${i}`, `kill ${i}`)]); does('open', G); } build(`Kill ${i}`); await kill('commit', G); if (state().open_round) does('commit', G); if (!says(`Kill ${i}`)) wrongs.push(`lost ${i}`); if (i % 4 === 3) { await kill('restore', G, 'r01'); if (lastRound().kind === 'restore') does('undo', G, lastRound().id); } }
+  ok(!wrongs.length && kills > 3, `killed ${kills} times: always one whole version, and nothing lost`, wrongs.join());
+  W(`${LIVE}/live.json`, '{"format": 1, "gate": "gate-l'); const half = [await fetch(`${api}/live`), await post({ type: 'finish' })].map((x) => x.status); W(`${LIVE}/live.json`, { format: 1, gate: G }); half.push((await fetch(`${api}/live`)).status, (await fetch(api)).status);
+  ok(half.join() === '500,500,500,200', 'the server says a broken live.json cannot be read, and goes on', half.join());
 } catch (e) {
   failures++;
   console.log(`\nFAIL stopped: ${e.stack}`);

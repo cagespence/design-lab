@@ -307,6 +307,14 @@ function ownWords(meta, syn = {}) {
   return { one_liner: meta.one_liner ?? '', bet: syn.bet ?? meta.bet ?? null, tradeoff: gives, gives_up: gives, assumes: meta.assumes ?? [] };
 }
 
+// Which direction this one was made from: as its meta.json says, else as next-four handed it out.
+function builtOn(dir, meta) {
+  if (meta.base) return { base: meta.base, base_name: meta.base_name ?? meta.base, stance: meta.stance ?? '' };
+  if (meta.role !== 'builds_on') return {};
+  const id = [].concat(optional(rel(join(dir, 'idea.json')))?.from ?? [])[0] ?? optional(`stages/live/${gateId}/briefs/next-${basename(dir)}.json`)?.base?.id;
+  return typeof id === 'string' ? { base: id, base_name: optional(rel(join(dirname(dir), id, 'meta.json')))?.name ?? id } : {};
+}
+
 // The gate's item for one direction folder. `ctx`: { stage, scenarioFilter, scenarioTitles, heroIds, heroLimited }.
 function readItem(entry, ctx, { syn = {}, critics = [], audit = null } = {}) {
   const id = entry.id;
@@ -341,7 +349,7 @@ function readItem(entry, ctx, { syn = {}, critics = [], audit = null } = {}) {
     prototype_starts: prototypeStarts(dir),
     artifact_url: artifactUrl(dir),
     thesis: thesisOf(ctx.stage, dir),
-    ...(meta.base ? { base: meta.base, base_name: meta.base_name ?? meta.base, stance: meta.stance ?? '' } : {}),
+    ...builtOn(dir, meta),
   };
 }
 
@@ -503,6 +511,7 @@ if (cmd === 'build') {
       ...it,
       dir: rel(dir),
       ...('set' in it && ROLES.includes(meta.role) ? { role: meta.role } : {}),
+      ...builtOn(dir, meta),
       one_liner: said.one_liner || it.one_liner || '',
       bet: said.bet ?? it.bet ?? null,
       tradeoff: said.tradeoff ?? it.tradeoff ?? null,
@@ -657,13 +666,14 @@ if (cmd === 'build') {
   console.log(JSON.stringify(record, null, 2));
   // Parts the owner marked keep on a direction they didn't keep go along with the one they did.
   const graftsPath = join(LAB, 'stages/gates', `${gateId}.grafts.json`);
-  if (pick && !existsSync(graftsPath)) {
+  const grafted = existsSync(graftsPath) ? readJson(graftsPath) : {}; // the orchestrator adds to it, so what is there for this pick stays
+  if (pick && !grafted[pick]) {
     const list = partKeys.filter((k) => partVerdict(k) === 'keep').map((k) => k.split('::')).filter(([d]) => d !== pick && dirIds.includes(d)).map(([from, partId]) => {
       const part = gate?.items.find((it) => it.id === from)?.parts?.find((p) => p.id === partId);
       const note = noteFor(`${from}::${partId}`);
       return { from, part: part?.name || partId, where: part?.where ?? null, ...(note ? { note } : {}) };
     });
-    if (list.length) { writeJson(graftsPath, { [pick]: list }); console.warn(`\n${list.length} part(s) kept from others go into ${pick}: ${rel(graftsPath)}`); }
+    if (list.length) { writeJson(graftsPath, { ...grafted, [pick]: list }); console.warn(`\n${list.length} part(s) kept from others go into ${pick}: ${rel(graftsPath)}`); }
   }
   if (!record.submitted) console.warn('\nThe owner has not pressed Submit yet. Treat this record as a draft.');
   if (!approves && !pick && !Object.keys(inferred).length && dirIds.length) console.warn('\nThe owner has not picked one and nothing has been sorted: every direction is unsorted. The lab never picks for them.');

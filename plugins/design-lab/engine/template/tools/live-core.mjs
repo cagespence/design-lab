@@ -112,8 +112,12 @@ function rebase(lab, dir, from, to) {
 }
 
 // Every copy is made in full beside the real thing first; then each is put in place by renaming.
-function carryOut(lab, dir, puts) {
+// `cut`: the last time was cut short, so some of it may be done already.
+function carryOut(lab, dir, all, cut = false) {
   const swap = join(dir, '.swap');
+  // A builder's copy is the one thing that is nowhere else: put it back first, or leave it where it got to.
+  if (cut) all.forEach((p, i) => { const old = join(swap, `${i}-old`), to = join(lab, p.to); if (p.keep_old && existsSync(old)) { rmSync(to, { recursive: true, force: true }); renameSync(old, to); } });
+  const puts = all.filter((p) => !(cut && p.keep_old && existsSync(join(lab, p.to, 'scratch/before')) && sameDesign(join(lab, p.from), join(lab, p.to))));
   rmSync(swap, { recursive: true, force: true });
   puts.forEach((p, i) => {
     const from = join(lab, p.from), fresh = join(swap, `${i}-new`);
@@ -170,13 +174,14 @@ export function update(lab, gate, fn, { create = null } = {}) {
   return withLock(join(dir, '.lock'), (stillMine) => {
     const left = existsSync(journal) ? tryJson(journal) : null; // a write that was cut short: finish it
     if (left) {
-      try { carryOut(lab, dir, left.puts); writeJson(path, left.live); } catch (e) { if (!e.nothing) throw e; } // its copy is gone: go on from live.json
+      try { carryOut(lab, dir, left.puts, true); writeJson(path, left.live); } catch (e) { if (!e.nothing) throw e; } // its copy is gone: go on from live.json
     }
     rmSync(journal, { force: true });
     const live = existsSync(path) ? readJson(path) : create();
     const before = JSON.stringify(live), isNew = !existsSync(path), puts = [];
     const out = fn(live, (from, to, more = {}) => puts.push({ from: inLab(lab, from), to: inLab(lab, to), ...more }));
     settle(live);
+    rulesFollow(lab, live);
     if (!isNew && !puts.length && JSON.stringify(live) === before) return out;
     live.revision = (live.revision ?? 0) + 1;
     stillMine();
@@ -194,6 +199,9 @@ export function update(lab, gate, fn, { create = null } = {}) {
     return out;
   });
 }
+
+// A write that was cut short leaves the owner's version half replaced until the next one. Don't wait for that.
+export function recover(lab, gate) { if (existsSync(join(liveDir(lab, gate), '.journal.json')) && existsSync(livePath(lab, gate))) update(lab, gate, () => {}); }
 
 export const nextId = (live, kind, letter) => `${letter}${(live.counters[kind] = (live.counters[kind] ?? 0) + 1)}`;
 const roundId = (n) => `r${String(n).padStart(2, '0')}`;
@@ -300,9 +308,10 @@ export function settle(live) {
     if (e.status === 'done' && gone.has(e.round)) e.status = 'undone';
     else if (e.status === 'undone' && !gone.has(e.round)) e.status = 'done';
   }
-  const looks = live.rounds.filter((r) => r.kind === 'look');
-  if (live.mode === 'rounds' && live.phase === 'look' && looks.length && looks.every((r) => r.undone)) { // they took the look off: the flow is open again
-    Object.assign(live, { phase: 'flow', flow_approved_at: null, finish_asked_at: null });
+  const looks = live.rounds.filter((r) => r.kind === 'look'), plainly = live.options.some((s) => s.look && s.status === 'chosen' && s.choice === 'now' && ms(s.done_at) >= ms(looks.at(-1)?.at)); // shown looks since, and kept it plain
+  if (live.mode === 'rounds' && live.phase === 'look' && looks.length && looks.every((r) => r.undone) && !plainly) { // they took the look off: the flow is open again
+    Object.assign(live, { phase: 'flow', flow_approved_at: null, finish_asked_at: null, skip_look: false });
+    for (const k of ['design-system', 'one-check']) { delete live.started?.[k]; delete live.began?.[k]; }
     for (const a of live.actions) if (a.type === 'finish' && a.status === 'pending') a.status = 'done';
   } else if (live.mode === 'rounds' && live.phase === 'flow' && looks.some((r) => !r.undone)) lookIsOn(live);
   const was_ = live.replaced ?? [], stands = settleReplaced(live);
@@ -397,7 +406,7 @@ export const checkedRule = (r) => ({ id: r.id, text: r.text, why: r.why ?? null,
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
 export const noteHash = (n) => createHash('sha1').update(JSON.stringify(sorted([(n.text ?? '').trim(), n.kind ?? null, n.choice ?? null, n.about ?? {}]))).digest('hex').slice(0, 16);
 // A note says something with words, an answer, or a mark whose kind is the message ("remove", "rework").
-const says = (n) => !!((n.text ?? '').trim() || n.choice || n.about?.agent_note?.response || (n.kind && n.kind !== 'note' && n.about && Object.keys(n.about).length));
+export const says = (n) => !!((n.text ?? '').trim() || n.choice || n.about?.agent_note?.response || (n.kind && n.kind !== 'note' && n.about && Object.keys(n.about).length));
 
 // { notes, at } | null when the file isn't there or can't be read (which never means "all notes were deleted").
 function readNotes(lab, gate, live) {
@@ -431,11 +440,11 @@ export function heldEntries(lab, gate, live) {
   const waiting = new Set([...unreadNotes(lab, gate, 0, live).map((n) => n.id), ...Object.keys(live.reading)]);
   return new Set(live.entries.filter((e) => e.status === 'queued' && e.notes.some((n) => waiting.has(n))).map((e) => e.id));
 }
-// Work asked for in a note the owner has deleted since.
+// Work asked for in a note the owner has deleted since, or emptied.
 export function orphans(lab, gate, live) {
   const fb = readNotes(lab, gate, live);
   if (!fb.known) return [];
-  const there = new Set(fb.notes.map((n) => n.id));
+  const there = new Set(fb.notes.filter(says).map((n) => n.id));
   return live.entries.filter((e) => e.status === 'queued' && e.source === 'owner' && !e.undoes && !e.goes_to && !e.merge && e.notes.length && e.notes.every((n) => live.heard[n] && !there.has(n) && !/^chat-/.test(n)));
 }
 export function dropOrphans(lab, gate, live) {
@@ -443,6 +452,44 @@ export function dropOrphans(lab, gate, live) {
   if (!gone.length) return;
   for (const e of gone) for (const n of e.notes) delete live.heard[n]; // read again if it comes back
   live.entries = live.entries.filter((e) => !gone.includes(e));
+  rulesBack(lab, live, gone); rulesGone(lab, live, gone);
+}
+// Entries that no longer count: a rule they took the place of is on again, …
+export function rulesBack(lab, live, gone) {
+  updateRules(lab, (doc) => { for (const r of doc.rules) if (r.on === false && r.replaced_in?.gate === live.gate && gone.some((e) => e.id === r.replaced_in.entry)) { Object.assign(r, { on: true, off_at: null }); delete r.replaced_in; delete r.replaced_by; } });
+}
+// … and a rule nobody else asked for goes with them.
+export function rulesGone(lab, live, gone) {
+  updateRules(lab, (doc) => { for (const r of doc.rules) if (r.on !== false && gone.some((e) => e.id === r.from?.entry && r.from.gate === live.gate) && !live.entries.some((e) => e.rule === r.id && !e.misheard)) Object.assign(r, { on: false, off_at: nowIso() }); });
+}
+
+// Undo means all of a round: a rule that came with it goes too, or the next round would bring the change straight
+// back, and a rule it took the place of holds again. Bringing the round back does the opposite. Worked out from the
+// rounds each time, so a write that was cut short puts itself right.
+function rulesFollow(lab, live) {
+  const out = (e) => { const r = e.round && roundOf(live, e.round); return !!r && (r.undone || live.entries.some((x) => x.undoes === r.id && !x.dropped && (['queued', 'building'].includes(x.status) || (x.status === 'done' && !x.round)))); };
+  const asked = (r) => live.entries.filter((e) => e.rule === r.id && (e.id === r.from?.entry || e.repeat_of) && !e.dropped && !e.misheard); // the note it came from, and every time they said it again
+  const follow = (doc) => {
+    let n = 0;
+    for (const r of doc.rules) {
+      const by = r.replaced_in?.gate === live.gate && r.on === false ? entryOf(live, r.replaced_in.entry) : null, again = r.back_from?.gate === live.gate && r.on !== false ? entryOf(live, r.back_from.entry) : null;
+      if (by && out(by)) { n++; Object.assign(r, { on: true, off_at: null, back_from: { ...r.replaced_in, by: r.replaced_by ?? null } }); delete r.replaced_in; delete r.replaced_by; }
+      else if (again && !out(again)) { n++; ruleGaveWay(r, live.gate, again.id); if (r.back_from.by) r.replaced_by = r.back_from.by; delete r.back_from; }
+      if (r.from?.gate !== live.gate) continue;
+      const mine = asked(r); if (!mine.length) continue;
+      const gone = mine.every(out);
+      if (gone && r.on !== false) { n++; r.off_at = nowIso(); Object.assign(r, { on: false, undone_at: r.off_at }); }
+      else if (!gone && r.on === false && r.undone_at && r.undone_at === r.off_at && !doc.rules.some((x) => x !== r && x.on !== false && x.text.toLowerCase() === r.text.toLowerCase())) { n++; Object.assign(r, { on: true, off_at: null }); delete r.undone_at; }
+      // The same rule still waiting to be built somewhere else waits with it.
+      for (const e of live.entries) if (e.rule === r.id && !mine.includes(e)) {
+        if (gone && e.status === 'queued') Object.assign(e, { status: 'undone', rule_undone: true });
+        else if (gone && e.status === 'building' && !e.dropped) Object.assign(e, { dropped: true, rule_off: true });
+        else if (!gone && r.on !== false && e.rule_undone) { e.status = 'queued'; delete e.rule_undone; }
+      }
+    }
+    return n;
+  };
+  if (follow(readRules(lab))) updateRules(lab, follow);
 }
 
 export function isListening(lab, gate) { const l = tryJson(listeningPath(lab, gate)); return !!l && Date.now() - ms(l.at) < LISTENING_FOR; }
@@ -540,12 +587,13 @@ function ruleOffIn(lab, live, { rule }) {
   const building = mineNow.filter((e) => e.status === 'building');
   for (const e of building) Object.assign(e, { dropped: true, rule_off: true });
   for (const e of mineNow) if (e.status === 'done') e.rule_off = true;
+  const from_before = ms(r.at) < ms(live.rounds[0]?.at); // the design was made with it, so no round shows what it did
   const rounds = uniq([...mineNow.filter((e) => e.status === 'done' && e.round).map((e) => e.round), ...(r.applied ?? []).filter((a) => a.gate === live.gate).map((a) => a.round)]).filter((id) => roundOf(live, id) && !roundOf(live, id).undone);
   updateRules(lab, (doc) => Object.assign(doc.rules.find((x) => x.id === rule), { on: false, off_at: nowIso() }));
-  if (!rounds.length) return {};
+  if (!rounds.length && !from_before) return {};
   return { entry: addEntry(live, {
     source: 'undo', intent: 'undo', reach: 'everywhere', heard: `Put back what “${r.text}” changed`,
-    task: `The owner turned off the rule “${r.text}”. Put back what it changed, everywhere, and keep everything else built since. Its rounds, with how it was before each: ${rounds.map((id) => { const x = roundOf(live, id); return `${id} (${x.changed.join('; ')}) before: ${x.targets.map((t) => snapshotOf(live, lastBefore(live, x, t), t)).join(', ')}`; }).join('. ')}`,
+    task: `The owner turned off the rule “${r.text}”. Put back what it changed, everywhere, and keep everything else built since.${from_before ? ' The design was first made with this rule on, so look for what it left out or did another way because of it. If there is nothing, that is done too: say so in "changed".' : ''}${rounds.length ? ' Its rounds, with how it was before each: ' : ''}${rounds.map((id) => { const x = roundOf(live, id); return `${id} (${x.changed.join('; ')}) before: ${x.targets.map((t) => snapshotOf(live, lastBefore(live, x, t), t)).join(', ')}`; }).join('. ')}`,
   }) };
 }
 
@@ -566,11 +614,13 @@ function notThatIn(lab, live, put, { entry, words = null }) {
   for (const o of live.options) if (o.entry === e.id && ['building', 'ready', 'merging'].includes(o.status)) Object.assign(o, { status: 'dropped', done_at: nowIso() });
   if (!live.open_round?.entries.includes(e.id)) e.status = 'undone';
   Object.assign(e, { dropped: true, misheard: true });
-  updateRules(lab, (doc) => { for (const r of doc.rules) if (r.on === false && r.replaced_in?.gate === live.gate && r.replaced_in.entry === e.id) { Object.assign(r, { on: true, off_at: null }); delete r.replaced_in; delete r.replaced_by; } });
+  rulesBack(lab, live, [e]);
   if (e.rule && !e.repeat_of) updateRules(lab, (doc) => { const r = doc.rules.find((x) => x.id === e.rule); if (r) Object.assign(r, { on: false, off_at: nowIso() }); });
   live.dont_undo = live.dont_undo.filter((d) => d.entry !== e.id);
+  // Another part of the same note called wrong before anyone read it again: both count.
+  const first = Object.fromEntries(e.notes.filter((n) => live.again[n] && !live.reading[n]).map((n) => [n, live.again[n]])), both = (a, b) => [a, b].filter(Boolean).join(' / ') || null;
   const wrong = { entry: e.id, heard: e.heard, words: said || null, others: live.entries.filter((x) => x !== e && !x.dropped && x.notes.some((n) => e.notes.includes(n))).map((x) => ({ id: x.id, heard: x.heard, status: x.status })), at: nowIso() };
-  if (e.notes.length) for (const n of e.notes) live.again[n] = wrong;
+  if (e.notes.length) for (const n of e.notes) live.again[n] = first[n] ? { ...wrong, heard: both(first[n].heard, wrong.heard), words: both(first[n].words, wrong.words) } : wrong;
   else if (said) live.again[`words-${e.id}`] = { ...wrong, text: said };
   return out;
 }
@@ -581,8 +631,8 @@ const DO = {
   undo: undoIn, restore: restoreIn, choose: chooseIn,
   more_ideas(live) { if (live.mode !== 'ideas') no('There are no more ideas to ask for here.'); if (live.more_ideas) no(live.more_ideas.done_at ? 'You have the next four already.' : 'The next four are on their way.'); live.more_ideas = { asked_at: nowIso(), done_at: null }; return {}; },
   approve_flow(live) { if (live.mode !== 'rounds') no("There's no flow to approve here."); if (live.flow_approved_at) no('You approved the flow already.'); return askedAt(live, 'flow_approved_at'); },
-  // Nobody finishes a flow they don't approve of, and the one check needs the design system on.
-  finish(live) { if (live.mode !== 'rounds') no("There's nothing to finish here."); if (live.finish_asked_at) no("It's on its way."); live.flow_approved_at ??= nowIso(); return askedAt(live, 'finish_asked_at'); },
+  // Nobody finishes a flow they don't approve of. Finishing before that is the board's "Skip the look".
+  finish(live) { if (live.mode !== 'rounds') no("There's nothing to finish here."); if (live.finish_asked_at) no("It's on its way."); if (live.phase === 'flow' && !live.flow_approved_at) live.skip_look = true; live.flow_approved_at ??= nowIso(); return askedAt(live, 'finish_asked_at'); },
 };
 export const ACTIONS = [...Object.keys(DO), 'rule_off', 'not_that'];
 
@@ -645,7 +695,7 @@ function versionFiles(lab, dir, keep) {
   if (keep && existsSync(key)) seen.set(key, { at, out });
   return out;
 }
-const PRIVATE = ['heard', 'reading', 'counters', 'again', 'chat', 'started', 'leftovers', 'earlier', 'refused', 'abandoned', 'replaced'];
+const PRIVATE = ['heard', 'reading', 'counters', 'again', 'chat', 'started', 'began', 'leftovers', 'earlier', 'refused', 'abandoned', 'replaced'];
 
 // live.json as the board gets it, with the rules and where every version's files are. null: no live state.
 export function publicLive(lab, gate) {

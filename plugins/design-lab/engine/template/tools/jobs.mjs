@@ -212,60 +212,74 @@ function reactions(gateId, drawn) {
   const say = (note, e) => {
     const a = note?.about ?? {};
     return {
-      on: e?.target ?? a.direction ?? null, said: e?.said ?? (note?.text ?? '').trim(), ...(e?.heard ? { heard: e.heard } : {}),
-      ...(e?.intent ? { intent: e.intent } : {}), ...(note?.kind && note.kind !== 'note' ? { kind: note.kind } : {}),
+      on: e?.reach === 'everywhere' || e?.intent === 'fact' ? null : e?.target ?? a.direction ?? null, said: e?.said ?? (note?.text ?? '').trim(), ...(e?.heard ? { heard: e.heard } : {}),
+      ...(e?.answer ? { answer: e.answer } : {}), ...(e?.intent ? { intent: e.intent } : {}), ...(note?.kind && note.kind !== 'note' ? { kind: note.kind } : {}),
       ...(partOf(a) ? { part: partOf(a) } : {}), ...(e?.screens?.length ? { screens: e.screens } : a.frame ? { screens: [a.frame] } : {}), ...(note?.crop ? { crop: note.crop } : {}),
     };
   };
-  const entries = (live.entries ?? []).filter((e) => e.source === 'owner' && e.status !== 'undone' && !['question', 'stop_asking', 'undo'].includes(e.intent));
+  const entries = (live.entries ?? []).filter((e) => e.source === 'owner' && e.status !== 'undone' && !e.dropped && !e.replaced_by && !['stop_asking', 'undo'].includes(e.intent));
   const read = new Set((live.entries ?? []).flatMap((e) => e.notes ?? []));
   const all = [
     ...entries.map((e) => say(notes.get(e.notes?.[0]), e)),
     ...[...notes.values()].filter((n) => !read.has(n.id) && !n.about?.question && ((n.text ?? '').trim() || (n.kind && n.kind !== 'note'))).map((n) => say(n, null)),
   ];
   const worth = (r) => {
-    if (r.intent === 'keep' || r.intent === 'approve' || r.kind === 'keep') return 3;
+    if (r.intent === 'keep' || r.intent === 'approve') return 3;
     if (r.kind === 'variations') return 2;
     if (r.kind === 'remove') return -2;
+    if (['change', 'doubt', 'question', 'rule'].includes(r.intent)) return 0.5; // "I like it, but…" is about the but
+    if (r.kind === 'keep') return 3;
     if (LIKES.test(r.said) && !NOT.test(r.said)) return 2;
     if (NOT.test(r.said) && /\b(hate|dislike|worst|scrap|drop)\b/i.test(r.said)) return -2;
     return 0.5; // they took the trouble to say what to change
   };
   for (const r of all) r.worth = worth(r);
+  const praise = (r) => r.worth >= 2 && r.kind !== 'variations';
+  // What didn't work for them. Facts are true whatever is drawn, so they aren't something to avoid.
+  const trouble = (r) => !praise(r) && !['fact', 'answer'].includes(r.intent);
   const picked = (fb.picks ?? []).find((p) => p.pair === 'direction')?.pick ?? null;
+  // How good a start a concept is: a part they kept, praise, nothing against it, and only then one they criticised.
+  const rank = (mine, pick) => (mine.some((r) => praise(r) && r.worth === 3 && r.part) ? 0 : pick || mine.some(praise) ? 1 : mine.some(trouble) ? 3 : 2);
   const by = new Map(drawn.map((c) => {
     const mine = all.filter((r) => r.on === c.id);
-    return [c.id, { mine, score: mine.reduce((n, r) => n + r.worth, 0) + (picked === c.id ? 5 : 0), liked: mine.filter((r) => r.worth >= 2) }];
+    return [c.id, { mine, score: mine.reduce((n, r) => n + r.worth, 0) + (picked === c.id ? 5 : 0), liked: mine.filter((r) => r.worth >= 2), trouble: mine.filter(trouble), rank: rank(mine, picked === c.id) }];
   }));
-  return { by, picked, everywhere: all.filter((r) => !r.on), keep: (live.dont_undo ?? []).map((d) => d.text) };
+  return { by, picked, everywhere: all.filter((r) => !r.on), avoid: all.filter(trouble), keep: (live.dont_undo ?? []).map((d) => d.text) };
 }
 
 // The next four: two build on what the owner liked, one combines the parts they liked, and one ignores all of it.
 function planNext(gateId, drawn) {
-  const { by, picked, everywhere, keep } = reactions(gateId, drawn);
+  const { by, picked, everywhere, avoid: against, keep } = reactions(gateId, drawn);
   const nameOf = (c) => c.meta?.name ?? c.idea?.name ?? c.id;
   const slugOf = (c) => c.id.replace(/^f0-\d+-/, '');
-  const plain = (list) => list.map(({ worth, on, ...r }) => r);
+  const plain = (list) => list.map(({ worth, on, answer, ...r }) => r);
+  // For the three that listen: what didn't work for them in any concept, and what the lab promised about it.
+  const avoid = against.map(({ worth, on, ...r }) => { const c = on && drawn.find((x) => x.id === on); return { concept: c ? nameOf(c) : null, ...r }; });
+  const avoid_means = 'What gave them trouble, in any concept. Solve the reason behind each one here too. An answer is what the owner was told about it: make it true.';
   const ranked = drawn.map((c, i) => ({ c, i, ...by.get(c.id) })).sort((a, b) => b.score - a.score || a.i - b.i);
   const liked = ranked.filter((r) => r.liked.length || r.c.id === picked);
   const exists = drawn.map((c) => ({ name: nameOf(c), what: c.meta?.one_liner ?? c.idea?.mental_model ?? null }));
   // With little to go on, the least disliked stand in; with one favourite, it is taken in two directions.
-  const bases = liked.length ? [liked[0], liked[1] ?? liked[0]] : [ranked[0], ranked[1] ?? ranked[0]];
+  const best = [...ranked].sort((a, b) => a.rank - b.rank); // the order above, within each rank
+  const second = best.find((r) => r !== liked[0] && r.rank < 2) ?? liked[1] ?? liked[0];
+  const bases = liked.length ? [liked[0], second] : [best[0], best[1] ?? best[0]];
+  const disliked = (r) => (r.rank === 3 ? { disliked: plain(r.trouble) } : {});
   const twice = bases[0] === bases[1];
   const signal = liked.length ? 'clear' : 'thin';
   const jobs = bases.map((b, i) => ({
     role: 'builds_on', slug: `more-${slugOf(b.c)}${twice && i ? '-2' : ''}`, from: [b.c.id],
     brief: {
-      signal, base: { id: b.c.id, name: nameOf(b.c), dir: rel(b.c.dir) },
+      signal, base: { id: b.c.id, name: nameOf(b.c), dir: rel(b.c.dir), ...disliked(b) },
       angle: twice && i ? 'Keep what they liked, and find another way around everything they did not.' : 'Take what they liked as far as it will go.',
-      reactions: plain(b.mine), everywhere: plain(everywhere), dont_undo: keep, exists,
+      reactions: plain(b.mine), everywhere: plain(everywhere), avoid, avoid_means, dont_undo: keep, exists,
     },
   }));
-  const parts = [...liked].sort((a, b) => b.liked.filter((r) => r.part || r.screens).length - a.liked.filter((r) => r.part || r.screens).length);
-  const mix = [...parts, ...ranked.filter((r) => !parts.includes(r))].slice(0, Math.max(2, Math.min(3, parts.length)));
+  const pieces = (r) => r.liked.filter((x) => x.part || x.screens).length;
+  const partners = best.filter((r) => r !== liked[0]).sort((a, b) => a.rank - b.rank || (a.rank < 2 ? pieces(b) - pieces(a) : 0));
+  const mix = [...liked.slice(0, 1), ...partners].slice(0, Math.max(2, Math.min(3, liked.length)));
   jobs.push({
     role: 'combines', slug: 'combined', from: mix.map((r) => r.c.id),
-    brief: { signal: parts.length > 1 ? 'clear' : 'thin', combine: mix.map((r) => ({ id: r.c.id, name: nameOf(r.c), dir: rel(r.c.dir), liked: plain(r.liked) })), everywhere: plain(everywhere), dont_undo: keep, exists },
+    brief: { signal: liked.length > 1 ? 'clear' : 'thin', combine: mix.map((r) => ({ id: r.c.id, name: nameOf(r.c), dir: rel(r.c.dir), liked: plain(r.liked), ...disliked(r) })), everywhere: plain(everywhere), avoid, avoid_means, dont_undo: keep, exists },
   });
   // The one that ignores: an idea nobody drew, from a group nothing drawn came from, as unlike the rest as the pool has.
   const pool = existsSync(POOL) ? readJson(POOL).ideas ?? [] : [];

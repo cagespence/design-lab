@@ -15,7 +15,9 @@ lists problems with your file, fix those and write the same file again.
 2. `BRIEF`:
    - `notes`: what to read now. `about` is where the owner was: the target, screen, element or marked
      area. `crop` is a picture of it: **open every one**. `was_heard` means your last reading was wrong.
-     `edited` means they changed the words since you read it (`heard_before` is what you made of the old ones).
+     `edited` means they changed the words since you read it (`heard_before` is what you made of the old ones). What was
+     waiting from the old words is dropped, so list everything the note says now, not only the difference.
+     `about.showing` with `side: "before"` means they were looking at how it was before that round.
      `question` or `choice` means the note answers something they were asked.
    - `rules`, `record`, `dont_undo`, `stop_asking`: everything the owner has already told the lab.
    - `options`: versions waiting for the owner to choose. `screens`: the screens there are, by caption.
@@ -72,9 +74,11 @@ legends" is about chart legends, not about labels.
 
 **6. How sure are they?**
 - **Sure → build it.** They named what should happen, however politely: "could we maybe move the total
-  up?" is an instruction. A complaint with an obvious fix is sure too, and so is a plain fault.
-- **Unsure → two live versions** (`route: "options"`). They describe a feeling without a way out
-  ("feels clunky", "hmm", "something's off"), weigh something up ("maybe this should be a list?",
+  up?" is an instruction. So is a complaint that says what is wrong, even with "feels" in it: "this panel
+  feels empty, like it didn't load" names the fault, and they want it gone, not a choice to make. When it
+  can be fixed in several ways, pick the one that changes least, and say which in `assumed`.
+- **Unsure → two live versions** (`route: "options"`). The doubt is *theirs*, not yours: they describe a feeling
+  without saying what is wrong ("feels clunky", "hmm", "something's off"), weigh something up ("maybe this should be a list?",
   "not sure about…", "what if…"), or mark something to rework without saying how. A question about how
   it *should be* is doubt. A question about how it *is* gets an answer.
 - If it falls under `stop_asking`, never make versions: choose, build it, and say so in `assumed`.

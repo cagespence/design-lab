@@ -34,7 +34,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { AGENT_PREFIX, CONFIG, LAB, roleFor } from './lib.mjs';
 import {
   LiveError, NAME, alive, act, activeRules, actIn, addEntry, addRound, addRule, badCheck, checkedRule, contentOf, dropOrphans, entryOf, feedbackNow, feedbackPath,
-  hasDesign, heldEntries, holdsOf, listeningPath, liveDir, newLive, nextId, nowIso, orphans, plain, publicLive, readLive, readRules, refreshGate, roundDir, roundOf, replaceWith, sameDesign,
+  hasDesign, heldEntries, holdsOf, listeningPath, liveDir, newLive, nextId, nowIso, orphans, plain, publicLive, readLive, readRules, recover, refreshGate, roundDir, roundOf, replaceWith, rulesBack, rulesGone, sameDesign,
   screensOf, setOf, snapshotOf, statOf, targetOf, turnedDown, uniq, unreadNotes, update, updateRules, versionRound, withLock, workDir, writeJson, writeRecord,
 } from './live-core.mjs';
 
@@ -98,7 +98,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const queuedBuild = (live, held = new Set()) => live.entries.filter((e) => e.status === 'queued' && e.route !== 'options' && !held.has(e.id));
 const listened = (gate) => rel(liveDir(LAB, gate));
 const optionFile = (o) => L(`${o.dir}/option.json`);
-const recorded = (gate, fb) => { const p = L(`stages/gates/${gate}.json`); return !!tryJson(p)?.submitted && statOf(p).mtimeMs >= ms(fb.submitted_at); };
+// The time they sent it is their own device's, which may be ahead of ours: compare it with itself.
+const recorded = (gate, fb) => { const p = L(`stages/gates/${gate}.json`), r = tryJson(p); return !!r?.submitted && (r.submitted_at ? r.submitted_at === fb.submitted_at : statOf(p).mtimeMs >= ms(fb.submitted_at)); };
 const dsDir = L('stages/F3/ds');
 const hasDs = () => existsSync(dsDir) && readdirSync(dsDir).some((f) => !f.startsWith('.'));
 const LOOK_KINDS = ['change', 'options', 'look'];
@@ -137,7 +138,7 @@ function nextFor(gate, { settle = 4 } = {}) {
       else if (o.checked && same(o.checked.at, stampsOf(live))) add({ do: 'commit', why: o.checked.result === 'clean' ? 'Built and checked' : 'Built and checked; what is left waits for the next round', run: [cmd('commit', gate)], then: 'If it lists problems, send them to the builder word for word.', name: 'builder', entries: o.entries });
       else add({ do: 'check', why: 'The builder has finished', run: [cmd('check', gate)], then: `Clean, or told to commit anyway: run ${cmd('commit', gate)} straight away. Findings: send the message it prints to the builder.`, name: 'builder', entries: o.entries });
     } else if (Date.now() - ms(o.sent_at) > NIGHT && o.targets.every((t) => Date.now() - newestIn(L(workDir(gate, t))) > NIGHT / 2)) {
-      add({ do: 'build', why: `The builder hasn't written anything for a long time. Ask it once if it is still running; otherwise give the work to a new one`, run: [cmd('abandon', gate, '--why "the builder stopped"'), cmd('open', gate)], then: 'Start a new builder with the message `open` prints.', entries: o.entries });
+      add({ do: 'build', why: `The builder hasn't written anything for a long time. Ask it once if it is still running; otherwise give the work to a new one`, run: [cmd('abandon', gate, '--why "the builder stopped"'), ...(picked ? [] : [cmd('open', gate, ...(o.kind === 'look' ? ['--kind look'] : []))])], then: picked ? 'They have picked, so it is not built again here. Run next again.' : 'Start a new builder with the message `open` prints.', entries: o.entries });
     }
   }
 
@@ -147,14 +148,19 @@ function nextFor(gate, { settle = 4 } = {}) {
     break; // one at a time, so the ids above are right
   }
   for (const s of live.options.filter((x) => x.status === 'building')) {
-    const there = s.options.filter((x) => existsSync(optionFile(x))), stamps = s.options.map((x) => stamp(optionFile(x)));
+    const there = s.options.filter((x) => existsSync(optionFile(x))), fine = there.filter((x) => String(tryJson(optionFile(x))?.name ?? '').trim() && hasDesign(L(x.dir))), stamps = s.options.map((x) => stamp(optionFile(x)));
     if (there.length === s.options.length && !same(stamps, s.seen)) add({ do: 'options-ready', why: 'The versions to compare are built', run: [cmd('options-ready', gate, s.id)], then: 'If it lists problems, run that riffer again with them.', entries: [s.entry] });
-    else if (there.length < s.options.length && Date.now() - ms(s.at) > NIGHT) add(there.length
-      ? { do: 'options-ready', why: 'One of the versions never came. Show the rest', run: [cmd('options-ready', gate, s.id, '--partial')], entries: [s.entry] }
+    else if (Date.now() - ms(s.at) > NIGHT) add(fine.length
+      ? { do: 'options-ready', why: 'One of the versions never came, or never became right. Show the rest', run: [cmd('options-ready', gate, s.id, '--partial')], entries: [s.entry] }
       : { do: 'options', why: 'The versions to compare never came. Make them again', run: [cmd('options', gate, s.entry, '--again'), `node tools/jobs.mjs riffs ${gate} o${live.counters.option + 1}`], then: `Run the files, then ${cmd('options-ready', gate, `o${live.counters.option + 1}`)}`, entries: [s.entry] });
   }
 
-  const long = (step) => { const at = live.started?.[step.do]; return at && Date.now() - ms(at) < AGAIN ? { ...step, in_progress: true, why: `Started at ${at}. Don't start it twice: carry on where it is` } : step; };
+  const long = (step) => {
+    const at = live.started?.[step.do];
+    if (!at) return step;
+    if (Date.now() - ms(at) < AGAIN) return { ...step, in_progress: true, why: `Started at ${at}. Don't start it twice: carry on where it is` };
+    return { ...step, why: `Started, and not finished an hour later. Don't start it again from the beginning`, run: step.run.slice(0, 1), then: `Still going: that command is all, so this isn't mentioned again for an hour. Stopped: run it too, then carry on from where it stopped (${step.run.slice(1).join(' · ')}${step.do === 'one-check' ? '; node tools/check.mjs says how far the check is' : ''}).` };
+  };
   if (live.more_ideas && !live.more_ideas.done_at && !submitted) add(long({
     do: 'more-ideas', why: 'The owner asked for four more', brief: null, prompt: 'prompts/draw-idea.md', agent: agentFor('draw-idea.md'),
     run: [cmd('doing', gate, 'more-ideas'), `node tools/jobs.mjs next-four ${gate}`, 'node tools/pipeline.mjs post-build F0 --only <the four ids>', `node tools/gate.mjs add ${gate} --only <the four ids> --set 2`, cmd('start', gate, '--mode ideas --dir stages/F0')],
@@ -163,14 +169,14 @@ function nextFor(gate, { settle = 4 } = {}) {
 
   const quiet = !unread.length && !reading.length && !o && !live.entries.some((e) => e.status === 'queued') && !live.options.some((s) => ['building', 'merging'].includes(s.status));
   const finishing = live.mode === 'rounds' && (live.finish_asked_at || submitted);
-  if (live.mode === 'rounds' && (live.flow_approved_at || finishing) && live.phase === 'flow' && quiet && !live.options.some((s) => s.look && s.status === 'ready')) add(long(designStep(live)));
+  if (live.mode === 'rounds' && (live.flow_approved_at || finishing) && live.phase === 'flow' && !live.skip_look && quiet && !live.options.some((s) => s.look && s.status === 'ready')) add(long(designStep(live)));
   const since = live.rounds.filter((r) => LOOK_KINDS.includes(r.kind) && !r.undone && r.n > (live.fresh.last_round ?? 0)), run = live.fresh.runs.find((r) => !r.verdict && Date.now() - ms(r.at) < NIGHT);
   if (run) { const f = `${dir}/fresh/${run.id}.json`, s = stamp(L(f)); if (s && s !== run.refused && tryJson(L(f))) add({ do: 'fresh-eyes', why: 'The fresh look is back', run: [cmd('fresh', gate, f)] }); }
   else if (live.mode === 'rounds' && !finishing && since.length >= 3) {
     const f = `f${live.counters.fresh + 1}`;
     add({ do: 'fresh-eyes', why: `${since.length} rounds since anyone compared it with the brief`, run: [cmd('fresh', gate)], then: `Start a new agent with the message it prints, in the background. Never the listener or the builder. When it has finished: ${cmd('fresh', gate, `${dir}/fresh/${f}.json`)}`, agent: agentFor('live-fresh.md'), prompt: 'prompts/live-fresh.md', brief: `${dir}/briefs/${f}.json`, out: `${dir}/fresh/${f}.json`, message: freshMessage(gate, f) });
   }
-  if (finishing && live.phase === 'look' && (quiet || live.started?.['one-check'])) add(long({
+  if (finishing && (live.phase === 'look' || live.skip_look) && (quiet || live.started?.['one-check'])) add(long({
     do: 'one-check', why: 'The owner pressed Finish', brief: null, run: [cmd('doing', gate, 'one-check'), `node tools/jobs.mjs subtract sculpt ${gate}`], read: 'runbook/4-check.md',
     then: 'Follow runbook/4-check.md from step 1. Start `wait` again right after the first command: they can still leave notes.',
   }));
@@ -209,6 +215,8 @@ async function wait(gate, settle, max) {
   const stop = () => { if (tryJson(file)?.pid === process.pid) rmSync(file, { force: true }); process.exit(143); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop); process.on('SIGHUP', stop);
   beat(gate, me);
+  // Killed after a round was made and before the board was told: tell it now.
+  try { recover(LAB, gate); const r = readLive(LAB, gate)?.rounds.at(-1), page = statOf(L(`board/gates/${gate}/gate.json`)); if (page && r && r.kind !== 'start' && ms(r.at) > page.mtimeMs) refreshGate(LAB, gate, { wait: true }); } catch { /* the loop below says what is wrong */ }
   const names = [feedbackPath(LAB, gate), join(liveDir(LAB, gate), 'live.json'), L(`stages/gates/${gate}.json`)];
   let beaten = Date.now(), looked = 0, last = null, broken = 0, error = null;
   while (Date.now() < end) {
@@ -221,6 +229,7 @@ async function wait(gate, settle, max) {
     if (sign !== last || Date.now() - looked >= 1000) {
       last = sign; looked = Date.now();
       try {
+        recover(LAB, gate);
         const live = readLive(LAB, gate);
         if (live && orphans(LAB, gate, live).length) update(LAB, gate, (doc) => dropOrphans(LAB, gate, doc));
         const now = nextFor(gate, { settle });
@@ -246,7 +255,20 @@ function start(gate, mode, dirArg, only) {
   if (!found.length) fail(`No designs in ${dirArg}${only ? ` called ${only.join(', ')}` : ''}. A design has app/index.html, or frames.`);
   const bad = found.find((t) => t.dir.startsWith('..') || !NAME.test(t.id));
   if (bad) fail(`${bad.dir} can't be used: a design's folder is inside the lab, named with small letters, digits and dashes.`);
-  const said = [], isNew = !readLive(LAB, gate);
+  const said = [];
+  let more_to_come = false;
+  // Ideas are drawn while the gate is open: one counts from when it has its pictures and is on the open board.
+  if (mode === 'ideas') {
+    const known = readLive(LAB, gate), onBoard = tryJson(L(`board/gates/${gate}/gate.json`))?.items;
+    const early = found.filter((t) => !(known && targetOf(known, t.id)) && !(existsSync(L(`${t.dir}/captures/manifest.json`)) && (!onBoard || onBoard.some((i) => i.id === t.id))));
+    if (early.length) {
+      more_to_come = true;
+      const ids = early.map((t) => t.id).join(',');
+      said.push(`Left out for now, not on the board yet: ${early.map((t) => t.id).join(', ')}. When they are drawn: node tools/pipeline.mjs post-build F0 --only ${ids}, then node tools/gate.mjs ${onBoard ? `add ${gate} --only ${ids}` : `build ${gate} …`}, then this again.`);
+      found.splice(0, found.length, ...found.filter((t) => !early.includes(t)));
+      if (!found.length) fail(said[0]);
+    }
+  }
   update(LAB, gate, (live, put) => {
     live.mode = mode;
     const fresh = found.filter((t) => !targetOf(live, t.id));
@@ -256,10 +278,14 @@ function start(gate, mode, dirArg, only) {
     if (!live.rounds.length) addRound(live, put, { kind: 'start', title: 'Where it started', from: Object.fromEntries(fresh.map((t) => [t.id, t.dir])) });
     else if (fresh.length && live.more_ideas && !live.more_ideas.done_at) {
       addRound(live, put, { kind: 'ideas', title: 'Four more ideas', changed: fresh.map((t) => t.name), from: Object.fromEntries(fresh.map((t) => [t.id, t.dir])) });
+      const since = ms(live.began?.['more-ideas'] ?? live.more_ideas.asked_at);
+      for (const e of live.entries.filter((x) => x.status === 'done' && !x.target && x.reach === 'everywhere' && ms(roundOf(live, x.round)?.at) > since)) alsoIn(live, e, fresh);
+    } else for (const t of fresh) { const r = live.rounds[0]; r.targets.push(t.id); r.holds[t.id] = []; put(t.dir, roundDir(gate, r.id, t.id)); }
+    if (live.more_ideas && !live.more_ideas.done_at && !more_to_come && (fresh.length || live.rounds.some((r) => r.kind === 'ideas'))) {
       live.more_ideas.done_at = nowIso();
       delete live.started['more-ideas'];
       for (const a of live.actions) if (a.type === 'more_ideas') a.status = 'done';
-    } else for (const t of fresh) { const r = live.rounds[0]; r.targets.push(t.id); r.holds[t.id] = []; put(t.dir, roundDir(gate, r.id, t.id)); }
+    }
     // Nothing has been built on it yet, so what is in the folder now is where it starts (it may have been captured again since).
     if (!live.open_round) for (const t of found) if (!fresh.includes(t) && live.rounds.filter((r) => r.targets.includes(t.id)).length === 1) put(t.dir, roundDir(gate, versionRound(live, t.id).id, t.id));
     for (const t of fresh) put(t.dir, workDir(gate, t.id), { whole: true });
@@ -268,14 +294,19 @@ function start(gate, mode, dirArg, only) {
   // The gate before this one is over, so nobody waits on it any more.
   const before = EARLIER[gate];
   const past = before && readLive(LAB, before);
-  if (past && isNew) { // what they wrote there and nobody has read yet is read here
-    const asked = new Set(Object.keys(past.reading)), left = feedbackNow(LAB, before, past).notes.filter((n) => asked.has(n.id) || unreadNotes(LAB, before, 0, past).some((u) => u.id === n.id)).filter((n) => !targetOf(past, n.about?.direction) || found.some((t) => t.id === n.about.direction));
-    for (const n of left) addNote(gate, { from: before, about: n.about ?? {}, kind: n.kind ?? 'note', text: n.text ?? '', ...(n.crop ? { crop: n.crop } : {}), ...(n.choice ? { choice: n.choice } : {}) });
+  if (past && !past.closed_at) { // what they wrote there and nobody has read yet is read here
+    const asked = new Set(Object.keys(past.reading)), here = feedbackNow(LAB, gate).notes, left = feedbackNow(LAB, before, past).notes.filter((n) => !here.some((h) => h.from === before && h.was === n.id)).filter((n) => asked.has(n.id) || unreadNotes(LAB, before, 0, past).some((u) => u.id === n.id)).filter((n) => !targetOf(past, n.about?.direction) || found.some((t) => t.id === n.about.direction));
+    for (const n of left) addNote(gate, { from: before, was: n.id, about: n.about ?? {}, kind: n.kind ?? 'note', text: n.text ?? '', ...(n.crop ? { crop: n.crop } : {}), ...(n.choice ? { choice: n.choice } : {}) });
     if (left.length) said.push(`${plural(left.length, 'note')} from ${before} nobody had read: read here`);
   }
   if (past) update(LAB, before, (live) => { live.closed_at ??= nowIso(); live.started = {}; for (const a of live.actions) if (a.status === 'pending') a.status = 'done'; });
   console.log(said.join('\n'));
   console.log(`Now keep this running in the background: ${cmd('wait', gate)}`);
+}
+// Asked of every design, and built before these were there.
+function alsoIn(live, e, targets) {
+  const names = targets.map((t) => t.name).join(', ');
+  addEntry(live, { notes: e.notes, said: e.said, heard: `The same in ${targets.length > 1 ? 'the new ones' : `“${names}”`}: ${e.heard}`, intent: e.intent, reach: e.reach, route: e.route, rule: e.rule, source: e.source, task: `This is done in the other designs already. ${names} came later: see whether it is so there too, and do it if not. ${e.task}` });
 }
 // What the owner said at the gate before counts here too. They shouldn't have to say it again.
 function carryOver(live, gate, fresh, said) {
@@ -285,11 +316,23 @@ function carryOver(live, gate, fresh, said) {
   live.earlier = { gate: from, turned_down: turnedDown(old).slice(-40), entries: [...(old.earlier?.entries ?? []), ...old.entries.filter((e) => !e.misheard).map((e) => ({ id: name(e.id), said: e.said, heard: e.heard, status: e.status, rule: e.rule, target: e.target }))] };
   live.stop_asking = old.stop_asking.map((s) => ({ ...s, entry: s.entry ? name(s.entry) : null }));
   for (const d of old.dont_undo) { const e = entryOf(old, d.entry); if (mine(e?.target)) live.dont_undo.push({ id: nextId(live, 'dont', 'd'), text: d.text, entry: d.entry ? name(d.entry) : null, round: null }); }
-  if (from === 'gate-live') { live.phase = old.phase; live.flow_approved_at = old.flow_approved_at; }
+  if (from === 'gate-live') { live.phase = old.skip_look ? 'look' : old.phase; live.flow_approved_at = old.flow_approved_at; }
   // Built on the prototype after the full one was started from it: that may have missed it.
-  const late = (e) => e.status === 'done' && e.round && old.started?.['one-check'] && ms(e.done_at) > ms(old.started['one-check']);
-  const left = old.entries.filter((e) => (['queued', 'building'].includes(e.status) || late(e)) && mine(e.target) && !e.undoes && !e.goes_to && !e.merge && e.route !== 'options');
-  for (const e of left) addEntry(live, { said: e.said, heard: e.heard, intent: e.intent, reach: e.reach, route: e.route, rule: e.rule, target: e.target, source: e.source, from: name(e.id), task: `Asked for before this gate. See whether it is there already, and finish it if not: ${e.task}` });
+  const since = ms(old.began?.['one-check'] ?? old.started?.['one-check']), late = (e) => e.status === 'done' && e.round && since && ms(e.done_at) > since;
+  const left = old.entries.filter((e) => (['queued', 'building'].includes(e.status) || (late(e) && !e.undoes)) && mine(e.target) && !e.dropped && !e.goes_to && !setOf(old, e.option)?.look)
+    .sort((a, b) => late(a) - late(b)); // still waiting before built already
+  for (const e of left) {
+    const set = setOf(old, e.option), opt = set?.options.find((o) => o.key === set.choice), doubt = e.route === 'options' && !opt; // versions nobody has chosen from yet are made again, from what is here now
+    const task = late(e) && opt ? `The owner chose “${opt.name}”: ${e.changed.join('; ')}. It is in full in ${opt.dir}` : e.task;
+    addEntry(live, { said: e.said, heard: e.heard, intent: e.intent, sure: e.sure, reach: e.reach, route: e.route === 'options' && !doubt ? 'build' : e.route, ...(doubt ? { question: e.question, ...(e.angles ? { angles: e.angles } : {}) } : {}), rule: e.rule, target: e.target, source: e.source, from: name(e.id), task: doubt ? task : `Asked for before this gate. See whether it is there already, and finish it if not: ${task}` });
+  }
+  // Undone, or brought back, on the prototype after the full one was started from it.
+  if (since) for (const t of fresh.filter((x) => targetOf(old, x.id))) {
+    const then = old.rounds.findLast((r) => r.targets.includes(t.id) && ms(r.at) <= since), was = holdsOf(then, t.id), is = holdsOf(versionRound(old, t.id), t.id), full = snapshotOf(old, versionRound(old, t.id), t.id);
+    const round = (id) => roundOf(old, id), what = (r) => r.changed.join('; ') || r.title;
+    for (const r of was.filter((id) => !is.includes(id)).map(round).filter((r) => r && r.kind !== 'restore')) { left.push(r); addEntry(live, { source: 'undo', intent: 'undo', target: t.id, heard: `Take out “${r.title}” here too`, task: `The owner took this out of the prototype after this one was started from it: ${what(r)}. Take it out here too, on every screen, and keep the rest. The prototype without it is in ${full}` }); }
+    for (const r of is.filter((id) => !was.includes(id)).map(round).filter((r) => r && r.kind !== 'restore' && (ms(r.at) <= since || !r.entries.length))) { left.push(r); addEntry(live, { source: 'undo', intent: 'undo', target: t.id, heard: `Bring in “${r.title}” here too`, task: `This came into the prototype, or came back, after this one was started from it: ${what(r)}. Bring it in here too. The prototype with it is in ${full}` }); }
+  }
   if (left.length) said.push(`${plural(left.length, 'thing')} asked for at ${from} still to do: they come first`);
 }
 
@@ -391,13 +434,13 @@ function heard(gate, file) {
   const path = [resolve(LAB, file), resolve(file)].find((p) => existsSync(p)) ?? fail(`There's no ${file}.`);
   let doc = null, broken = null;
   try { doc = readJson(path); } catch (e) { broken = `It isn't JSON: ${e.message}`; }
-  const batch = Number(doc?.batch ?? /(\d+)\.json$/.exec(path)?.[1]);
-  const mineNow = Object.values(live0.reading).some((r) => r.batch === batch);
+  // The file's name is the one `next` goes by; the number inside is the listener's own.
+  const waits = (n) => Object.values(live0.reading).some((r) => r.batch === n), named = Number(/(\d+)\.json$/.exec(path)?.[1]), batch = waits(named) ? named : Number(doc?.batch ?? named), mineNow = waits(batch);
   if (!mineNow) return console.log(`Nobody is waiting for ${file}: it was taken in already, or the notes went to the listener again. Nothing to do.`);
   const brief = readJson(join(liveDir(LAB, gate), 'briefs', `listen-${batch}.json`));
   const problems = broken ? [broken] : heardProblems(live0, doc, brief);
   if (problems.length) {
-    update(LAB, gate, (live) => { live.refused = { [batch]: stamp(path) }; });
+    update(LAB, gate, (live) => { (live.refused ??= {})[batch] = stamp(path); });
     fail(`${rel(path)} doesn't fit yet. Send this to the listener, word for word:\n\nPut these right and write ${path} again:\n${problems.map((p) => `- ${p}`).join('\n')}`);
   }
   const log = [], facts = []; let moved = false;
@@ -405,7 +448,9 @@ function heard(gate, file) {
     const P = (t) => plain(LAB, live, t), done = [], batchNotes = new Set(brief.notes.map((n) => n.id)), edited = new Set(brief.notes.filter((n) => n.edited).map((n) => n.id));
     const there = new Set(feedbackNow(LAB, gate, live).notes.map((n) => n.id)), noteOf = Object.fromEntries(brief.notes.map((n) => [n.id, n]));
     // An edited note is a new reading of it: what was still waiting to be built from the old words goes.
-    live.entries = live.entries.filter((e) => !(e.status === 'queued' && e.source === 'owner' && !e.undoes && !e.goes_to && !e.merge && e.notes.length && e.notes.every((n) => edited.has(n))));
+    const old = live.entries.filter((e) => e.status === 'queued' && e.source === 'owner' && !e.undoes && !e.goes_to && !e.merge && e.notes.length && e.notes.every((n) => edited.has(n)));
+    live.entries = live.entries.filter((e) => !old.includes(e));
+    if (old.length) rulesBack(LAB, live, old);
     doc.entries.forEach((e, i) => {
       const synthetic = e.notes.every((n) => /^words-/.test(n));
       const here = e.reach === 'here' && !e.target ? targetOf(live, noteOf[e.notes[0]]?.about?.direction)?.id : null;
@@ -431,10 +476,15 @@ function heard(gate, file) {
     for (const r of doc.rules ?? []) {
       const e = done[r.entry];
       if (e.rule && e.repeat_of) continue; // said before, so it is that rule
-      const rule = updateRules(LAB, (d) => structuredClone(addRule(d, { text: P(r.text), why: r.why ?? null, said: e.said, from: { gate, note: e.notes[0] ?? null, entry: e.id }, check: r.check ?? null, replaces: r.replaces ?? null })));
+      const rule = updateRules(LAB, (d) => {
+        const made = addRule(d, { text: P(r.text), why: r.why ?? null, said: e.said, from: { gate, note: e.notes[0] ?? null, entry: e.id }, check: r.check ?? null, replaces: r.replaces ?? null });
+        if (made.from?.gate === gate && old.some((x) => x.id === made.from.entry)) made.from.entry = e.id; // the same rule, from the same note in its new words
+        return structuredClone(made);
+      });
       if (r.replaces && r.replaces !== rule.id) replaceWith(LAB, live, r.replaces, e);
       e.rule = rule.id; log.push(`${rule.id}: ${rule.text}`);
     }
+    if (old.length) rulesGone(LAB, live, old); // unless the new words ask for it again
     for (const k of doc.keep ?? []) live.dont_undo.push({ id: nextId(live, 'dont', 'd'), text: P(k.text), entry: done[k.entry].id, round: null });
     for (const s of doc.stop_asking ?? []) live.stop_asking.push({ kind: s.kind, since: nowIso(), entry: done[s.entry].id });
     // The rest is what a button would have done. The owner may have pressed it meanwhile, so a "no" here is fine.
@@ -446,10 +496,11 @@ function heard(gate, file) {
       const r = live.reading[n];
       if (r?.batch !== batch) continue;
       if (!/^words-/.test(n)) live.heard[n] = { updated_at: r.updated_at, hash: r.hash, batch };
-      delete live.reading[n]; delete live.again[n];
+      delete live.reading[n];
+      if (!(live.again[n]?.at > r.at)) delete live.again[n]; // "that's not what I meant" about something else in it, while it was being read
       if (there.has(n)) delete live.chat[n];
     }
-    delete live.refused;
+    delete live.refused?.[batch];
   });
   if (moved) refreshGate(LAB, gate, { wait: true });
   console.log(log.join('\n'));
@@ -533,6 +584,7 @@ function open(gate, wanted, kind) {
     if (kind === 'look' && !hasDs() && !set) fail('There is no design system in stages/F3/ds/ yet. Copy it there first, or let the owner choose a look: ' + cmd('options', gate, 'look --count 3'));
     id = `r${String(++live.counters.round).padStart(2, '0')}`;
     targets = kind === 'look' ? live.targets.map((t) => t.id) : targetsOf(live, list);
+    if (kind === 'look') delete live.started['design-system']; // from here the round says how far it is
     const base = live.rounds.at(-1).id, fromOption = set && versionRound(live, set.target).id === set.base ? set.options.find((o) => o.key === set.choice) : null;
     live.open_round = {
       id, base, kind: kind === 'look' ? 'look' : set ? 'options' : 'change', entries: list.map((e) => e.id), targets, fixes: 0, started_at: nowIso(), stale: false,
@@ -686,6 +738,8 @@ async function commit(gate) {
       if (e.for_look) e.answer = null;
       if (e.undoes) undone.add(e.undoes);
       if (e.goes_to) goes = e.goes_to;
+      const joined = live.targets.filter((t) => !o.targets.includes(t.id));
+      if (!e.target && e.reach === 'everywhere' && joined.length) alsoIn(live, e, joined);
     }
     const targets = o.targets.filter((t) => differs.has(t) || changedIn(rep[t]).length);
     const did = entries.filter((e) => e.status === 'done');
@@ -751,10 +805,12 @@ function options(gate, which, count, angles, again) {
   if (!which) fail(`usage: ${cmd('options', gate, '<entry>|look [--count 2] [--angles "one|two"]')}`, 2);
   let id = null;
   update(LAB, gate, (live, put) => {
-    if (again) { const old = live.options.find((s) => s.entry === which && s.status === 'building') ?? fail(`Nothing is being made for ${which}.`); Object.assign(old, { status: 'dropped', done_at: nowIso() }); Object.assign(entryOf(live, which), { status: 'queued', route: 'options' }); }
-    const look = which === 'look', ready = look && live.options.find((s) => s.look && ['building', 'ready', 'merging'].includes(s.status));
+    let look = which === 'look', old = null;
+    if (again) { old = live.options.find((s) => s.entry === which && s.status === 'building') ?? fail(`Nothing is being made for ${which}.`); look = !!old.look; Object.assign(old, { status: 'dropped', done_at: nowIso() }); Object.assign(entryOf(live, which), { status: 'queued', route: 'options' }); }
+    const ready = look && live.options.find((s) => s.look && ['building', 'ready', 'merging'].includes(s.status));
     if (ready) fail(`The looks are ${ready.status === 'ready' ? 'on the board already' : 'being made already'} (${ready.id}).`);
-    const e = look ? addEntry(live, { source: 'lab', heard: 'You approved the flow. Next is how it looks', question: 'Which look fits?', intent: 'doubt', sure: false, route: 'options', reach: 'everywhere', task: 'The flow is approved. Give the whole prototype this look, with its own small set of tokens for colour, type, space and radius, light and dark. Same screens, steps, words and order.' }) : entryOf(live, which);
+    if (look) delete live.started['design-system'];
+    const e = look && !old ? addEntry(live, { source: 'lab', heard: 'You approved the flow. Next is how it looks', question: 'Which look fits?', intent: 'doubt', sure: false, route: 'options', reach: 'everywhere', task: 'The flow is approved. Give the whole prototype this look, with its own small set of tokens for colour, type, space and radius, light and dark. Same screens, steps, words and order.' }) : entryOf(live, which);
     if (!e) fail(`There's no ${which}.`);
     if (e.status !== 'queued') fail(`${e.id} isn't waiting for versions: it is ${e.status}.`);
     const target = targetOf(live, e.target)?.id ?? live.targets[0].id;
@@ -976,7 +1032,7 @@ const print = (v) => console.log(JSON.stringify(v, null, 2));
 const COMMANDS = {
   start: () => start(gate, opts.mode, opts.dir, opts.only),
   wait: async () => { if (!gate) fail(`usage: ${cmd('wait <gate>')}`, 2); print(await wait(gate, settle, max)); },
-  next: () => { if (!gate) fail(`usage: ${cmd('next <gate>')}`, 2); const live = readLive(LAB, gate); if (live && orphans(LAB, gate, live).length) update(LAB, gate, (d) => dropOrphans(LAB, gate, d)); print(nextFor(gate, { settle })); },
+  next: () => { if (!gate) fail(`usage: ${cmd('next <gate>')}`, 2); liveDir(LAB, gate); recover(LAB, gate); const live = readLive(LAB, gate); if (live && orphans(LAB, gate, live).length) update(LAB, gate, (d) => dropOrphans(LAB, gate, d)); print(nextFor(gate, { settle })); },
   listen: () => listen(gate, settle), heard: () => heard(gate, a),
   open: () => { if (!rebase) return open(gate, opts.entries, opts.kind); must(gate); console.log(`Send this to the builder:\n\n${rebaseRound(gate)}`); },
   check: () => check(gate), commit: () => commit(gate), abandon: () => abandon(gate, opts.why ?? ''),
@@ -986,7 +1042,7 @@ const COMMANDS = {
   'rule-off': () => button(gate, { type: 'rule_off', rule: a }), 'not-that': () => button(gate, { type: 'not_that', entry: a, words }),
   fresh: () => fresh(gate, a), baton: () => baton(gate, opts.out, opts.target), submit: () => submit(gate, opts.from, opts.by, opts.as, opts.target),
   say: () => say(gate, a), rule: () => rule(gate, opts.said, opts.why, opts.check),
-  doing: () => { must(gate); if (!LONG.includes(a)) fail(`usage: ${cmd('doing', '<gate>', LONG.join('|'))}`, 2); update(LAB, gate, (d) => { d.started[a] = nowIso(); }); console.log(`${a} has started. Start wait again now: ${cmd('wait', gate)}`); },
+  doing: () => { must(gate); if (!LONG.includes(a)) fail(`usage: ${cmd('doing', '<gate>', LONG.join('|'))}`, 2); update(LAB, gate, (d) => { d.started[a] = nowIso(); (d.began ??= {})[a] ??= nowIso(); }); console.log(`${a} has started. Start wait again now: ${cmd('wait', gate)}`); },
   record: () => { must(gate); console.log(rel(writeRecord(LAB, gate))); }, status: () => status(gate),
 };
 if (!COMMANDS[name]) { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 23).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }

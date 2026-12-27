@@ -126,7 +126,8 @@ const secondIds = drawn.filter((c) => c.idea?.set === 2).map((c) => c.id);
 
 const pickIds = g2 && keptIds(g2).length ? keptIds(g2) : keptIds(g1);
 const liveIds = rounds?.targets?.map((t) => t.id) ?? pickIds;
-const roundsOver = !!gate('gate-live') || (!!rounds?.finish_asked_at && !waiting(rounds));
+// Finish pressed while the design system is still to go on: that first. (skip_look: they finished without it.)
+const roundsOver = !!rounds?.finish_asked_at ? !waiting(rounds) && !(rounds.flow_approved_at && rounds.phase === 'flow' && !rounds.skip_look) : !!gate('gate-live');
 const finished = rounds?.finish_asked_at ? Date.parse(rounds.finish_asked_at) : 0;
 // A full prototype counts when it was built from the live rounds; one from version 2 came before them.
 const full = roundsOver && liveIds.every((id) => safe(`stages/harden/${id}/builder.json`)?.gate);
@@ -174,6 +175,8 @@ const steps = [
 const nextStep = steps.find((s) => s.id === { 'gate-1': 'gate 1 (pick)', 'gate-live': 'live rounds', 'gate-final': 'gate final (sign-off)' }[openGate])
   ?? steps.find((s) => !s.skip && !s.optional && !s.done)
   ?? { id: 'complete', section: null, next: `The loop is done.${handedOff ? '' : ' For a handoff under 500 words: node tools/jobs.mjs handoff <id> --from <stage>'}` };
+// The one check takes a while, and the owner can still write on the live rounds until the sign-off is open.
+if (nextStep.section === '4' && !openGate && rounds && !rounds.closed_at) nextStep.next += '. Meanwhile keep listening: node tools/live.mjs wait gate-live (in the background)';
 const blocking = setup.filter((s) => !s.ok && !s.warning);
 const warnings = setup.filter((s) => !s.ok && s.warning);
 

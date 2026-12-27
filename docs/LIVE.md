@@ -157,11 +157,11 @@ the other"), the builder merges it: an entry is queued and the set is `merging`.
 | `undo` | `round` | The server at once if it is the newest round not undone and no round is open; else it queues an entry for the builder ("Take out what that round changed") |
 | `restore` | `round` | The server, unless a round is open (then queued the same way) |
 | `choose` | `option`, `choice` (`now`/key), `words?` | The server when the rule above allows; else queued for the builder |
-| `rule_off` | `rule` | The server turns the rule off and queues an entry to put its changes back |
+| `rule_off` | `rule` | The server turns the rule off and queues an entry to put its changes back. Works for rules older than the gate too |
 | `not_that` | `entry`, `words?` | "That's not what I meant": the note goes back to the listener with what was heard wrongly; the entry's round is taken out if it is done |
 | `more_ideas` | none | The lab: the next four (ideas mode) |
 | `approve_flow` | none | The lab: puts the design system on |
-| `finish` | none | The lab: the one check |
+| `finish` | none | The lab: the one check. During the flow phase it also approves the flow and skips the design system (`skip_look`) |
 
 ## 4. `stages/rules.json`
 

@@ -5,6 +5,9 @@ Part of the runbook. Sections 0 to 2 of [RUNBOOK.md](../RUNBOOK.md) apply here t
 The design is settled. Take away what it doesn't need, build the screens nobody has looked at yet, and have one
 person who has never seen it click through. Then the owner signs off.
 
+Keep `node tools/live.mjs wait gate-live` running until step 6: the owner can still leave notes there, and what they
+say carries over to the sign-off.
+
 1. **Take away first.** `node tools/jobs.mjs subtract sculpt gate-live`, run, `verify`. It can't cut anything on the
    don't-undo list.
 2. **Build the rest.** `node tools/jobs.mjs build-harden gate-live`, run, `verify`. It adds the remaining scenarios, the

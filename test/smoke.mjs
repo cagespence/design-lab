@@ -571,13 +571,33 @@ async function loop() {
   const thin = tool('jobs.mjs', 'next-four', 'gate-1').stdout;
   const N0 = thin.match(/^Next four: (.+)$/m)[1].split(' ');
   ok(N0.length === 4 && N0[0].startsWith('f0-05-') && R(`stages/live/gate-1/briefs/next-${N0[0]}.json`).signal === 'thin', 'with nothing said yet it still finds four, and says the signal is thin', thin);
-  W('stages/gates/gate-1.feedback.json', { format: 1, gate: 'gate-1', submitted: false, picks: [], notes: [
+  const BEFORE = [
     { id: 'n1', about: { direction: 'f0-03-floor', element: { label: 'Free rooms' }, frame: 'f0-03-floor-desktop' }, text: 'Seeing the free rooms at a glance is lovely' },
     { id: 'n2', about: { direction: 'f0-04-week' }, text: 'I like the holes' },
     { id: 'n3', about: { direction: 'f0-02-page' }, kind: 'remove', text: 'SECRET hate this page' },
-  ] });
-  live('gate-1', 'ideas', 'F0', F, { entries: [{ id: 'e1', notes: ['n1'], source: 'owner', said: 'Seeing the free rooms at a glance is lovely', heard: 'Free rooms must be visible at once', intent: 'keep', target: 'f0-03-floor', screens: ['f0-03-floor-desktop'], status: 'answered' }] });
+  ];
+  const E1 = [{ id: 'e1', notes: ['n1'], source: 'owner', said: 'Seeing the free rooms at a glance is lovely', heard: 'Free rooms must be visible at once', intent: 'keep', target: 'f0-03-floor', screens: ['f0-03-floor-desktop'], status: 'answered' }];
   W('stages/rules.json', { format: 1, rules: [{ id: 'rule-1', text: 'No legends', on: true }] });
+  // One they praised, two they had trouble with, a rule said while looking at the fourth.
+  const heard1 = (n, target, said, intent, more = {}) => ({ id: `e${n}`, notes: [`t${n}`], source: 'owner', said, heard: `H${n}`, intent, route: 'record', reach: 'here', target, answer: `A${n}`, status: 'answered', ...more });
+  const talked = [heard1(1, F[1], 'I like this a lot', 'keep'), heard1(2, F[0], 'way too much thinking', 'other'), heard1(3, F[3], 'clever, but would anyone get it', 'other'), heard1(4, null, 'no maths for staff', 'rule', { route: 'rule', reach: 'everywhere', status: 'queued', answer: null }), heard1(5, F[0], 'GONE', 'change', { status: 'undone' }), heard1(6, F[0], 'OLDER', 'other', { replaced_by: 'e2' }), heard1(7, F[1], 'maybe a list', 'doubt', { route: 'options', status: 'choose', answer: null }), heard1(8, F[1], 'stop asking', 'stop_asking')];
+  const nextFour = (entries, notes = []) => {
+    W('stages/gates/gate-1.feedback.json', { format: 1, gate: 'gate-1', submitted: false, picks: [], notes: [...entries.map((e) => ({ id: e.notes[0], about: { direction: e.target ?? F[2], ...(e.part ? { element: { label: e.part } } : {}) }, text: e.said })), ...notes] });
+    live('gate-1', 'ideas', 'F0', F, { entries });
+    return tool('jobs.mjs', 'next-four', 'gate-1').stdout.match(/^Next four: (.+)$/m)[1].split(' ').map((n) => R(`stages/live/gate-1/briefs/next-${n}.json`));
+  };
+  const t1 = nextFour(talked), against = t1[0].avoid.map((a) => a.heard).join();
+  ok(against === 'H2,H3,H4,H7' && t1[0].avoid[0].concept === R(`stages/F0/${F[0]}/meta.json`).name && t1[0].avoid[0].said === 'way too much thinking' && t1[0].avoid[0].answer === 'A2' && [1, 2].every((i) => JSON.stringify(t1[i].avoid) === JSON.stringify(t1[0].avoid)), 'the three that listen get everything that gave trouble, by concept, with what was promised; not what was undone or replaced', JSON.stringify(t1[0].avoid));
+  ok(!('avoid' in t1[3]) && !/H2|H3|thinking/.test(JSON.stringify(t1[3])), 'the one that ignores gets none of it');
+  ok(t1[2].combine.map((c) => c.id).join() === `${F[1]},${F[2]}` && !t1[2].combine[1].disliked && t1[1].base.id === F[1], 'with one favourite, its partner is the one nothing was said against', JSON.stringify(t1[2].combine));
+  const t2 = nextFour([...talked, heard1(9, F[2], 'too slow', 'change')]);
+  ok(t2[2].combine[1].disliked?.length === 1 && t2[2].combine[1].disliked[0].heard, 'only when all the others were criticised is it one of those, and the brief says why', JSON.stringify(t2[2].combine[1]));
+  const t3 = nextFour([...talked, heard1(9, F[2], 'nice', 'other'), heard1(10, F[3], 'keep this bit', 'keep', { part: 'The chain' })]);
+  ok(t3[2].combine[1].id === F[3] && t3[2].combine[1].liked[0].part === 'The chain' && t3[1].base.id === F[3], 'a part they kept comes before praise, for the partner and for the second to build on', JSON.stringify(t3[2].combine.map((c) => c.id)));
+  const t4 = nextFour([talked[1], talked[2]]);
+  ok([t4[0], t4[1]].map((b) => b.base.id).sort().join() === [F[1], F[2]].sort().join(), 'with no praise at all, they build on the ones nobody criticised', t4.map((b) => b.base?.id).join());
+  W('stages/gates/gate-1.feedback.json', { format: 1, gate: 'gate-1', submitted: false, picks: [], notes: BEFORE });
+  live('gate-1', 'ideas', 'F0', F, { entries: E1 });
   const four = tool('jobs.mjs', 'next-four', 'gate-1').stdout;
   const N = four.match(/^Next four: (.+)$/m)[1].split(' ');
   const more = tasks('next-four-gate-1');
@@ -594,6 +614,10 @@ async function loop() {
   tool('gate.mjs', 'add', 'gate-1', '--only', N.join(','), '--set', '2');
   const board = R('board/gates/gate-1/gate.json').items;
   ok(board.length === 8 && N.every((n) => board.find((i) => i.id === n)?.set === 2) && board.find((i) => i.id === N[3]).role === 'ignores', 'the commands it prints put them on the open board', board.map((i) => `${i.id}:${i.set}:${i.role}`).join());
+  const baseOf = () => R('board/gates/gate-1/gate.json').items.filter((i) => i.base).map((i) => `${i.id}:${i.base}:${i.base_name}`).join(), based = `${N[0]}:f0-03-floor:The floor,${N[1]}:f0-04-week:The week`;
+  const added = baseOf(), bare = R('board/gates/gate-1/gate.json');
+  W('board/gates/gate-1/gate.json', { ...bare, items: bare.items.map(({ base, base_name, ...i }) => i) }); tool('gate.mjs', 'refresh', 'gate-1');
+  ok(added === based && baseOf() === based, 'the two that build on one say which, by name, also after a refresh', `${added} / ${baseOf()}`);
   ok(run(process.execPath, ['tools/jobs.mjs', 'next-four', 'gate-1'], { allowFail: true }).status !== 0, 'four more a second time has to be asked for');
 
   W('stages/gates/gate-1.feedback.json', { ...R('stages/gates/gate-1.feedback.json'), submitted: true, picks: [{ pair: 'direction', pick: 'f0-03-floor' }] });
