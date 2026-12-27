@@ -1,27 +1,27 @@
 #!/usr/bin/env node
-// Check setup, show how far the v2 loop has got, and name the next step and runbook file.
+// Check setup, show how far the loop has got, and name the next step and runbook file.
 //
 //   node tools/check.mjs [--json]
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { ADAPTERS, CONFIG, DECISIONS, FAMILIES, LAB, OTHER_FAMILIES, REFS, SAMPLE_DATA, TRACK, TRACK_NAME, TRACKS, activeCritics, activeLenses, heroScenarios, playwright, readJson, scenarios } from './lib.mjs';
+import { ADAPTERS, CONFIG, DECISIONS, EXTRAS, FAMILIES, LAB, OTHER_FAMILIES, POOL, SAMPLE_DATA, TRACK, TRACK_NAME, TRACKS, activeCritics, chosenConcepts, concepts, heroScenarios, parseLooseJson, playwright, readJson, scenarios } from './lib.mjs';
 
 const asJson = process.argv.includes('--json');
 const L = (p) => join(LAB, p);
 const has = (p) => existsSync(L(p));
 const read = (p) => (has(p) ? readFileSync(L(p), 'utf8') : '');
 const dirs = (p) => (has(p) ? readdirSync(L(p)).filter((d) => statSync(L(`${p}/${d}`)).isDirectory()) : []);
-const images = (p) => (has(p) ? readdirSync(L(p)).filter((f) => /\.(png|webp|jpe?g)$/i.test(f)).length : 0);
 const todo = (text) => (text.match(/\bTODO\b/g) ?? []).length;
 
 const RUNBOOK_FILES = {
   0: 'runbook/0-probes.md',
-  1: 'runbook/1-F0.md',
-  2: 'runbook/2-sculpt.md',
-  3: 'runbook/3-harden.md',
-  4: 'runbook/4-finish.md',
+  1: 'runbook/1-ideas.md',
+  2: 'runbook/2-prototype.md',
+  3: 'runbook/3-live.md',
+  4: 'runbook/4-check.md',
+  5: 'runbook/5-handoff.md',
 };
 
 // ---- Setup ----
@@ -43,7 +43,7 @@ need(todo(read('brief/spec.md')) === 0 && read('brief/spec.md').length > 400, 'b
 need(todo(read('brief/people-and-scenarios.md')) === 0, 'brief/people-and-scenarios.md is written (no TODO left)', 'Finish brief/people-and-scenarios.md.');
 const sc = scenarios();
 need(sc.length >= 3, `at least 3 scenarios parse from the table (found ${sc.length})`, 'Use the table | # | Person | Entry | Goal | Success | with numbered rows.');
-need(has('lenses.json') && (readJson(L('lenses.json')).lenses ?? []).length >= 4, 'lenses.json has F0 lenses', 'Copy lenses.json from the engine library and adapt it.');
+need(has('lenses.json') && (readJson(L('lenses.json')).lenses ?? []).length >= 4, 'lenses.json has lenses for the ideas', 'Copy lenses.json from the engine library and adapt it.');
 const criticFiles = activeCritics();
 need(criticFiles.length >= 1, `critics/ has active critic lenses (found ${criticFiles.length})`, 'Copy critics/ from the engine library.');
 const areas = has('references/areas.json') ? readJson(L('references/areas.json')).areas ?? [] : [];
@@ -94,86 +94,86 @@ if (CONFIG.decisions?.enabled) {
 }
 
 // ---- Progress ----
-const lenses = activeLenses();
+const safe = (p) => { try { return parseLooseJson(readFileSync(L(p), 'utf8')); } catch { return null; } };
 const gate = (id) => (has(`stages/gates/${id}.json`) ? readJson(L(`stages/gates/${id}.json`)) : null);
 const keptIds = (g) => (g ? [...(g.kept ?? []), ...(g.nudged ?? [])].map((d) => d.id) : []);
 const captured = (stage, ids) => ids.length > 0 && ids.every((id) => has(`stages/${stage}/${id}/captures/manifest.json`));
+// craft.mjs empties to_fix after the last allowed round: what is left then goes on the bug list, it doesn't hold anything up.
 const craftDone = (stage, ids) => ids.length > 0 && ids.every((id) => {
-  if (!has(`stages/${stage}/${id}/craft-check.json`)) return false;
-  return !(readJson(L(`stages/${stage}/${id}/craft-check.json`)).to_fix ?? []).length;
+  const c = safe(`stages/${stage}/${id}/craft-check.json`);
+  return !!c && !(c.to_fix ?? []).length;
 });
-const built = (stage, ids, file) => ids.length > 0 && ids.every((id) => has(`stages/${stage}/${id}/${file}`));
+const ready = (stage, ids) => captured(stage, ids) && craftDone(stage, ids);
+const every = (stage, ids, file) => ids.length > 0 && ids.every((id) => has(`stages/${stage}/${id}/${file}`));
+const spoke = (id) => { const f = safe(`stages/gates/${id}.feedback.json`); return !!f && ((f.notes ?? []).length > 0 || (f.picks ?? []).length > 0); };
 
-const g0 = gate('gate-0-probes');
+// The owner's real gates, and those of version 2, which count as the furthest point it reached.
 const g1 = gate('gate-1');
 const g2 = gate('gate-2');
-const g3a = gate('gate-3a-visual');
 const g3 = gate('gate-3');
+const gFinal = gate('gate-final') ?? g3;
+const rounds = safe('stages/live/gate-live/live.json');
+const ideasLive = safe('stages/live/gate-1/live.json');
+const waiting = (l) => !!l.open_round || (l.entries ?? []).some((e) => ['queued', 'building'].includes(e.status));
 
 const probeIds = dirs('stages/probes').filter((d) => d.startsWith('probe-'));
-const sculptIds = keptIds(g1);
-const winnerIds = keptIds(g2);
-const needVisualGate = TRACK.visual_gate && !CONFIG.design_system?.source;
-const f3dirs = dirs('stages/F3').filter((d) => !['review', 'ds', 'rivals', 'final'].includes(d)).sort();
-const f3Id = winnerIds[0] ?? f3dirs[0] ?? null;
-const f3Stage = f3Id ? `F3/${f3Id}` : null;
-const keepF0 = CONFIG.stages?.F0?.keep ?? TRACK.keep.F0;
-const polishTakes = Math.max(1, Number(CONFIG.stages?.F3?.polish_takes ?? TRACK.polish_takes ?? 3));
-const takeIds = Array.from({ length: polishTakes }, (_, i) => `take-${i + 1}`);
-const hasMeasure = (p) => (has(p) ? readdirSync(L(p)).some((f) => f.endsWith('.measure.json')) : false);
-const isDeepScout = (a) => {
-  const idx = `references/${a.id}/INDEX.md`;
-  if (!has(idx)) return false;
-  return /^Mode:\s*deep\b/mi.test(read(idx)) || images(`references/${a.id}`) >= 8 || hasMeasure(`references/${a.id}`);
-};
-const sculptTargets = sculptIds.length ? sculptIds.map((id) => `stages/sculpt/${id}`).join(' ') : 'stages/sculpt/f0-*';
-const hardenStarted = winnerIds.length > 0 && winnerIds.every((id) =>
-  has(`stages/harden/${id}/defects.md`)
-  || has(`stages/harden/${id}/defects-fixed.md`)
-  || has(`stages/harden/${id}/walks/summary.json`)
-  || has(`stages/harden/${id}/walks-summary.json`)
-  || has(`stages/harden/${id}/app/index.html`));
-const hardenCraftRound = (() => {
-  const id = winnerIds[0];
-  if (!id || !has(`stages/harden/${id}/craft-check.json`)) return null;
-  try {
-    const r = readJson(L(`stages/harden/${id}/craft-check.json`)).round;
-    return Number.isFinite(r) ? r : null;
-  } catch { return null; }
-})();
-const nextHardenRound = (hardenCraftRound ?? 0) + 1;
-const hardenNext = hardenStarted && !craftDone('harden', winnerIds)
-  ? (captured('harden', winnerIds)
-    ? `node tools/jobs.mjs craft-fix harden --round ${nextHardenRound}, then node tools/pipeline.mjs post-build harden --profiles --round ${nextHardenRound}`
-    : 'node tools/pipeline.mjs post-build harden --profiles (then craft-fix if findings remain)')
-  : 'node tools/jobs.mjs build-harden gate-2, then node tools/pipeline.mjs post-build harden --profiles';
-const hasDsCopy = has('stages/F3/ds') && readdirSync(L('stages/F3/ds')).some((f) => !f.startsWith('.'));
+const areaScouted = areas.length > 0 && areas.every((a) => has(`references/${a.id}/INDEX.md`));
+const chosen = chosenConcepts();
+const drawn = concepts();
+const oldConcepts = drawn.filter((c) => !c.idea && c.meta).map((c) => c.id); // drawn from a lens: version 2, or the wall of concepts
+const firstIds = chosen.length ? chosen.map((c) => c.id) : oldConcepts;
+const secondIds = drawn.filter((c) => c.idea?.set === 2).map((c) => c.id);
+
+const pickIds = g2 && keptIds(g2).length ? keptIds(g2) : keptIds(g1);
+const liveIds = rounds?.targets?.map((t) => t.id) ?? pickIds;
+const roundsOver = !!gate('gate-live') || (!!rounds?.finish_asked_at && !waiting(rounds));
+const finished = rounds?.finish_asked_at ? Date.parse(rounds.finish_asked_at) : 0;
+// A full prototype counts when it was built from the live rounds; one from version 2 came before them.
+const full = roundsOver && liveIds.every((id) => safe(`stages/harden/${id}/builder.json`)?.gate);
+const checks = liveIds.map((id) => (full ? safe(`stages/harden/${id}/one-check.json`) : null));
+const checked = checks.length > 0 && checks.every(Boolean);
+const mustFix = checks.some((c) => c?.would_change_mind?.length);
+const cut = liveIds.length > 0 && liveIds.every((id) => has(`stages/sculpt/${id}/cuts.md`) && statSync(L(`stages/sculpt/${id}/cuts.md`)).mtimeMs >= finished);
+const handedOff = has('stages/handoff') && readdirSync(L('stages/handoff')).some((f) => f.endsWith('-handoff.md') && !f.startsWith('.'));
+
+// A live gate is open from the moment it is on the board until it is recorded (gate-live: until Finish).
+const over = { 'gate-1': !!g1 || !!g2 || !!gFinal, 'gate-live': roundsOver || !!gFinal, 'gate-final': !!gFinal };
+const openGate = Object.keys(over).reverse().find((g) => !over[g] && has(`stages/live/${g}/live.json`)) ?? null;
+const openNote = (g) => `${g} is open and the owner may be talking. Listen first: node tools/live.mjs wait ${g} (in the background). What to do now: node tools/live.mjs next ${g}`;
+const publish = (g, stage, mode, only) => `node tools/gate.mjs build ${g} stages/${stage} --stage ${stage}${only ? ` --only ${only}` : ''} --live ${mode}, node tools/live.mjs start ${g} --mode ${mode} --dir stages/${stage}${only ? ` --only ${only}` : ''}, open the board, ping the owner, and listen`;
+const post = (stage, extra = '') => `node tools/pipeline.mjs post-build ${stage}${extra} (then craft-fix if anything is left, at most 2 rounds)`;
+
+const liveList = liveIds.join(',') || '<id>';
+// Version 2 asked for notes at a gate that no longer exists. What the owner already said there must not be lost.
+const unread = !rounds && !g2 && spoke('gate-2') ? ' The owner already left notes on the old gate (stages/gates/gate-2.feedback.json): once it is started, add each with node tools/live.mjs say gate-live "their exact words".' : '';
+const look = !rounds && gate('gate-3a-visual') ? ' The look the owner chose earlier is in stages/gates/gate-3a-visual.json: use it when the design system goes on, and don\'t ask again.' : '';
+const polish = [EXTRAS.visual_gate && 'the visual directions gate', EXTRAS.polish_takes > 0 && `${EXTRAS.polish_takes} polish takes`, EXTRAS.rivals && 'rivals'].filter(Boolean);
+const extras = polish.length ? ` Turned on in lab.json for before this (runbook/extras.md): ${polish.join(', ')}.` : '';
 
 const steps = [
-  { id: 'framing probes', section: '0', skip: !TRACK.probes, done: !!g0 || !!g1 || (probeIds.length >= 2 && captured('probes', probeIds) && has('stages/probes/.confirmed')), next: 'node tools/jobs.mjs probes, pipeline post-build probes, gate build gate-0-probes stages/probes --stage Probes' },
-  { id: 'paradigm scout', section: '0', done: !!g1 || (areas.length > 0 && areas.every((a) => has(`references/${a.id}/INDEX.md`))), next: 'node tools/refs-cache.mjs list (import cached patterns) or node tools/jobs.mjs scout --mode paradigm' },
-  { id: 'F0 concepts', section: '1', done: !!g1 || (lenses.length > 0 && lenses.every((l) => has(`stages/F0/${l.id}/thesis.md`) && has(`stages/F0/${l.id}/meta.json`))), next: 'node tools/jobs.mjs generate-F0' },
-  { id: 'F0 capture & craft', section: '1', done: !!g1 || (lenses.length > 0 && captured('F0', lenses.map((l) => l.id)) && craftDone('F0', lenses.map((l) => l.id))), next: 'node tools/pipeline.mjs post-build F0 (then craft-fix if findings remain)' },
-  { id: 'F0 audit & synthesize', section: '1', done: !!g1 || has('stages/F0/review/synthesis.json'), next: 'pack F0 stages/F0/review stages/F0/f0-*, jobs audit F0 stages/F0/review, jobs synthesize stages/F0/review' },
-  { id: 'gate 1 (pick backbones)', section: '1', done: !!g1, next: `node tools/gate.mjs build gate-1 stages/F0/review --keep ${keepF0}, open board, ping, record` },
-  { id: 'deep decision scout', section: '2', done: !!g2 || (areas.length > 0 && areas.every(isDeepScout)), next: 'node tools/jobs.mjs scout --mode deep (targeted at surviving backbone patterns) && node tools/refs-cache.mjs export' },
-  { id: 'sculpt backbones + axes', section: '2', done: !!g2 || (sculptIds.length > 0 && captured('sculpt', sculptIds) && craftDone('sculpt', sculptIds)), next: 'node tools/jobs.mjs build-sculpt gate-1, then node tools/pipeline.mjs post-build sculpt' },
-  { id: 'sculpt critics & synthesize', section: '2', done: !!g2 || has('stages/sculpt/review/synthesis.json'), next: `pack sculpt stages/sculpt/review ${sculptTargets}, jobs audit sculpt stages/sculpt/review, jobs critic stages/sculpt/review, jobs synthesize stages/sculpt/review --keep 1` },
-  { id: 'gate 2 (sculpt & lock)', section: '2', done: !!g2, next: 'node tools/gate.mjs build gate-2 stages/sculpt/review --keep 1, open board, flip axes/variations, record' },
-  { id: 'subtract winner', section: '3', done: !!g3 || built('sculpt', winnerIds, 'cuts.md'), next: 'node tools/jobs.mjs subtract sculpt gate-2' },
-  { id: 'harden full-spec + profiles', section: '3', done: !!g3 || (winnerIds.length > 0 && captured('harden', winnerIds) && craftDone('harden', winnerIds)), next: hardenNext },
-  { id: 'harden walks & interrogate', section: '3', done: !!g3 || (built('harden', winnerIds, 'walks/summary.json') && built('harden', winnerIds, 'interrogate/merged.json')), next: 'jobs walks harden --by-persona, walks-summary, jobs interrogate harden, jobs reproduce harden' },
-  { id: 'harden auto fix-defects', section: '3', done: !!g3 || built('harden', winnerIds, 'defects-fixed.md'), next: 'node tools/jobs.mjs fix-defects harden (then pipeline post-build harden --profiles)' },
-  { id: 'brownfield reality check', section: '3', skip: !CONFIG.product_repo, done: !!g3 || built('harden', winnerIds, 'reality-check.md'), next: `node tools/jobs.mjs reality-check ${winnerIds[0] ?? '<id>'} --from harden` },
-  { id: 'visual direction gate', section: '4', skip: !needVisualGate, done: !!g3a || !!g3, next: `node tools/jobs.mjs visual-directions ${winnerIds[0] ?? '<id>'}, pipeline post-build visual, gate build gate-3a-visual stages/visual --stage visual` },
-  { id: 'copy design system tokens', section: '4', skip: !CONFIG.design_system?.source, done: !!g3 || hasDsCopy, next: `Copy tokens from ${CONFIG.design_system?.source ?? '<design_system.source>'} into stages/F3/ds/ (orchestrator only)` },
-  { id: 'F3 port (r0)', section: '4', done: !!g3 || (!!f3Stage && captured(f3Stage, ['r0']) && craftDone(f3Stage, ['r0'])), next: `node tools/jobs.mjs port ${f3Id ?? '<id>'} --from harden${needVisualGate ? ' --visual gate-3a-visual' : ''}, then pipeline post-build stages/F3/${f3Id ?? '<id>'}/r0 --dark --profiles` },
-  { id: 'F3 parallel polish takes', section: '4', done: !!g3 || (!!f3Stage && captured(f3Stage, takeIds) && craftDone(f3Stage, takeIds)), next: `node tools/jobs.mjs polish-parallel ${f3Id ?? '<id>'} --takes ${polishTakes}, then pipeline post-build stages/F3/${f3Id ?? '<id>'} --only ${takeIds.join(',')} --dark --profiles` },
-  { id: 'final gate (gate 3)', section: '4', done: !!g3, next: `node tools/gate.mjs build gate-3 stages/F3/${f3Id ?? '<id>'} --stage F3, open board, pick winner, record, optional handoff` },
+  { id: 'framing probes', section: '0', skip: !TRACK.probes, done: !!gate('gate-0-probes') || over['gate-1'] || has('stages/probes/.confirmed'), next: probeIds.length >= 2 && captured('probes', probeIds) ? 'node tools/gate.mjs build gate-0-probes stages/probes --stage Probes, open the board, then record it' : 'node tools/jobs.mjs probes, then node tools/pipeline.mjs post-build probes --no-jev' },
+  { id: 'scout', section: '0', done: over['gate-1'] || areaScouted || has('stages/ideas/pool.json') || oldConcepts.length > 0, next: 'node tools/refs-cache.mjs list (import what covers an area), then node tools/jobs.mjs scout. Don\'t wait for it: go on with node tools/jobs.mjs ideas' },
+  { id: 'ideas written', section: '1', done: over['gate-1'] || firstIds.length > 0, next: existsSync(POOL) ? 'node tools/jobs.mjs pick-different, then node tools/ideas.mjs chosen' : 'node tools/jobs.mjs ideas, then node tools/ideas.mjs collect' },
+  { id: 'first four drawn', section: '1', done: over['gate-1'] || !!ideasLive || ready('F0', firstIds), next: every('F0', firstIds, 'meta.json') ? post('F0') : 'node tools/jobs.mjs draw-ideas, then node tools/pipeline.mjs post-build F0' },
+  { id: 'gate 1 open', section: '1', done: over['gate-1'] || !!ideasLive, next: publish('gate-1', 'F0', 'ideas') },
+  { id: 'next four', section: '1', optional: true, done: over['gate-1'] || (secondIds.length > 0 && ready('F0', secondIds)), next: 'node tools/jobs.mjs next-four gate-1 (when the owner asks for more)' },
+  { id: 'gate 1 (pick)', section: '1', done: over['gate-1'], next: openNote('gate-1') },
+  { id: 'first prototype', section: '2', done: !!rounds || over['gate-live'] || ready('sculpt', pickIds), next: every('sculpt', pickIds, 'app/index.html') ? post('sculpt') : 'node tools/jobs.mjs build-sculpt gate-1, then node tools/pipeline.mjs post-build sculpt' },
+  { id: 'live rounds', section: '3', done: over['gate-live'], next: rounds ? openNote('gate-live') : `${publish('gate-live', 'sculpt', 'rounds', liveList)}.${unread}${look}` },
+  { id: 'subtract', section: '4', done: !!gFinal || full || cut, next: 'node tools/jobs.mjs subtract sculpt gate-live' },
+  { id: 'remaining screens', section: '4', done: !!gFinal || (full && ready('harden', liveIds)), next: full && every('harden', liveIds, 'app/index.html') ? post('harden', ' --profiles') : 'node tools/jobs.mjs build-harden gate-live, then node tools/pipeline.mjs post-build harden --profiles' },
+  { id: 'one check', section: '4', done: !!gFinal || checked, next: 'node tools/jobs.mjs one-check harden' },
+  { id: 'fixes', section: '4', done: !!gFinal || (checked && (!mustFix || every('harden', liveIds.filter((_, i) => checks[i].would_change_mind?.length), 'defects-fixed.md'))), next: 'node tools/jobs.mjs fix-defects harden, then node tools/pipeline.mjs post-build harden --profiles' },
+  { id: 'reality check', section: '4', skip: !CONFIG.product_repo, done: !!gFinal || (full && every('harden', liveIds, 'reality-check.md')), next: `node tools/jobs.mjs reality-check ${liveIds[0] ?? '<id>'} --from harden (runbook/extras.md)` },
+  { id: 'bugs that can wait', section: '4', done: !!gFinal || (full && every('harden', liveIds, 'bugs.json')), next: 'node tools/jobs.mjs bugs harden' },
+  { id: 'gate final (sign-off)', section: '4', done: !!gFinal, next: has('stages/live/gate-final/live.json') ? openNote('gate-final') : `${publish('gate-final', 'harden', 'final', liveList)}.${extras}` },
+  { id: 'handoff', section: '5', done: !!g3 || handedOff, next: `node tools/jobs.mjs handoff ${liveIds[0] ?? '<id>'} --from harden` },
 ];
 
-const live = steps.filter((s) => !s.skip);
-const nextStep = live.find((s) => !s.done) ?? { id: 'complete', section: null, next: `Loop complete. Run \`node tools/jobs.mjs handoff <chosen-take> --from F3/${f3Id ?? '<winner>'}\` for a <500-word implementation handoff.` };
+// While a live gate is open it comes before everything else, whatever is missing before it.
+const nextStep = steps.find((s) => s.id === { 'gate-1': 'gate 1 (pick)', 'gate-live': 'live rounds', 'gate-final': 'gate final (sign-off)' }[openGate])
+  ?? steps.find((s) => !s.skip && !s.optional && !s.done)
+  ?? { id: 'complete', section: null, next: `The loop is done.${handedOff ? '' : ' For a handoff under 500 words: node tools/jobs.mjs handoff <id> --from <stage>'}` };
 const blocking = setup.filter((s) => !s.ok && !s.warning);
 const warnings = setup.filter((s) => !s.ok && s.warning);
 
@@ -181,7 +181,8 @@ const result = {
   lab: CONFIG.name ?? null,
   track: TRACK_NAME,
   setup,
-  progress: steps.map(({ id, section, skip, done }) => ({ id, section, ...(skip ? { skip: true } : {}), done })),
+  open_gate: openGate,
+  progress: steps.map(({ id, section, skip, optional, done }) => ({ id, section, ...(skip ? { skip: true } : {}), ...(optional ? { optional: true } : {}), done })),
   next: { step: nextStep.id, runbook_file: nextStep.section != null ? RUNBOOK_FILES[nextStep.section] : null, detail: nextStep.next },
 };
 
@@ -201,7 +202,7 @@ if (asJson) {
   }
   console.log('\nProgress:');
   for (const s of steps) {
-    const mark = s.skip ? 'skip' : s.done ? 'done' : s.id === nextStep.id ? 'NEXT' : '    ';
+    const mark = s.skip ? 'skip' : s.done ? 'done' : s.id === nextStep.id ? 'NEXT' : s.optional ? 'more' : '    ';
     console.log(`  [${mark}] ${s.id}`);
   }
   console.log(`\nNext: ${result.next.step}${result.next.runbook_file ? ` (${result.next.runbook_file})` : ''}`);

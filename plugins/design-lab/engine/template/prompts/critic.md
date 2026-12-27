@@ -34,7 +34,7 @@ Do not read outside `LAB/brief/`, `LAB/critics/CRITIC.md`, `LAB/lab.json`, and `
   and a concrete `suggestion` (what replaces it, absorbs its job, or fixes the break). The owner reads
   these beside the design: `issue` opens with what goes wrong, in one or two short sentences (25 words),
   and names one problem.
-- **1 to 2 standout strengths per direction.** Name the exact concrete mechanism or move that works
+- **1 to 2 clear strengths per direction.** Name the exact concrete mechanism or move that works
   well from your lens and is worth keeping or borrowing.
 - **Match `STAGE` fidelity.**
   - At **F0**, challenge the mental model, scope, concept count, and core workflow—not grayscale

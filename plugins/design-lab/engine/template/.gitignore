@@ -6,3 +6,13 @@ stages/tmp/
 board/build/
 .DS_Store
 .engine-backup/
+
+# Live rounds. Who is listening, the lock and the builder's working copy only mean something while they run.
+# Every round and option keeps its full code in git, so any version can be gone back to; their pictures stay out,
+# or the repo would grow by a set of screenshots every few minutes. A capture brings them back.
+stages/live/*/listening.json
+stages/live/*/.lock
+stages/live/*/work/
+stages/live/*/rounds/*/*/captures/
+stages/live/*/options/*/*/captures/
+.*.tmp

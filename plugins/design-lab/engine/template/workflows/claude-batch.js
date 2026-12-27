@@ -7,7 +7,7 @@ export const meta = {
 
 // args: { lab: "/abs/path/to/lab", count: N, run: "short name", agent_prefix: "design-lab" | null,
 //         tasks: [{ label, prompt_file, values: {..}, agent?, effort?, model?, schema? }] }
-// agent (reviewer, walker or builder) runs the task as the plugin agent type `<agent_prefix>:<agent>`,
+// agent (reviewer, walker, builder or listener) runs the task as the plugin agent type `<agent_prefix>:<agent>`,
 // whose frontmatter fixes its tools and model. schema "json" asks for a bare JSON object.
 if (!args || !Array.isArray(args.tasks)) throw new Error('args.tasks is required; build it with tools/jobs.mjs')
 if (args.tasks.length > 10) throw new Error(`a run holds at most 10 agents; got ${args.tasks.length}. Split it with tools/jobs.mjs.`)

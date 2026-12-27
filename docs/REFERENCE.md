@@ -4,23 +4,37 @@ Details for people running or modifying `design-lab`. See [README.md](../README.
 overview and [PROCESS.md](../plugins/design-lab/engine/template/PROCESS.md) for the design
 philosophy.
 
-## The five-phase loop
+## The loop
 
 ```
-Phase 0: Frame (assume → confirm) + 3–4 Framing Probes + Light Paradigm Scout / Cache
-Phase 1: F0 Concepts (4–12 lenses) → DOM Craft + Craft Check → Binary Audit + Synthesize → Gate 1
-Phase 2: Deep Decision Scout → Sculpt (1–2 Clickable Hero Backbones + Swappable Axes) → Critics + Synthesize → Gate 2
-Phase 3: Harden ONE Winner (Subtract → Full Spec + 3 Data Profiles → Craft → Grouped Walks + Interrogate → Auto Fix-Defects → Optional Reality Check)
-Phase 4: Visual Direction Micro-Gate (if no DS) → Port (r0) → 2–3 Parallel Polish Takes → Gate 3 → <500-word Handoff
+Phase 0  Brief (assume → confirm), 3–4 framing probes, light scout
+Phase 1  Ideas: a fleet writes 12–36, four are drawn → you react → four more → you pick        (gate-1)
+Phase 2  The first clickable prototype of the pick
+Phase 3  Live rounds: each note is heard, built and shown in place. Flow approved → design system  (gate-live)
+Phase 4  Take away → build the remaining screens → one click-through → you sign off             (gate-final)
+Phase 5  Handoff: prototype, decisions with reasons, bugs that can wait
 ```
+
+The files, commands and board API behind phases 1, 3 and 4 are in [LIVE.md](LIVE.md).
 
 ### Tracks (`lab.json` `track`)
 
-| Track | Probes | F0 Lenses | Sculpt Backbones | Visual Micro-Gate | F3 Parallel Takes | Harden Walks | Critics |
-|---|---:|---:|---:|---|---:|---|---|
-| `full` | yes (4) | 12 | 1–2 | yes (when no DS) | 3 | all scenarios | simplifier, power-user, first-time-user |
-| `standard` | yes (4) | 8 | 1–2 | yes (when no DS) | 2 | all scenarios | simplifier, power-user |
-| `quick` | skip | 4 | 1 | skip | 2 | hero scenarios | simplifier |
+| Track | Probes | Ideas written | Drawn first | Drawn next |
+|---|---:|---:|---:|---:|
+| `full` | yes (4) | 36 | 4 | 4 |
+| `standard` | yes (4) | 24 | 4 | 4 |
+| `quick` | skip | 12 | 4 | only if asked for |
+
+### Settings for the live rounds (`lab.json` `live`)
+
+| Setting | Default | What it does |
+|---|---:|---|
+| `settle_seconds` | 4 | How long a note must sit still before it is read |
+| `fresh_eyes_every` | 3 | Rounds between looks from someone who has read only the brief |
+| `options` | 2 | How many versions are built when you sound unsure |
+
+`extras` (`visual_gate`, `polish_takes`, `rivals`) are off. What else is in the box, and when it's worth it, is in the
+lab's `runbook/extras.md`.
 
 ## Evaluation & Craft Floor (zero numeric scoring)
 
@@ -40,18 +54,22 @@ floors, and subjective exemplar loops. Instead:
   - `tools/craft.mjs`: combines `craft-dom.mjs` with optional Jev element checks
     (`decisions.enabled: true`) and enforces active `lab.json` `craft.rules` (`no_system_talk`,
     `no_history_on_work_surface`, `no_scores_shown`), honoring per-direction `craft_exemptions` from
-    `lenses.json` / `meta.json`. Fixed silently by `jobs.mjs craft-fix` (max 2 rounds); `level_up`
-    items surface as owner product questions via the Synthesizer.
-- **Tier 2 — Binary Verification, Unscored Critics & Synthesis:**
+    `lenses.json` / `meta.json`. The owner's own rules (`stages/rules.json`) that can be measured are checked
+    here too and can't be exempted. Fixed silently: by the builder in a live round (changed screens only, one
+    fix), by `jobs.mjs craft-fix` elsewhere (max 2 rounds). False alarms aren't raised again.
+- **Tier 2 — One check, and extras on request:**
   - `prompts/audit.md`: pass/fail brief, reading-rule, decision, first-class & edge-case coverage.
   - `prompts/critic.md`: 2–3 sharply opinionated critics (`critics/*.md`) writing 3–5 concrete
     challenges per direction—no numbers.
   - `prompts/synthesize.md`: clusters mental models, names each direction's core bet & trade-off,
     extracts clickable `parts` + regions, folds defects, surfaces product questions and `open_axes`.
-  - Phase 3 verification: grouped per-persona walks (`jobs.mjs walks harden --by-persona`), browser
-    + static interrogation + reproduce, mandatory `jobs.mjs fix-defects harden`, and optional
-    read-only `jobs.mjs reality-check <id>` against `lab.json` `product_repo`.
-- **Tier 3 — Owner Gates on the Local Gate Board (`tools/board.mjs`):**
+  - Before sign-off: one click-through of every scenario by an agent that hasn't seen the design
+    (`jobs.mjs one-check harden`), `jobs.mjs fix-defects harden` for what would change the owner's mind, and
+    `jobs.mjs bugs harden` for the rest. The audit, critics, synthesis, persona walks and interrogation are extras.
+- **Tier 3 — The owner, on the local board (`tools/board.mjs`):**
+  - At a live gate the board says whether the lab is listening. Each note shows what the lab heard, where it has got
+    to, what changed, before and after, and a way to undo it or say "that's not what I meant". The owner's rules and
+    every round are listed, and each can be taken back. Options are flipped in place on the same screen.
   - Renders live HTML sketches (`Probes`, `F0`, `visual`), clickable prototypes (`sculpt`, `harden`,
     `F3`), scenario-by-scenario comparison (`Across`), in-place `data-var-slot` variation flipping
     (`[` / `]`) with live SSE mid-gate `Request variations`, live data-profile toggling
@@ -96,9 +114,12 @@ floors, and subjective exemplar loops. Instead:
 | `capture.mjs` | Headless Playwright frame/state capture + `qa.json` + `craft-dom.json` + slots + `--profiles` |
 | `craft.mjs` | Tier 0 + optional Tier 1 Jev element craft check with per-lens `craft_exemptions` and `--dark` |
 | `refs-cache.mjs` | Cross-lab reference library cache (`~/.design-lab/references` or `$DESIGN_LAB_REFS`) |
-| `pack.mjs` | Builds review packs (contact sheets, key frames, `walks.md`, `slots.json`) for critics/auditors |
+| `pack.mjs` | Builds review packs (contact sheets, key frames, `walks.md`, `slots.json`) for the critics and audit extras |
 | `rivals.mjs` | Assembles light & dark rival benchmarks from `references/` for F3 visual polish |
-| `gate.mjs` | Builds `gate.json` from `synthesis.json` OR raw stage folders, live-refreshes variations, records feedback |
+| `live.mjs` / `live-core.mjs` | The live loop: listens for notes, names the next step, opens, checks and commits rounds, options, undo, rules, fresh eyes, and the hand-over to other tools |
+| `ideas.mjs` | Collects the fleet's written ideas and checks the picker's choice of four |
+| `captures.mjs` | Keeps a prototype's pictures valid when its folder is copied |
+| `gate.mjs` | Builds `gate.json` from a stage folder (or a review), adds and refreshes directions in an open gate, records the pick |
 | `words.mjs` | Finds titles, captions and descriptions on a gate that are too long, or use lab ids (run by `gate.mjs build`) |
 | `board.mjs` | Local HTTP + SSE server for the Gate Board, prototypes, crops, variations, and local voice. `--network` also opens it to this computer's own network, with no key and without voice. `--share` also opens it through a throwaway Cloudflare tunnel, behind a key in the link, for a phone. Only when the owner asks: whoever has the link can read the gates and leave notes. Serves small copies of the captures (`/small/320/…`, `/small/960/…`, made with macOS's `sips` and kept in the system's temporary folder; elsewhere the capture itself), versioned addresses that browsers keep, and the page with its gate inside |
 | `walker.mjs` | Private headless browser driver with `goto <hash>` and `profile <name>` for grouped persona walks |
@@ -112,8 +133,8 @@ floors, and subjective exemplar loops. Instead:
 
 Turn on `codex` and/or `gemini` (`agy`, pinned to `gemini-4-neon`) in `lab.json` `families`.
 Because `tools/pipeline.mjs` runs Playwright captures and craft checks outside CLI sandboxes, non-Claude
-families build across `probes`, `F0`, `sculpt`, `variations`, `visual-directions`, and `polish-parallel`,
-as well as running `audit`, `critic`, and `interrogate-static`.
+families write and draw ideas, build the first prototype and offer alternatives in live rounds, and can take the
+extras too. In live rounds the one builder is Claude, because it stays open from round to round.
 
 ## Upgrading a lab
 
@@ -127,35 +148,41 @@ Add `--dry-run` to see what would change. Version 1 is the tag
 `lab.mjs upgrade <lab>` replaces the files the engine owns and keeps a copy of any the lab had changed in
 `.engine-backup/`. What it does depends on the version in the lab's `.engine.json`:
 
-| Lab | `upgrade` | `upgrade --to-v2` |
+| Lab | `upgrade` | `upgrade --to-v3` |
 |---|---|---|
-| Version 2 | The whole engine | Refused: already there |
-| Version 1 | The gate board only (`board/app`, `board.mjs`, `voice.mjs`, `voice-worker.py`, `voice-clean.md`). `engine_version` stays; `board_version` is added | The whole engine and the critics, if gate 1 (F0) is recorded and no later gate is recorded or holds your notes. Later open gates move to `stages/v1-gates/` |
+| Version 2 or 3 | The whole engine, in place. `lab.json` and every record stay. It prints where the lab carries on | Not needed |
+| Version 1 | The gate board only (the board app and the tools it needs). `engine_version` stays; `board_version` is added | The whole engine and the critics, if gate 1 (F0) is recorded and no later gate is recorded or holds your notes. Later open gates move to `stages/v1-gates/` |
 
-A version 1 lab isn't moved by default because its gates are numbered differently: its gate 2 is the storyboards,
-version 2's is the backbone, so `check.mjs` would name the wrong next step. The `judge` agent is still in the
-plugin for these labs only.
+Where a version 2 lab carries on: with gate 1 recorded, it builds the prototype of the pick (or uses the one that's
+there) and goes into live rounds; with gate 2 recorded, the kept prototype goes straight into live rounds; with gate 3
+recorded, it's done.
+
+A version 1 lab isn't moved by default because its gates are numbered differently, so `check.mjs` would name the wrong
+next step. The `judge` agent is still in the plugin for these labs only. `--to-v2` still works as the old name.
 
 ## Isolation & guards
 
 - `tools/guard.mjs` (Claude Code PreToolUse hook, `"onFailure": "block"`) and `.agents/agy-guard.mjs`
   (Antigravity CLI hook) fail closed, keep lab agents inside the lab, protect orchestrator files,
-  block Keychain and orchestrator-only API scripts (`decide.mjs`, `craft.mjs`,
-  `refs-cache.mjs`, `pipeline.mjs`), while allowing builders to run local `capture.mjs` and
+  keep the owner's rules and the live record in the tools' hands, and block Keychain and
+  orchestrator-only scripts (`live.mjs`, `gate.mjs`, `jobs.mjs`, `craft.mjs` and the rest), while allowing builders to run local `capture.mjs` and
   `walker.mjs`.
 - `check.mjs` verifies that the current Claude Code session loaded the guard hook before any agents
   run.
-- Plugin agents (`design-lab:builder`, `design-lab:reviewer`, `design-lab:walker`) enforce
-  tool sets and `maxTurns` caps (300 / 80 / 200), backed by `jobs.mjs verify`.
+- Plugin agents (`design-lab:builder`, `design-lab:listener`, `design-lab:reviewer`, `design-lab:walker`) enforce
+  tool sets and `maxTurns` caps, backed by `jobs.mjs verify`.
 - `/design-lab:run` sets `disable-model-invocation: true` so multi-agent loops start only on
   explicit owner invocation.
 
 ## Running tests
 
 ```bash
-# Engine end-to-end smoke suite
-PLAYWRIGHT_FROM=board-app/package.json node test/smoke.mjs
+# Engine: the whole loop on a throwaway lab, the live rounds, and the capture, craft, gate and guard tools
+export PLAYWRIGHT_FROM=board-app/package.json
+node test/smoke.mjs
+node test/live.mjs
+node test/live-tools.mjs
 
 # Board app build & Playwright UI tests
-cd board-app && npm run build && npm run test:canvas && npm run test:tools && npm run test:phone && npm run test:variations && npm run test:voice && npm run test:v2
+cd board-app && npm run build && npm run test:canvas && npm run test:tools && npm run test:phone && npm run test:variations && npm run test:voice && npm run test:v2 && npm run test:live
 ```

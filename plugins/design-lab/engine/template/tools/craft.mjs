@@ -2,15 +2,19 @@
 // DOM linter (tools/craft-dom.mjs, Tier 0) and optional Jev element checks (Tier 1).
 // Respects lab.json craft.rules, checks_off, AND per-direction craft_exemptions from lenses.json/meta.json.
 //
-//   node tools/craft.mjs check <stage|dir> [--round N] [--dark] [--profiles] [--no-jev] [--jev] [--no-shadow] [--mock]
+//   node tools/craft.mjs check <stage|dir> [--screens id,id] [--round N] [--dark] [--profiles] [--no-jev] [--jev] [--no-shadow] [--mock]
 //   node tools/craft.mjs estimate <stage|dir> [--dark] [--profiles]
+//
+// --screens checks just those states or frames (a live round). The owner's own rules (stages/rules.json) are
+// checked on every screen looked at, whatever the stage, the exemptions or checks_off say.
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CONFIG, LAB, DEFAULT_VIEWPORT, VIEWPORTS, craftExemptionsFor, ensureDir, listFiles, playwright, readJson, rel, serve, viewportOptions, writeJson } from './lib.mjs';
 import { decide, getDecisionsConfig, mapLimit } from './decide.mjs';
-import { DEFAULT_FIDELITIES, DOM_CHECKS, collectInPage, fidelityOf, normText, resolvedRules, scriptFindings } from './craft-dom.mjs';
+import { DEFAULT_FIDELITIES, DOM_CHECKS, collectInPage, fidelityOf, normText, ownerRules, resolvedRules, scriptFindings, settledIds } from './craft-dom.mjs';
+import { NOT_DIRECTIONS, inLive, pickFrames, pickStates } from './captures.mjs';
 
 const C = CONFIG.craft ?? {};
 const T = { act: 0.9, maybe: 0.6, ...(C.thresholds ?? {}) };
@@ -105,6 +109,7 @@ export function scopes(fid = C.fidelity ?? 'sketch', exemptions = []) {
     ...(C.checks_off ?? []),
   ]);
   const inScope = new Set((fids[fid]?.checks ?? DEFAULT_FIDELITIES.sketch.checks).filter((c) => CHECKS[c] && !off.has(c)));
+  inScope.add('owner_rule');
   const sh = { script: true, jev: true, jev_screen_image: false, ...(C.shadow ?? {}) };
   const shadow = new Set(Object.keys(CHECKS).filter((c) => !inScope.has(c) && !off.has(c)
     && ((CHECKS[c].who === 'script' && sh.script) || (CHECKS[c].who === 'jev' && sh.jev && (!CHECKS[c].screen || sh.jev_screen_image)))));
@@ -234,7 +239,8 @@ function withPageLock(page, fn) {
   return next;
 }
 
-export async function collectDirection(dir, { cropDir, dark = false, profiles = false, keepPages = true } = {}) {
+// `only`: { ids: Set, dark } from pickStates or pickFrames. Every state or frame without it.
+export async function collectDirection(dir, { cropDir, dark = false, profiles = false, keepPages = true, only = null, rules = [] } = {}) {
   const { chromium } = playwright();
   const browser = await chromium.launch();
   const meta = readMeta(dir);
@@ -242,7 +248,7 @@ export async function collectDirection(dir, { cropDir, dark = false, profiles = 
   let server = null;
   const newPage = (vpName, colorScheme = 'light') => browser.newPage({ ...viewportOptions(VIEWPORTS[vpName] ? vpName : DEFAULT_VIEWPORT), colorScheme, deviceScaleFactor: 2 });
   const take = async (page, { id, viewport, caption, file, rootSel = null, theme = 'light', profile = null, hasProfiles = false }) => {
-    const data = await page.evaluate(collectInPage, rootSel);
+    const data = await page.evaluate(collectInPage, { rootSel, rules });
     if (cropDir) {
       ensureDir(cropDir);
       const m = J.crop_margin_px;
@@ -279,9 +285,9 @@ export async function collectDirection(dir, { cropDir, dark = false, profiles = 
     if (existsSync(statesFile)) {
       const appDir = existsSync(join(dir, 'app')) ? join(dir, 'app') : dir;
       server = await serve(appDir);
-      const themes = dark ? ['light', 'dark'] : ['light'];
+      const themes = dark || only?.dark ? ['light', 'dark'] : ['light'];
       for (const theme of themes) {
-        for (const st of readJson(statesFile)) {
+        for (const st of readJson(statesFile).filter((x) => !only || only.ids.has(x.id))) {
           const page = await newPage(st.viewport ?? DEFAULT_VIEWPORT, theme);
           let failed = false;
           try {
@@ -338,6 +344,7 @@ export async function collectDirection(dir, { cropDir, dark = false, profiles = 
       }
     } else {
       for (const file of listFiles(dir, (p) => p.endsWith('.html'), new Set(['captures', 'node_modules', 'scratch', 'craft', 'packs']))) {
+        if (only && !only.files.has(file)) continue;
         const f = peekFrame(file);
         if (f) {
           const page = await newPage(f.viewport, f.theme);
@@ -368,7 +375,7 @@ export async function collectDirection(dir, { cropDir, dark = false, profiles = 
           }));
         });
         if (!sheet.length) { await page.close(); continue; }
-        for (const fr of sheet) {
+        for (const fr of sheet.filter((x) => !only || only.ids.has(x.id))) {
           const theme = fr.isDark || fileDark ? 'dark' : 'light';
           await take(page, { id: fr.id, viewport: VIEWPORTS[fr.viewport] ? fr.viewport : DEFAULT_VIEWPORT, caption: fr.caption, file: rel(file), rootSel: `[data-frame="${CSS_escape(fr.id)}"]`, theme });
         }
@@ -419,17 +426,6 @@ export function estimateTokens(calls) {
   return { calls: calls.length, per_call_base: base, input_tokens: total, from_history: hist.length >= 10 };
 }
 
-function settledIds(dir) {
-  const out = new Map();
-  const cd = join(dir, 'craft');
-  if (!existsSync(cd)) return out;
-  for (const f of readdirSync(cd).filter((x) => /^fixed-r\d+\.json$/.test(x))) {
-    let j; try { j = readJson(join(cd, f)); } catch { continue; }
-    for (const it of j.items ?? []) if (['false_alarm', 'level_up'].includes(it.action)) for (const id of it.finding_ids ?? []) out.set(id, it.action);
-  }
-  return out;
-}
-
 function earlierFixes(dir) {
   const cd = join(dir, 'craft');
   if (!existsSync(cd)) return [];
@@ -438,21 +434,28 @@ function earlierFixes(dir) {
   });
 }
 
-export async function checkDirection(dir, { round = 0, dark = false, profiles = false, prev, jev = getDecisionsConfig().enabled, shadow = true, runId = `craft-${new Date().toISOString().slice(0, 16)}`, tokenCap = J.token_cap_per_run, spent = { input: 0 } } = {}) {
+export async function checkDirection(dir, { round = 0, dark = false, profiles = false, screens = null, prev, jev = getDecisionsConfig().enabled, shadow = true, runId = `craft-${new Date().toISOString().slice(0, 16)}`, tokenCap = J.token_cap_per_run, spent = { input: 0 } } = {}) {
   dir = resolve(dir);
+  if (inLive(dir)) jev = false; // the paid checks never run inside a live round
+  const owner = ownerRules();
+  const only = screens?.length ? (existsSync(join(dir, 'states.json')) ? pickStates(readJson(join(dir, 'states.json')), screens) : pickFrames(dir, screens)) : null;
+  if (only?.unknown.length) throw Object.assign(new Error(`${rel(dir)} has no ${only.unknown.join(', ')}. It has: ${only.known.join(', ')}`), { code: 'UNKNOWN_SCREEN' });
   const fid = fidelityOf(dir);
   const exemptions = craftExemptionsFor(dir);
   const { rules, inScope, shadow: shadowSet, actFactor } = scopes(fid, exemptions);
   if (prev === undefined) { const pp = join(dir, 'craft', `check-r${round - 1}.json`); prev = round > 0 && existsSync(pp) ? readJson(pp) : null; }
-  const useShadow = shadow && round === 0;
+  const useShadow = shadow && round === 0 && !only;
   const checks = new Set([...inScope, ...(useShadow ? shadowSet : [])]);
   const cropDir = jev ? join(dir, 'craft', 'crops') : null;
   const keepPages = Boolean(jev && checks.has('far_from_subject'));
-  const { meta, frames, browser, server } = await collectDirection(dir, { cropDir, dark, profiles, keepPages });
+  const { meta, frames, browser, server } = await collectDirection(dir, { cropDir, dark, profiles, keepPages, only, rules: owner.checked });
   const findings = [];
   const usage = { calls: 0, input_tokens: 0, output_tokens: 0, reused: 0 };
   try {
-    for (const fr of frames) findings.push(...scriptFindings(fr, fr.data, checks, { actFactor }));
+    for (const fr of frames) findings.push(...scriptFindings(fr, fr.data, checks, { actFactor, rules: owner.checked }));
+    const badRules = new Map(frames.flatMap((fr) => fr.data.rule_errors ?? []).map((e) => [e.rule, e.why]));
+    for (const w of [...owner.warnings, ...[...badRules].map(([id, why]) => `${id}: ${why}`)]) console.warn(`  warning: ${w}`);
+    const look = [...owner.look, ...owner.checked.filter((r) => badRules.has(r.id)).map(({ id, text }) => ({ id, text }))];
 
     const prevByKey = new Map();
     if (prev) for (const el of prev.elements ?? []) if (el.key) prevByKey.set(`${el.frame}|${el.key}`, el);
@@ -540,7 +543,7 @@ export async function checkDirection(dir, { round = 0, dark = false, profiles = 
     }
 
     const result = {
-      dir: rel(dir), round, fidelity: fid, exemptions, checked_at: new Date().toISOString(),
+      dir: rel(dir), round, ...(only ? { screens: [...only.ids] } : {}), fidelity: fid, exemptions, checked_at: new Date().toISOString(),
       thresholds: T, checks_in_scope: [...inScope], checks_shadow: useShadow ? [...shadowSet] : [],
       frames: frames.map((f) => ({ id: f.id, file: f.file, caption: f.caption, theme: f.theme, main: f.main, elements: f.data.elements.length, containers: f.data.containers.length })),
       usage, findings,
@@ -548,20 +551,21 @@ export async function checkDirection(dir, { round = 0, dark = false, profiles = 
       meta: { name: meta.name, screens: meta.screens ?? {} },
     };
     const settled = settledIds(dir);
-    for (const f of findings) if (settled.has(f.id)) f.settled = settled.get(f.id);
-    const outFile = join(dir, 'craft', `check-r${round}.json`);
+    for (const f of findings) if (settled.has(f.id) && f.check !== 'owner_rule') f.settled = settled.get(f.id);
+    const outFile = join(dir, 'craft', only ? 'check-screens.json' : `check-r${round}.json`);
     writeJson(outFile, result);
 
     const toFix = findings.filter((x) => x.scope === 'in' && x.status === 'act' && !x.settled);
     writeJson(join(dir, 'craft-check.json'), {
       _what: 'Craft check findings for prompts/craft-fix.md. Orchestrator and fixer only: the board, reviewers and owner never see this file.',
-      round, max_rounds: MAX_ROUNDS, fidelity: fid, exemptions, checked_at: result.checked_at,
+      round, max_rounds: MAX_ROUNDS, ...(only ? { screens: [...only.ids] } : {}), fidelity: fid, exemptions, checked_at: result.checked_at,
       to_fix: round < MAX_ROUNDS ? toFix : [],
       left_after_last_round: round >= MAX_ROUNDS ? toFix : [],
       maybe: findings.filter((x) => x.scope === 'in' && x.status === 'maybe' && !x.settled),
       settled: [...settled].map(([id, action]) => ({ id, action })),
       rules: Object.fromEntries(Object.entries(rules).filter(([, r]) => r.on !== false).map(([k, r]) => [k, r.rule])),
       rules_off: Object.entries(rules).filter(([, r]) => r.on === false).map(([k]) => k),
+      rules_to_look_at: look,
       earlier: earlierFixes(dir),
       full: rel(outFile),
     });
@@ -572,21 +576,20 @@ export async function checkDirection(dir, { round = 0, dark = false, profiles = 
   }
 }
 
-const SKIP_DIRS = new Set(['review', 'ds', 'rivals', 'final']);
 export function targetDirs(target) {
   for (const c of [resolve(target), join(LAB, target)]) if (existsSync(join(c, 'captures/manifest.json'))) return [c];
   for (const base of [join(LAB, 'stages', target), resolve(target), join(LAB, target)]) {
-    if (!existsSync(base) || !statSync(base).isDirectory()) continue;
+    if (inLive(base) || !existsSync(base) || !statSync(base).isDirectory()) continue;
     const dirs = [];
     for (const d of readdirSync(base).sort()) {
-      if (SKIP_DIRS.has(d)) continue;
+      if (NOT_DIRECTIONS.has(d)) continue;
       const p = join(base, d);
       if (!statSync(p).isDirectory()) continue;
       if (existsSync(join(p, 'captures/manifest.json'))) {
         dirs.push(p);
       } else {
         for (const child of readdirSync(p).sort()) {
-          if (SKIP_DIRS.has(child)) continue;
+          if (NOT_DIRECTIONS.has(child)) continue;
           const cp = join(p, child);
           if (statSync(cp).isDirectory() && existsSync(join(cp, 'captures/manifest.json'))) dirs.push(cp);
         }
@@ -611,11 +614,12 @@ if (isMain) {
   const noShadow = has('--no-shadow');
   const dark = has('--dark');
   const profiles = has('--profiles');
+  const screens = flag('--screens')?.split(',').map((s) => s.trim()).filter(Boolean) ?? null;
   if (has('--mock')) process.env.DESIGN_LAB_DECIDE_MOCK = '1';
   const [cmd, target] = argv;
   const dirs = target ? targetDirs(target) : [];
   if (!['check', 'estimate'].includes(cmd) || !dirs.length) {
-    console.error('usage: craft.mjs check|estimate <stage|dir> [--round N] [--dark] [--profiles] [--no-jev] [--jev] [--no-shadow] [--mock]');
+    console.error('usage: craft.mjs check|estimate <stage|dir> [--screens id,id] [--round N] [--dark] [--profiles] [--no-jev] [--jev] [--no-shadow] [--mock]');
     process.exit(2);
   }
   const jev = noJev ? false : forceJev || getDecisionsConfig().enabled;
@@ -644,16 +648,17 @@ if (isMain) {
     const toFix = [];
     for (const d of dirs) {
       try {
-        const res = await checkDirection(d, { round, dark, profiles, jev, shadow: !noShadow && round === 0, spent });
+        const res = await checkDirection(d, { round, dark, profiles, screens, jev, shadow: !noShadow && round === 0, spent });
         const n = readJson(join(d, 'craft-check.json')).to_fix.length;
         if (n) toFix.push(basename(d));
         console.log(`${rel(d)} r${round}: ${n} to fix, ${res.findings.filter((f) => f.status === 'maybe' && f.scope === 'in').length} maybe, ${res.findings.filter((f) => f.scope === 'shadow').length} shadow; jev ${res.usage.calls} calls, ${res.usage.input_tokens} tokens`);
       } catch (err) {
         if (err.code === 'OVER_CAP') { console.error(err.message); process.exit(3); }
+        if (err.code === 'UNKNOWN_SCREEN') { console.error(err.message); process.exit(2); }
         throw err;
       }
     }
-    console.log(toFix.length && round < MAX_ROUNDS
+    if (!screens) console.log(toFix.length && round < MAX_ROUNDS
       ? `next: node tools/jobs.mjs craft-fix ${target} --round ${round + 1} (${toFix.join(', ')}), re-capture, then craft.mjs check ${target} --round ${round + 1}`
       : `done: nothing left for the craft fixer${round >= MAX_ROUNDS ? ` (round ${MAX_ROUNDS} is the last)` : ''}.`);
   }

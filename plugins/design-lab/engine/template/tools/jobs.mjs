@@ -1,34 +1,44 @@
-// Turn one v2 loop step into run files: Claude tasks for workflows/claude-batch.js (at most 10 per
+// Turn one step of the loop into run files: Claude tasks for workflows/claude-batch.js (at most 10 per
 // file) and CLI family jobs for tools/family-batch.mjs.
 //
+// The loop:
 //   node tools/jobs.mjs probes [--count 4]
 //   node tools/jobs.mjs scout [--mode paradigm|deep] [--areas a,b] [--collection <id>]
+//   node tools/jobs.mjs ideas [--count 36] [--only w1,w2]          many written ideas, a few per writer
+//   node tools/jobs.mjs pick-different [--count 4]                 one judge groups them and chooses the most different
+//   node tools/jobs.mjs draw-ideas [--only id,id]                  each chosen idea, drawn by an agent that sees no other
+//   node tools/jobs.mjs next-four gate-1 [--force]                 four more, from what the owner said
+//   node tools/jobs.mjs build-sculpt gate-1 [--only id,id]
+//   node tools/jobs.mjs riffs <gateId> <optionSetId>               one job per version of a doubt (after live.mjs options)
+//   node tools/jobs.mjs subtract sculpt gate-live [--only id,id]
+//   node tools/jobs.mjs build-harden gate-live [--from sculpt] [--only id]
+//   node tools/jobs.mjs one-check harden [--only id]
+//   node tools/jobs.mjs fix-defects harden [--severities high,med] [--only id]
+//   node tools/jobs.mjs bugs harden [--only id]                    no agents: writes bugs.json, what can wait
+//   node tools/jobs.mjs handoff <id> [--from harden]
+//   node tools/jobs.mjs craft-fix <stage|dir> [--round N] [--only id,id]
+//   node tools/jobs.mjs verify stages/runs/<name>.claude-<n>.json
+//
+// Extras (runbook/extras.md):
 //   node tools/jobs.mjs generate-F0
 //   node tools/jobs.mjs audit <stage> <reviewDir>
 //   node tools/jobs.mjs critic <reviewDir> [--critics a,b]
 //   node tools/jobs.mjs synthesize <reviewDir> [--keep N]
-//   node tools/jobs.mjs build-sculpt <gateId> [--only id,id]
 //   node tools/jobs.mjs variations <stage> <gateId> [--only id,id] [--count 3] [--force]
-//   node tools/jobs.mjs subtract <stage> <gateId> [--only id,id]
-//   node tools/jobs.mjs build-harden <gateId> [--from sculpt] [--only id]
 //   node tools/jobs.mjs walks <stage> [--by-persona|--per-scenario] [--scenarios 1,2|all] [--viewports desktop,phone] [--force]
 //   node tools/jobs.mjs interrogate <stage>
 //   node tools/jobs.mjs reproduce <stage>
-//   node tools/jobs.mjs fix-defects <stage> [--severities high,med]
 //   node tools/jobs.mjs reality-check <id> [--from harden]
 //   node tools/jobs.mjs visual-directions <id> [--from harden] [--count 3]
 //   node tools/jobs.mjs port <id> [--from harden] [--visual <gateId>]
 //   node tools/jobs.mjs polish-parallel <id> [--takes 3] [--rivals]
-//   node tools/jobs.mjs craft-fix <stage> [--round N] [--only id,id]
-//   node tools/jobs.mjs handoff <id> --from <stage>
-//   node tools/jobs.mjs verify stages/runs/<name>.claude-<n>.json
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  AGENT_PREFIX, CONFIG, FAMILIES, LAB, TRACK,
-  activeCritics, activeLenses, ensureDir, familyOr, heroScenarios,
-  nthFamily, nthOther, readJson, roleFor, scenarios, scenariosByPerson, writeJson,
+  AGENT_PREFIX, CHOSEN, CONFIG, EXTRAS, FAMILIES, LAB, POOL, TRACK, VIEWPORTS,
+  activeCritics, activeLenses, alike, allLenses, chosenConcepts, conceptId, concepts, ensureDir, familyOr, heroScenarios,
+  lensOf, nthFamily, nthOther, parseLooseJson, readJson, rel, roleFor, scenarios, scenariosByPerson, writeJson,
 } from './lib.mjs';
 
 const argv = process.argv.slice(2);
@@ -71,6 +81,8 @@ const pick = (dflt) => familyOr(familyFlag ?? dflt);
 
 const claude = [];
 const cli = [];
+const after = []; // what to run once these jobs are done, when the runbook can't know the ids
+const OURS = new Set(['builder.json', 'idea.json']); // written here, before an agent starts: no proof of work
 let name = task;
 
 if (task === 'verify') {
@@ -81,9 +93,9 @@ if (task === 'verify') {
   const fresh = (p, depth = 0) => {
     if (!existsSync(p)) return false;
     const st = statSync(p);
-    if (st.isFile()) return basename(p) !== 'builder.json' && st.size > 0 && st.mtimeMs >= since;
+    if (st.isFile()) return !OURS.has(basename(p)) && st.size > 0 && st.mtimeMs >= since;
     if (depth > 3) return false;
-    return readdirSync(p).some((f) => !f.startsWith('.') && f !== 'builder.json' && fresh(join(p, f), depth + 1));
+    return readdirSync(p).some((f) => !f.startsWith('.') && !OURS.has(f) && fresh(join(p, f), depth + 1));
   };
   const missing = run.tasks.filter((t) => t.expect && !fresh(t.expect));
   const unchecked = run.tasks.filter((t) => !t.expect).length;
@@ -121,6 +133,23 @@ function gateRecord(gateId) {
   return readJson(p);
 }
 const kept = (g) => [...(g.kept ?? []), ...(g.nudged ?? [])].map((d) => d.id);
+const liveOf = (gateId) => { const p = L(`stages/live/${gateId}/live.json`); return existsSync(p) ? readJson(p) : null; };
+// What goes on from a gate: what the record keeps. The live rounds may never be recorded, or be recorded with
+// no word on the prototype itself: then it is the one they are about.
+function goesOn(gateId) {
+  const live = liveOf(gateId);
+  const recorded = existsSync(L(`stages/gates/${gateId}.json`));
+  const ids = recorded || !live || live.mode === 'ideas' ? kept(gateRecord(gateId)) : [];
+  if (ids.length) return ids;
+  if (live && live.mode !== 'ideas') return live.targets.map((t) => t.id);
+  throw new Error(`${gateId} is recorded, but nothing in it is picked. Look at stages/gates/${gateId}.json, and record it again.`);
+}
+const harden3 = (dir) => { try { return !!readJson(join(dir, 'builder.json')).gate; } catch { return false; } };
+const orNone = (path) => (existsSync(L(path)) ? L(path) : 'none');
+const RULES_FILE = orNone('stages/rules.json');
+const recordFile = (gateId) => orNone(`stages/live/${gateId}/record.md`);
+const gateFile = (gateId) => orNone(`stages/gates/${gateId}.json`);
+// Parts kept from other concepts: gate.mjs record writes them, the orchestrator adds what it misses.
 const grafts = (gateId) => { const p = L(`stages/gates/${gateId}.grafts.json`); return existsSync(p) ? readJson(p) : {}; };
 const axesFile = (gateId) => { const p = L(`stages/gates/${gateId}.axes.json`); return existsSync(p) ? p : 'none'; };
 const keyImages = (dir, max = 24) => {
@@ -137,9 +166,127 @@ const prototypes = (stage) => {
   if (!existsSync(base)) return [];
   return readdirSync(base).filter((d) => existsSync(join(base, d, 'app/index.html'))).sort();
 };
+// The one check's answer, or null when it hasn't run. An answer that can't be read must not pass for a clean one.
+const oneCheck = (dir) => {
+  const p = join(dir, 'one-check.json');
+  if (!existsSync(p)) return null;
+  let doc;
+  try { doc = parseLooseJson(readFileSync(p, 'utf8')); } catch (e) { throw new Error(`${rel(p)} is not JSON (${e.message}). Run the check again.`); }
+  return { ...doc, would_change_mind: doc.would_change_mind ?? [], can_wait: doc.can_wait ?? [] };
+};
 const onlySet = only ? new Set(only.split(',').map((s) => s.trim()).filter(Boolean)) : null;
 const fileUrl = (dir) => pathToFileURL(join(dir, 'app/index.html')).href;
 const safeSlug = (s) => String(s ?? '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'x';
+
+// One concept, drawn by an agent that is handed its own idea and nothing of the others. idea.json also tells
+// the tools where a concept came from (its set, its role, the craft rules its lens is let off).
+function drawJob({ id, set, role, idea = null, from = null, family: wanted, brief = null }) {
+  const out = ensureDir(L(`stages/F0/${id}`));
+  const family = pick(wanted);
+  const own = idea ? (({ by, ...rest }) => rest)(idea) : {};
+  const exempt = idea ? lensOf(idea)?.craft_exemptions ?? [] : [...new Set((from ?? []).flatMap((x) => concepts().find((c) => c.id === x)?.idea?.craft_exemptions ?? []))];
+  writeJson(join(out, 'idea.json'), { ...own, set, role, ...(from ? { from } : {}), craft_exemptions: exempt });
+  push({
+    family, label: `draw ${id}`, promptFile: 'draw-idea.md', effort: 'high',
+    values: {
+      DIRECTION_ID: id, IDEA_FILE: idea ? join(out, 'idea.json') : 'none', SET: String(set), ROLE: role, BRIEF: brief ?? 'none',
+      RULES_FILE, CRAFT_EXEMPTIONS: JSON.stringify(exempt), FAMILY: family, OUT_DIR: out,
+    },
+    mode: 'work', dir: out, out: join(out, '.cli-final.md'), expect: join(out, 'meta.json'),
+  });
+}
+
+// What the owner made of each concept, read from the live record, the notes not in it yet, and the pick.
+const LIKES = /\b(love|like|great|good|keep|nice|yes|prefer|favou?rite|works well|best|perfect)\b/i;
+const NOT = /\b(don'?t|do not|not|never|no longer|isn'?t|doesn'?t|less|hate|dislike|worst|drop|scrap|lose)\b/i;
+function reactions(gateId, drawn) {
+  const live = liveOf(gateId) ?? {};
+  const fbPath = L(`stages/gates/${gateId}.feedback.json`);
+  const fb = existsSync(fbPath) ? readJson(fbPath) : {};
+  const gate = existsSync(L(`board/gates/${gateId}/gate.json`)) ? readJson(L(`board/gates/${gateId}/gate.json`)) : {};
+  const notes = new Map((fb.notes ?? []).map((n) => [n.id, n]));
+  const partOf = (a) => {
+    const p = a?.part ? gate.items?.find((i) => i.id === a.direction)?.parts?.find((x) => x.id === a.part) : null;
+    return p?.name ?? a?.part ?? a?.element?.label ?? null;
+  };
+  const say = (note, e) => {
+    const a = note?.about ?? {};
+    return {
+      on: e?.target ?? a.direction ?? null, said: e?.said ?? (note?.text ?? '').trim(), ...(e?.heard ? { heard: e.heard } : {}),
+      ...(e?.intent ? { intent: e.intent } : {}), ...(note?.kind && note.kind !== 'note' ? { kind: note.kind } : {}),
+      ...(partOf(a) ? { part: partOf(a) } : {}), ...(e?.screens?.length ? { screens: e.screens } : a.frame ? { screens: [a.frame] } : {}), ...(note?.crop ? { crop: note.crop } : {}),
+    };
+  };
+  const entries = (live.entries ?? []).filter((e) => e.source === 'owner' && e.status !== 'undone' && !['question', 'stop_asking', 'undo'].includes(e.intent));
+  const read = new Set((live.entries ?? []).flatMap((e) => e.notes ?? []));
+  const all = [
+    ...entries.map((e) => say(notes.get(e.notes?.[0]), e)),
+    ...[...notes.values()].filter((n) => !read.has(n.id) && !n.about?.question && ((n.text ?? '').trim() || (n.kind && n.kind !== 'note'))).map((n) => say(n, null)),
+  ];
+  const worth = (r) => {
+    if (r.intent === 'keep' || r.intent === 'approve' || r.kind === 'keep') return 3;
+    if (r.kind === 'variations') return 2;
+    if (r.kind === 'remove') return -2;
+    if (LIKES.test(r.said) && !NOT.test(r.said)) return 2;
+    if (NOT.test(r.said) && /\b(hate|dislike|worst|scrap|drop)\b/i.test(r.said)) return -2;
+    return 0.5; // they took the trouble to say what to change
+  };
+  for (const r of all) r.worth = worth(r);
+  const picked = (fb.picks ?? []).find((p) => p.pair === 'direction')?.pick ?? null;
+  const by = new Map(drawn.map((c) => {
+    const mine = all.filter((r) => r.on === c.id);
+    return [c.id, { mine, score: mine.reduce((n, r) => n + r.worth, 0) + (picked === c.id ? 5 : 0), liked: mine.filter((r) => r.worth >= 2) }];
+  }));
+  return { by, picked, everywhere: all.filter((r) => !r.on), keep: (live.dont_undo ?? []).map((d) => d.text) };
+}
+
+// The next four: two build on what the owner liked, one combines the parts they liked, and one ignores all of it.
+function planNext(gateId, drawn) {
+  const { by, picked, everywhere, keep } = reactions(gateId, drawn);
+  const nameOf = (c) => c.meta?.name ?? c.idea?.name ?? c.id;
+  const slugOf = (c) => c.id.replace(/^f0-\d+-/, '');
+  const plain = (list) => list.map(({ worth, on, ...r }) => r);
+  const ranked = drawn.map((c, i) => ({ c, i, ...by.get(c.id) })).sort((a, b) => b.score - a.score || a.i - b.i);
+  const liked = ranked.filter((r) => r.liked.length || r.c.id === picked);
+  const exists = drawn.map((c) => ({ name: nameOf(c), what: c.meta?.one_liner ?? c.idea?.mental_model ?? null }));
+  // With little to go on, the least disliked stand in; with one favourite, it is taken in two directions.
+  const bases = liked.length ? [liked[0], liked[1] ?? liked[0]] : [ranked[0], ranked[1] ?? ranked[0]];
+  const twice = bases[0] === bases[1];
+  const signal = liked.length ? 'clear' : 'thin';
+  const jobs = bases.map((b, i) => ({
+    role: 'builds_on', slug: `more-${slugOf(b.c)}${twice && i ? '-2' : ''}`, from: [b.c.id],
+    brief: {
+      signal, base: { id: b.c.id, name: nameOf(b.c), dir: rel(b.c.dir) },
+      angle: twice && i ? 'Keep what they liked, and find another way around everything they did not.' : 'Take what they liked as far as it will go.',
+      reactions: plain(b.mine), everywhere: plain(everywhere), dont_undo: keep, exists,
+    },
+  }));
+  const parts = [...liked].sort((a, b) => b.liked.filter((r) => r.part || r.screens).length - a.liked.filter((r) => r.part || r.screens).length);
+  const mix = [...parts, ...ranked.filter((r) => !parts.includes(r))].slice(0, Math.max(2, Math.min(3, parts.length)));
+  jobs.push({
+    role: 'combines', slug: 'combined', from: mix.map((r) => r.c.id),
+    brief: { signal: parts.length > 1 ? 'clear' : 'thin', combine: mix.map((r) => ({ id: r.c.id, name: nameOf(r.c), dir: rel(r.c.dir), liked: plain(r.liked) })), everywhere: plain(everywhere), dont_undo: keep, exists },
+  });
+  // The one that ignores: an idea nobody drew, from a group nothing drawn came from, as unlike the rest as the pool has.
+  const pool = existsSync(POOL) ? readJson(POOL).ideas ?? [] : [];
+  let groups = [];
+  try { groups = parseLooseJson(readFileSync(CHOSEN, 'utf8')).groups ?? []; } catch { /* a lab from before the pool */ }
+  const used = new Set([...drawn.map((c) => c.idea?.id), ...chosenConcepts().map((c) => c.idea)].filter(Boolean));
+  const seen = new Set(groups.filter((g) => g.ideas?.some((id) => used.has(id))).flatMap((g) => g.ideas));
+  const thoughts = [...pool.filter((i) => used.has(i.id)).map((i) => i.mental_model), ...exists.map((x) => x.what)].filter(Boolean);
+  const nearest = (i) => Math.max(0, ...thoughts.map((t) => alike(i.mental_model, t)));
+  const free = pool.filter((i) => !used.has(i.id));
+  const fresh = free.filter((i) => !seen.has(i.id));
+  let idea = [...(fresh.length ? fresh : free)].sort((a, b) => nearest(a) - nearest(b))[0] ?? null;
+  if (!idea) {
+    // No pool (every idea was drawn from a lens): a lens nothing was drawn from.
+    const lens = allLenses().find((l) => !drawn.some((c) => c.id === l.id || c.idea?.lens === l.id)) ?? allLenses()[0];
+    idea = { id: null, name: lens.name, thesis: lens.force, mental_model: lens.stance, first_screen: null, gives_up: null, lens: lens.id };
+  }
+  const slug = String(idea.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').split('-').filter(Boolean).slice(0, 4).join('-') || 'different';
+  jobs.push({ role: 'ignores', slug, idea, brief: { exists } });
+  return jobs;
+}
 
 if (task === 'probes') {
   const count = Math.max(2, Number(countFlag ?? CONFIG.stages?.probes?.count ?? 4));
@@ -174,6 +321,82 @@ if (task === 'probes') {
       expect: join(outDir, 'INDEX.md'),
     });
   }
+} else if (task === 'ideas') {
+  const lenses = allLenses().filter((l) => !l.off);
+  if (!lenses.length) throw new Error('lenses.json has no lenses. Copy it from the engine library.');
+  const writers = Math.min(TRACK.writers, lenses.length);
+  const total = Math.max(writers, Number(countFlag ?? CONFIG.stages?.F0?.ideas ?? TRACK.ideas));
+  ensureDir(L('stages/ideas'));
+  for (let i = 0; i < writers; i++) {
+    const id = `w${i + 1}`;
+    if (onlySet && !onlySet.has(id)) continue;
+    // Dealt out like cards: lenses of one kind sit together in the file, so every writer gets a mix.
+    const bundle = lenses.filter((_, n) => n % writers === i).map(({ id, name, stance, force }) => ({ id, name, stance, force }));
+    const out = L(`stages/ideas/${id}.json`);
+    rmSync(`${out}.done`, { force: true });
+    push({
+      family: pick(nthFamily(i)), label: `ideas ${id}`, promptFile: 'ideas.md', effort: 'high',
+      values: { WRITER: id, LENSES: JSON.stringify(bundle), COUNT: String(Math.ceil((total - i) / writers)), OUT_FILE: out },
+      dir: L('stages/ideas'), out, images: [],
+    });
+  }
+  after.push('node tools/ideas.mjs collect');
+} else if (task === 'pick-different') {
+  if (!existsSync(POOL)) throw new Error('no stages/ideas/pool.json. Run node tools/ideas.mjs collect first.');
+  const count = Number(countFlag ?? CONFIG.stages?.F0?.first ?? TRACK.first);
+  rmSync(`${CHOSEN}.done`, { force: true });
+  push({
+    family: pick('claude'), label: 'pick the most different ideas', promptFile: 'pick-different.md', effort: 'high',
+    values: { POOL, COUNT: String(count), OUT_FILE: CHOSEN }, dir: dirname(CHOSEN), out: CHOSEN, images: [],
+  });
+  after.push(`node tools/ideas.mjs chosen${countFlag ? ` --count ${count}` : ''}`);
+} else if (task === 'draw-ideas') {
+  const chosen = chosenConcepts();
+  if (!chosen.length || !existsSync(POOL)) throw new Error('nothing is chosen yet. Run node tools/jobs.mjs pick-different, then node tools/ideas.mjs chosen.');
+  const pool = new Map(readJson(POOL).ideas.map((i) => [i.id, i]));
+  chosen.forEach((c, i) => {
+    if (onlySet && !onlySet.has(c.id)) return;
+    if (!pool.has(c.idea)) throw new Error(`${c.idea} is not in the pool. Run node tools/ideas.mjs chosen: it lists what is wrong.`);
+    drawJob({ id: c.id, set: 1, role: 'first', idea: { ...pool.get(c.idea), name: c.name }, family: nthFamily(i) });
+  });
+} else if (task === 'next-four') {
+  if (!a1) throw new Error('usage: jobs.mjs next-four <gateId> [--force]');
+  name = `next-four-${a1}`;
+  const drawn = concepts().filter((c) => c.drawn || c.meta);
+  if (!drawn.length) throw new Error('no concepts are drawn yet. Run node tools/jobs.mjs draw-ideas first.');
+  const second = drawn.filter((c) => c.idea?.set === 2);
+  if (second.length && !forceFlag) throw new Error(`the next four are already drawn (${second.map((c) => c.id).join(', ')}). Pass --force for four more.`);
+  // Left from a run that never drew anything: these four take their numbers.
+  for (const c of concepts()) if (c.idea?.set === 2 && !c.drawn && !c.meta) rmSync(c.dir, { recursive: true });
+  const plan = planNext(a1, drawn);
+  let n = Math.max(...drawn.map((c) => Number(c.id.match(/^f0-(\d+)/)?.[1] ?? 0)));
+  const ids = plan.map((job, i) => {
+    const id = conceptId(++n, job.slug);
+    const brief = L(`stages/live/${a1}/briefs/next-${id}.json`);
+    writeJson(brief, { id, role: job.role, set: 2, ...job.brief });
+    drawJob({ id, set: 2, role: job.role, idea: job.idea, from: job.from, family: nthFamily(i), brief });
+    return id;
+  });
+  const all = ids.join(',');
+  console.log(`Next four: ${ids.join(' ')}`);
+  after.push(`node tools/pipeline.mjs post-build F0 --only ${all}`, `node tools/gate.mjs add ${a1} --only ${all} --set 2`, `node tools/live.mjs start ${a1} --mode ideas --dir stages/F0`);
+} else if (task === 'riffs') {
+  if (!a1 || !a2) throw new Error('usage: jobs.mjs riffs <gateId> <optionSetId>');
+  const brief = L(`stages/live/${a1}/briefs/${a2}.json`);
+  if (!existsSync(brief)) throw new Error(`no brief at ${rel(brief)}. Run node tools/live.mjs options ${a1} <entry> first.`);
+  name = `riffs-${a1}-${a2}`;
+  (readJson(brief).options ?? []).forEach((o, i) => {
+    if (onlySet && !onlySet.has(o.key)) return;
+    const out = ensureDir(resolve(LAB, o.dir));
+    const family = pick(nthFamily(i));
+    writeJson(join(out, 'builder.json'), { stage: 'live', family });
+    push({
+      family, label: `version ${o.key} of ${a2}`, promptFile: 'live-riff.md', effort: 'high',
+      values: { GATE_ID: a1, BRIEF: brief, KEY: o.key, FAMILY: family, OUT_DIR: out },
+      mode: 'work', dir: out, out: join(out, '.cli-final.md'), expect: join(out, 'option.json'),
+    });
+  });
+  after.push(`node tools/live.mjs options-ready ${a1} ${a2}`);
 } else if (task === 'generate-F0') {
   activeLenses().forEach((lens, i) => {
     const out = ensureDir(L(`stages/F0/${lens.id}`));
@@ -232,8 +455,8 @@ if (task === 'probes') {
   name = 'build-sculpt';
   const g = grafts(gateId);
   const axes = axesFile(gateId);
-  const ids = kept(gateRecord(gateId)).filter((id) => !onlySet || onlySet.has(id));
-  // Multi-family building unlocked! Non-Claude families build app/ + states.json; orchestrator captures via pipeline.mjs.
+  const ids = goesOn(gateId).filter((id) => !onlySet || onlySet.has(id));
+  // Any family can build: one without a browser writes app/ and states.json, and pipeline.mjs captures it afterwards.
   ids.forEach((id, i) => {
     const out = ensureDir(L(`stages/sculpt/${id}`));
     const family = pick(nthFamily(i));
@@ -243,7 +466,7 @@ if (task === 'probes') {
       values: {
         DIRECTION_ID: id, FAMILY: family, IN_DIR: L(`stages/F0/${id}`),
         GATE_FILE: L(`stages/gates/${gateId}.json`), GRAFTS: JSON.stringify(g[id] ?? []),
-        AXES_FILE: axes, OUT_DIR: out,
+        AXES_FILE: axes, RULES_FILE, RECORD_FILE: recordFile(gateId), OUT_DIR: out,
       },
       mode: 'work', dir: out, out: join(out, '.cli-final.md'), expect: join(out, 'meta.json'),
     });
@@ -300,29 +523,38 @@ if (task === 'probes') {
   const [stage, gateId] = [a1, a2];
   if (!stage || !gateId) throw new Error('usage: jobs.mjs subtract <stage> <gateId> [--only id,id]');
   name = `subtract-${stage}`;
-  for (const id of kept(gateRecord(gateId)).filter((x) => !onlySet || onlySet.has(x))) {
+  for (const id of goesOn(gateId).filter((x) => !onlySet || onlySet.has(x))) {
     const dir = L(`stages/${stage}/${id}`);
-    push({ family: pick('claude'), label: `subtract ${id}`, promptFile: 'subtract.md', effort: 'medium', values: { DIRECTION_ID: id, DIR: dir, GATE_FILE: L(`stages/gates/${gateId}.json`) }, mode: 'work', dir, out: join(dir, '.cli-subtract.md'), expect: join(dir, 'cuts.md') });
+    push({ family: pick('claude'), label: `subtract ${id}`, promptFile: 'subtract.md', effort: 'medium', values: { DIRECTION_ID: id, DIR: dir, GATE_FILE: gateFile(gateId), RULES_FILE, RECORD_FILE: recordFile(gateId) }, mode: 'work', dir, out: join(dir, '.cli-subtract.md'), expect: join(dir, 'cuts.md') });
   }
 } else if (task === 'build-harden') {
   const gateId = a1;
   if (!gateId) throw new Error('usage: jobs.mjs build-harden <gateId> [--from sculpt] [--only id]');
   const fromStage = fromFlag ?? 'sculpt';
   const g = grafts(gateId);
-  const ids = kept(gateRecord(gateId)).filter((x) => !onlySet || onlySet.has(x));
+  const ids = goesOn(gateId).filter((x) => !onlySet || onlySet.has(x));
   name = 'build-harden';
   const allPrev = existsSync(L(`stages/${fromStage}`)) ? readdirSync(L(`stages/${fromStage}`)).filter((d) => existsSync(L(`stages/${fromStage}/${d}/meta.json`))) : [];
   for (const id of ids) {
-    const out = ensureDir(L(`stages/harden/${id}`));
+    // A lab from version 2 may have hardened this one before its live rounds: that build is no longer the design.
+    const was = L(`stages/harden/${id}`);
+    if (liveOf(gateId) && existsSync(join(was, 'app/index.html')) && !harden3(was)) {
+      const aside = L(`stages/before-live/harden/${id}`);
+      rmSync(aside, { recursive: true, force: true });
+      ensureDir(dirname(aside));
+      renameSync(was, aside);
+      console.log(`${id}: the full prototype from before the live rounds is now in ${rel(aside)}.`);
+    }
+    const out = ensureDir(was);
     const family = pick('claude');
-    writeJson(join(out, 'builder.json'), { stage: 'harden', family, base: id });
+    writeJson(join(out, 'builder.json'), { stage: 'harden', family, base: id, gate: gateId });
     const others = allPrev.filter((x) => x !== id).map((x) => L(`stages/${fromStage}/${x}`)).join(',');
     push({
       family, label: `harden ${id}`, promptFile: 'build-harden.md', effort: 'high',
       values: {
         DIRECTION_ID: id, FAMILY: family, IN_DIR: L(`stages/${fromStage}/${id}`),
-        OTHER_DIRS: others || 'none', GATE_FILE: L(`stages/gates/${gateId}.json`),
-        GRAFTS: JSON.stringify(g[id] ?? []), OUT_DIR: out,
+        OTHER_DIRS: others || 'none', GATE_FILE: gateFile(gateId),
+        GRAFTS: JSON.stringify(g[id] ?? []), RULES_FILE, RECORD_FILE: recordFile(gateId), OUT_DIR: out,
       },
       mode: 'work', dir: out, out: join(out, '.cli-final.md'), expect: join(out, 'meta.json'),
     });
@@ -377,6 +609,20 @@ if (task === 'probes') {
       }
     }
   }
+} else if (task === 'one-check') {
+  const stage = a1;
+  if (!stage) throw new Error('usage: jobs.mjs one-check <stage> [--only id,id]');
+  name = `one-check-${stage}`;
+  const ids = prototypes(stage).filter((x) => !onlySet || onlySet.has(x));
+  if (!ids.length) throw new Error(`no prototype in stages/${stage}/ to check.`);
+  for (const id of ids) {
+    const dir = L(`stages/${stage}/${id}`);
+    if (!existsSync(join(dir, 'captures/manifest.json'))) console.warn(`${id}: not captured yet. Run node tools/pipeline.mjs post-build ${stage} --profiles first, or the check finds what that would have.`);
+    push({
+      family: 'claude', label: `one check ${id}`, promptFile: 'one-check.md', effort: 'high',
+      values: { DIRECTION_ID: id, URL: fileUrl(dir), DIR: dir, VIEWPORTS: Object.keys(VIEWPORTS).join(','), SESSION: `${id}-one-check`, OUT_FILE: join(dir, 'one-check.json') },
+    });
+  }
 } else if (task === 'interrogate') {
   const stage = a1;
   if (!stage) throw new Error('usage: jobs.mjs interrogate <stage> [--only id,id]');
@@ -405,13 +651,45 @@ if (task === 'probes') {
     const dir = L(`stages/${stage}/${id}`);
     const merged = join(dir, 'interrogate/merged.json');
     const walks = join(dir, 'walks/summary.json');
-    if (!existsSync(merged) && !existsSync(walks)) { console.warn(`${id}: no interrogate/merged.json or walks/summary.json, skipped.`); continue; }
+    const check = oneCheck(dir);
+    if (!check && !existsSync(merged) && !existsSync(walks)) { console.warn(`${id}: no one-check.json, interrogate/merged.json or walks/summary.json, skipped.`); continue; }
+    if (check && !check.would_change_mind.length && !existsSync(merged) && !existsSync(walks)) { console.log(`${id}: the check found nothing that would change the owner's mind. Nothing to fix.`); continue; }
     push({
       family: 'claude', label: `fix-defects ${id}`, promptFile: 'fix-defects.md', effort: 'high',
-      values: { DIRECTION_ID: id, DIR: dir, FINDINGS: existsSync(merged) ? merged : 'none', WALKS: existsSync(walks) ? walks : 'none', SEVERITIES: sev },
+      values: { DIRECTION_ID: id, DIR: dir, FINDINGS: existsSync(merged) ? merged : 'none', WALKS: existsSync(walks) ? walks : 'none', SEVERITIES: sev, ONE_CHECK: check ? join(dir, 'one-check.json') : 'none' },
       mode: 'work', dir, out: join(dir, '.cli-final.md'), expect: join(dir, 'defects-fixed.md'),
     });
   }
+} else if (task === 'bugs') {
+  // What can wait, in one list for the handoff: the check's own, and what the craft fixer left.
+  const stage = a1;
+  if (!stage) throw new Error('usage: jobs.mjs bugs <stage> [--only id,id]');
+  const RANK = { high: 0, med: 1, low: 2 };
+  const level = (v) => ({ high: 'high', critical: 'high', med: 'med', medium: 'med', low: 'low', minor: 'low' })[String(v ?? '').toLowerCase()] ?? 'med';
+  const ids = prototypes(stage).filter((x) => !onlySet || onlySet.has(x));
+  if (!ids.length) throw new Error(`no prototype in stages/${stage}/.`);
+  for (const id of ids) {
+    const dir = L(`stages/${stage}/${id}`);
+    const check = oneCheck(dir);
+    if (!check) console.warn(`${id}: the one check hasn't run, so this list only has what the tools found.`);
+    const unfixed = check && !existsSync(join(dir, 'defects-fixed.md')) ? check.would_change_mind : [];
+    if (unfixed.length) console.warn(`${id}: ${unfixed.length} thing(s) would change the owner's mind and are not fixed yet. Run node tools/jobs.mjs fix-defects ${stage} first; they are on the list as high until then.`);
+    const craftPath = join(dir, 'craft-check.json');
+    const craft = existsSync(craftPath) ? readJson(craftPath) : {};
+    const line = (v) => (typeof v === 'string' ? v : [v?.what, v?.why].filter(Boolean).join(': '));
+    const list = [
+      ...unfixed.map((b) => ({ screen: b.screen ?? null, what: line(b), severity: 'high', from: 'one_check' })),
+      ...(check?.can_wait ?? []).map((b) => ({ screen: b.screen ?? null, what: typeof b === 'string' ? b : b.what ?? '', severity: level(b.severity), from: 'one_check' })),
+      ...[...(craft.to_fix ?? []), ...(craft.left_after_last_round ?? [])].map((f) => ({
+        screen: f.frame ?? null, what: [f.detail ?? f.problem ?? f.check, f.text ? `"${String(f.text).slice(0, 80)}"` : null].filter(Boolean).join(' '), severity: level(f.severity ?? 'low'), from: 'craft',
+      })),
+    ];
+    const seen = new Set();
+    const bugs = list.filter((b) => b.what && !seen.has(`${b.screen}|${b.what}`) && seen.add(`${b.screen}|${b.what}`)).sort((a, b) => RANK[a.severity] - RANK[b.severity]);
+    writeJson(join(dir, 'bugs.json'), bugs);
+    console.log(`${id}: ${bugs.length} thing(s) that can wait, in ${rel(join(dir, 'bugs.json'))}.`);
+  }
+  process.exit(0);
 } else if (task === 'reality-check') {
   const id = a1;
   const from = fromFlag ?? 'harden';
@@ -462,14 +740,14 @@ if (task === 'probes') {
 } else if (task === 'polish-parallel') {
   const id = a1;
   if (!id) throw new Error('usage: jobs.mjs polish-parallel <id> [--takes 3] [--rivals]');
-  const count = Math.max(1, Number(takesFlag ?? CONFIG.stages?.F3?.polish_takes ?? TRACK.polish_takes ?? 3));
+  const count = Math.max(1, Number(takesFlag ?? (EXTRAS.polish_takes || CONFIG.stages?.F3?.polish_takes || TRACK.polish_takes)));
   const axes = CONFIG.stages?.F3?.take_axes ?? [
     'hierarchy and density (level 4)',
     'interaction and states (level 5)',
     'wording and visual surface (levels 6-7)',
   ];
   name = `polish-parallel-${id}`;
-  const rivalsDir = rivalsFlag && existsSync(L('stages/F3/rivals')) ? L('stages/F3/rivals') : 'none';
+  const rivalsDir = (rivalsFlag || EXTRAS.rivals) && existsSync(L('stages/F3/rivals')) ? L('stages/F3/rivals') : 'none';
   for (let i = 0; i < count; i++) {
     const takeId = `take-${i + 1}`;
     const out = ensureDir(L(`stages/F3/${id}/${takeId}`));
@@ -535,17 +813,18 @@ if (task === 'probes') {
   const id = a1;
   const isProtoDir = (p) => existsSync(p) && statSync(p).isDirectory()
     && (existsSync(join(p, 'meta.json')) || existsSync(join(p, 'app/index.html')) || existsSync(join(p, 'captures/manifest.json')));
+  const from = fromFlag ?? (id && isProtoDir(L(`stages/harden/${id}`)) ? 'harden' : null);
   const directCand = id ? resolve(LAB, id) : null;
   const directDir = directCand && isProtoDir(directCand) ? directCand : null;
-  if (!id || (!fromFlag && !directDir)) throw new Error('usage: jobs.mjs handoff <id> --from <stage>');
+  if (!id || (!from && !directDir)) throw new Error('usage: jobs.mjs handoff <id> --from <stage>');
 
   let inDir = directDir;
-  if (!inDir && fromFlag) {
-    const exact = L(`stages/${fromFlag}/${id}`);
+  if (!inDir && from) {
+    const exact = L(`stages/${from}/${id}`);
     if (isProtoDir(exact)) {
       inDir = exact;
     } else {
-      const parent = L(`stages/${fromFlag}`);
+      const parent = L(`stages/${from}`);
       if (existsSync(parent) && statSync(parent).isDirectory()) {
         const matchMeta = (root) => {
           for (const d of readdirSync(root).sort()) {
@@ -582,20 +861,24 @@ if (task === 'probes') {
     }
   }
   if (!inDir) {
-    throw new Error(`handoff: could not find direction "${id}"${fromFlag ? ` under stages/${fromFlag}` : ''}. Pass a valid take/direction id or folder path.`);
+    throw new Error(`handoff: could not find direction "${id}"${from ? ` under stages/${from}` : ''}. Pass a valid take/direction id or folder path.`);
   }
 
   const meta = existsSync(join(inDir, 'meta.json')) ? readJson(join(inDir, 'meta.json')) : {};
   const f3Rel = relative(L('stages/F3'), inDir).split('\\').join('/');
   const f3Winner = !f3Rel.startsWith('..') && f3Rel.includes('/') ? f3Rel.split('/')[0] : null;
-  const directionId = meta.direction ?? (fromFlag?.startsWith('F3/') ? fromFlag.slice(3).split('/')[0] : f3Winner ?? id);
+  const directionId = meta.direction ?? (from?.startsWith('F3/') ? from.slice(3).split('/')[0] : f3Winner ?? id);
   const slug = safeSlug(directDir ? basename(inDir) : id);
   name = `handoff-${slug}`;
   const handoffDir = ensureDir(L('stages/handoff'));
   const outFile = join(handoffDir, `${slug}-handoff.md`);
+  const records = ['gate-1', 'gate-live', 'gate-final'].map(recordFile).filter((p) => p !== 'none');
   push({
     family: pick('claude'), label: `handoff ${slug}`, promptFile: 'handoff.md', effort: 'high',
-    values: { DIRECTION_ID: directionId, IN_DIR: inDir, OUT_FILE: outFile },
+    values: {
+      DIRECTION_ID: directionId, IN_DIR: inDir, RECORD_FILES: records.join(',') || 'none', RULES_FILE,
+      BUGS_FILE: existsSync(join(inDir, 'bugs.json')) ? join(inDir, 'bugs.json') : 'none', OUT_FILE: outFile,
+    },
     mode: 'work', dir: handoffDir, out: join(handoffDir, `.cli-${slug}-handoff.md`), expect: outFile,
   });
 } else {
@@ -616,3 +899,4 @@ const perFamily = Object.entries(cli.reduce((m, j) => ({ ...m, [j.family]: (m[j.
 console.log(`${name}: ${claude.length} Claude task(s) in ${files.length} run file(s)${cli.length ? `, ${perFamily.join(', ')} job(s)` : ''}.`);
 if (cli.length) console.log(`  1. Bash, in the background:  node tools/family-batch.mjs stages/runs/${name}.families.json`);
 for (const [i, f] of files.entries()) console.log(`  ${cli.length ? i + 2 : i + 1}. Workflow  scriptPath=${LAB}/workflows/claude-batch.js  args=<the JSON in ${relative(LAB, f)}>`);
+if (after.length) console.log(`  Then:\n${after.map((c) => `    ${c}`).join('\n')}`);

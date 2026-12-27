@@ -1,24 +1,30 @@
 // Capture a direction's artifacts as PNGs, with a manifest, Tier 0 QA, and deterministic DOM craft lint.
 //
-//   node tools/capture.mjs frames <dir>
-//   node tools/capture.mjs states <dir> [--dark] [--profiles]
+//   node tools/capture.mjs frames <dir> [--only id,id]
+//   node tools/capture.mjs states <dir> [--only id,id] [--dark] [--profiles]
+//
+// --only retakes just those (a live round) and keeps everything saved about the others. A dark or data-profile
+// picture a state already has is retaken with it. States that are gone from states.json are dropped.
 //
 // Output:
 //   <dir>/captures/<id>.png
 //   <dir>/captures/manifest.json
 //   <dir>/captures/qa.json         (unlabeled controls, contrast < 2:1, horizontal/clipped overflow)
 //   <dir>/captures/craft-dom.json  (deterministic DOM craft floor: instructions, long labels, word budget, boxes in boxes, mixed heights, etc.)
+//   <dir>/captures/parts.json      (named parts: data-part="Name" data-part-what="…", with where on the image they are)
 //   <dir>/captures/slots.json      (variation slots + option crops, if any)
 //   <dir>/captures/profiles.json   (data profiles discovered via window.gateDataProfiles(), if any)
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { availableParallelism } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEFAULT_VIEWPORT, VIEWPORTS, ensureDir, listFiles, playwright, readJson, rel, serve, viewportOptions, writeJson } from './lib.mjs';
-import { collectInPage, domChecksFor, scriptFindings } from './craft-dom.mjs';
+import { DEFAULT_VIEWPORT, LAB, VIEWPORTS, ensureDir, listFiles, playwright, readJson, rel, serve, viewportOptions, writeJson } from './lib.mjs';
+import { collectInPage, domChecksFor, scriptFindings, settledIds } from './craft-dom.mjs';
+import { pickFrames, pickStates, readManifest, readParts, readSlots } from './captures.mjs';
 
 const [mode, dirArg, ...flags] = process.argv.slice(2);
 if (!['frames', 'states'].includes(mode) || !dirArg) {
-  console.error('usage: capture.mjs frames|states <dir> [--dark] [--profiles]');
+  console.error('usage: capture.mjs frames|states <dir> [--only id,id] [--dark] [--profiles]');
   process.exit(2);
 }
 const dir = resolve(dirArg);
@@ -31,8 +37,22 @@ if (mode === 'states') {
   }
   states = readJson(statesPath);
 }
+const onlyAt = flags.indexOf('--only');
+let picked = null;
+if (onlyAt >= 0) {
+  const ids = String(flags[onlyAt + 1] ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  picked = mode === 'states' ? pickStates(states, ids) : pickFrames(dir, ids);
+  if (!ids.length || ids[0].startsWith('--') || picked.unknown.length) {
+    console.error(`${ids.length && picked.unknown.length ? `${rel(dir)} has no ${mode === 'states' ? 'state' : 'frame'} ${picked.unknown.join(', ')}` : '--only needs ids'}. It has: ${picked.known.join(', ') || 'none'}`);
+    process.exit(2);
+  }
+}
 const outDir = ensureDir(join(dir, 'captures'));
 const domPlan = domChecksFor(dir);
+for (const w of domPlan.owner.warnings) console.warn(`warning: ${w}`);
+// What an earlier capture saved, for the states and frames this one leaves alone.
+const saved = (name, dflt) => { try { return readJson(join(outDir, name)); } catch { return dflt; } };
+const before = picked ? { manifest: readManifest(dir), qa: saved('qa.json', []), dom: saved('craft-dom.json', {}), slots: readSlots(dir), parts: readParts(dir) } : null;
 const wantDark = flags.includes('--dark');
 const wantProfiles = flags.includes('--profiles');
 
@@ -42,8 +62,11 @@ const manifest = [];
 const errors = [];
 const qa = [];
 const craftDom = [];
+const parts = [];
+const failed = new Set(); // state or frame ids that couldn't be captured
 const slotsMap = new Map();
 const discoveredProfiles = new Map();
+const ruleErrors = new Map();
 
 const safeSlug = (s) => String(s ?? '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'x';
 
@@ -190,7 +213,8 @@ async function inspectSlots({ page, rootLocator = null, frameId, whereId = frame
         await page.waitForTimeout(70);
       }
       const optEntry = entry?.options.get(opt.id);
-      if (captureCrops && optEntry && !optEntry.crop) {
+      if (captureCrops && optEntry && !optEntry.crop && !optEntry.taking) {
+        optEntry.taking = true; // states are captured side by side: one picture of an option is enough
         try {
           const slotLoc = (rootLocator ?? page).locator(`[data-var-slot="${String(slot.id).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`).first();
           const box = await slotLoc.boundingBox();
@@ -201,6 +225,7 @@ async function inspectSlots({ page, rootLocator = null, frameId, whereId = frame
             optEntry.crop = rel(cropPath);
           }
         } catch { /* crop is optional */ }
+        optEntry.taking = false;
       }
       if (opt.id !== defaultOpt) {
         const findings = rootLocator
@@ -288,10 +313,42 @@ function findUnreadable(rootOrOpts, maybeOpts) {
   return out;
 }
 
+// Named parts and where they sit on the captured image, from 0 to 1. `frame` is that image in page pixels.
+function partsInPage(root, size) {
+  const scope = root?.nodeType === 1 ? root : document;
+  const frame = scope === document ? { left: 0, top: 0, right: size.width, bottom: size.height } : scope.getBoundingClientRect();
+  const [w, h] = [frame.right - frame.left, frame.bottom - frame.top];
+  const round = (v) => Math.round(v * 10000) / 10000;
+  const out = new Map();
+  for (const el of scope.querySelectorAll('[data-part]')) {
+    const name = el.getAttribute('data-part').replace(/\s+/g, ' ').trim();
+    const b = el.getBoundingClientRect();
+    if (!name || out.has(name) || getComputedStyle(el).visibility === 'hidden') continue;
+    const [l, t, r, d] = [Math.max(b.left, frame.left), Math.max(b.top, frame.top), Math.min(b.right, frame.right), Math.min(b.bottom, frame.bottom)];
+    if (r - l < 2 || d - t < 2) continue;
+    const [x, y] = [round((l - frame.left) / w), round((t - frame.top) / h)];
+    out.set(name, { name, what: (el.getAttribute('data-part-what') ?? '').trim(), region: { x, y, w: Math.min(round((r - l) / w), round(1 - x)), h: Math.min(round((d - t) / h), round(1 - y)) } });
+  }
+  return [...out.values()];
+}
+// One id per name, the same in every frame and from one capture to the next.
+const partIds = new Map((before?.parts ?? []).map((p) => [p.name, p.id]));
+function partId(name) {
+  if (partIds.has(name)) return partIds.get(name);
+  const slug = safeSlug(name).toLowerCase();
+  let id = slug;
+  for (let n = 2; [...partIds.values()].includes(id); n++) id = `${slug}-${n}`;
+  partIds.set(name, id);
+  return id;
+}
+const recordParts = (found, where) => { for (const p of found) parts.push({ id: partId(p.name), name: p.name, what: p.what, where, region: p.region }); };
+const partsOfPage = async (page, where) => recordParts(await page.evaluate(`(${partsInPage})(null, ${JSON.stringify(page.viewportSize())})`), where);
+
 async function runDomCraft(page, frameId, rootSel = null, extra = {}) {
   try {
-    const data = await page.evaluate(collectInPage, rootSel);
-    const hits = scriptFindings({ id: frameId }, data, domPlan.checks, { actFactor: domPlan.actFactor });
+    const data = await page.evaluate(collectInPage, { rootSel, rules: domPlan.owner.checked });
+    for (const e of data.rule_errors ?? []) ruleErrors.set(e.rule, e.why);
+    const hits = scriptFindings({ id: frameId }, data, domPlan.checks, { actFactor: domPlan.actFactor, rules: domPlan.owner.checked });
     for (const h of hits) craftDom.push({ ...h, ...extra });
   } catch { /* non-fatal */ }
 }
@@ -310,6 +367,7 @@ try {
   if (mode === 'frames') {
     let multiPage = null;
     for (const file of listFiles(dir, (p) => p.endsWith('.html'))) {
+      if (picked && !picked.files.has(file)) continue;
       const standalone = peekStandalone(file);
       if (standalone) {
         const vpName = VIEWPORTS[standalone.viewport] ? standalone.viewport : DEFAULT_VIEWPORT;
@@ -348,6 +406,7 @@ try {
           for (const f of await page.evaluate(findUnreadable, { dark: isDark })) qa.push({ id, ...f });
           await runDomCraft(page, id, null, { theme });
           await inspectSlots({ page, frameId: id, whereId: !isDark ? id : null, captureCrops: !isDark, theme });
+          if (!isDark) await partsOfPage(page, id);
           manifest.push({
             id,
             file: rel(png),
@@ -362,6 +421,7 @@ try {
           });
         } catch (e) {
           errors.push(`${standalone.id}: ${e.message.split('\n')[0]}`);
+          failed.add(standalone.id);
         }
         await page.close();
         continue;
@@ -379,6 +439,7 @@ try {
       const pageTheme = await multiPage.evaluate(() => document.documentElement.getAttribute('data-theme') || document.body?.getAttribute('data-theme') || '');
       for (const el of await multiPage.locator('[data-frame]').all()) {
         const id = await el.getAttribute('data-frame');
+        if (picked && !picked.ids.has(id)) continue;
         const viewport = (await el.getAttribute('data-viewport')) ?? DEFAULT_VIEWPORT;
         const caption = (await el.getAttribute('data-caption')) ?? '';
         const shows = (await el.getAttribute('data-shows')) ?? '';
@@ -396,6 +457,7 @@ try {
         const sel = `[data-frame="${String(id).replace(/["\\]/g, '\\$&')}"]`;
         await runDomCraft(multiPage, id, sel, { theme });
         await inspectSlots({ page: multiPage, rootLocator: el, frameId: id, whereId: !isDark ? id : null, captureCrops: !isDark, theme });
+        if (!isDark) recordParts(await el.evaluate(partsInPage), id);
         manifest.push({
           id,
           file: rel(png),
@@ -414,108 +476,150 @@ try {
   if (mode === 'states') {
     const appDir = existsSync(join(dir, 'app')) ? join(dir, 'app') : dir;
     server = await serve(appDir);
-    const themes = wantDark ? ['light', 'dark'] : ['light'];
-    for (const theme of themes) {
-      for (const s of states) {
-        const page = await browser.newPage({ ...viewportOptions(s.viewport ?? DEFAULT_VIEWPORT), colorScheme: theme });
-        page.on('pageerror', (e) => errors.push(`${s.id}: ${e.message}`));
-        try {
-          await page.goto(`${server.url}/index.html${s.hash ?? ''}`, { waitUntil: 'load' });
-          await page.waitForTimeout(250);
-          for (const a of s.actions ?? []) {
-            if (a.click) await page.click(a.click, { timeout: 3000 });
-            else if (a.fill) await page.fill(a.fill[0], a.fill[1], { timeout: 3000 });
-            else if (a.press) await page.keyboard.press(a.press);
-            else if (a.wait) await page.waitForTimeout(a.wait);
-            await page.waitForTimeout(120);
-          }
-          const id = theme === 'dark' ? `${s.id}-dark` : s.id;
-          const png = join(outDir, `${id}.png`);
-          await page.screenshot({ path: png });
-          for (const f of await page.evaluate(findUnreadable, { dark: theme === 'dark' })) qa.push({ id, ...f });
-          await runDomCraft(page, id, null, { theme });
-          await inspectSlots({ page, frameId: id, whereId: theme === 'light' ? id : null, captureCrops: theme === 'light', theme });
-          manifest.push({ id, file: rel(png), viewport: s.viewport ?? DEFAULT_VIEWPORT, caption: s.caption ?? '', theme, hash: s.hash });
-
-          // Discover data profiles exposed by the prototype (typical / empty / stress).
-          const rawProfiles = await page.evaluate(() => (typeof window.gateDataProfiles === 'function' ? window.gateDataProfiles() : null)).catch(() => null);
-          const normProfiles = normalizeProfiles(rawProfiles);
-          if (normProfiles.length) {
-            for (const pr of normProfiles) {
-              const prev = discoveredProfiles.get(pr.id);
-              if (!prev || (prev.label === prev.id && pr.label !== pr.id)) discoveredProfiles.set(pr.id, pr);
-            }
-            if (wantProfiles && !String(s.id ?? '').includes('edge-')) {
-              const extraProfiles = normProfiles.filter((p) => p.id !== 'typical' && p.id !== 'default');
-              for (const prof of extraProfiles) {
-                const applied = await page.evaluate((p) => {
-                  if (typeof window.gateSetDataProfile !== 'function') return false;
-                  window.gateSetDataProfile(p);
-                  return true;
-                }, prof.id);
-                if (!applied) continue;
-                await page.waitForTimeout(150);
-                const pid = `${id}--${safeSlug(prof.id)}`;
-                const ppng = join(outDir, `${pid}.png`);
-                await page.screenshot({ path: ppng });
-                for (const f of await page.evaluate(findUnreadable, { dark: theme === 'dark' })) qa.push({ id: pid, profile: prof.id, ...f });
-                await runDomCraft(page, pid, null, { theme, profile: prof.id });
-                manifest.push({ id: pid, file: rel(ppng), viewport: s.viewport ?? DEFAULT_VIEWPORT, caption: `${s.caption ?? ''} (${prof.label} data)`.trim(), theme, hash: s.hash, profile: prof.id });
-              }
-              await page.evaluate(() => { if (typeof window.gateSetDataProfile === 'function') window.gateSetDataProfile('typical'); }).catch(() => {});
-            }
-          }
-        } catch (e) {
-          errors.push(`${s.id}: ${e.message.split('\n')[0]}`);
+    const had = (test) => !!before?.manifest.some((c) => test(String(c.id)));
+    const shots = ['light', 'dark'].flatMap((theme) => states.filter((s) => !picked || picked.ids.has(s.id))
+      .filter((s) => theme === 'light' || wantDark || picked?.dark || had((id) => id === `${s.id}-dark`)).map((s) => ({ theme, s })));
+    const shoot = async ({ theme, s }) => {
+      const page = await browser.newPage({ ...viewportOptions(s.viewport ?? DEFAULT_VIEWPORT), colorScheme: theme });
+      page.on('pageerror', (e) => errors.push(`${s.id}: ${e.message}`));
+      try {
+        await page.goto(`${server.url}/index.html${s.hash ?? ''}`, { waitUntil: 'load' });
+        await page.waitForTimeout(250);
+        for (const a of s.actions ?? []) {
+          if (a.click) await page.click(a.click, { timeout: 3000 });
+          else if (a.fill) await page.fill(a.fill[0], a.fill[1], { timeout: 3000 });
+          else if (a.press) await page.keyboard.press(a.press);
+          else if (a.wait) await page.waitForTimeout(a.wait);
+          await page.waitForTimeout(120);
         }
-        await page.close();
+        const id = theme === 'dark' ? `${s.id}-dark` : s.id;
+        const png = join(outDir, `${id}.png`);
+        await page.screenshot({ path: png });
+        for (const f of await page.evaluate(findUnreadable, { dark: theme === 'dark' })) qa.push({ id, ...f });
+        await runDomCraft(page, id, null, { theme });
+        if (theme === 'light') await partsOfPage(page, id);
+        await inspectSlots({ page, frameId: id, whereId: theme === 'light' ? id : null, captureCrops: theme === 'light', theme });
+        manifest.push({ id, file: rel(png), viewport: s.viewport ?? DEFAULT_VIEWPORT, caption: s.caption ?? '', theme, hash: s.hash });
+
+        // Discover data profiles exposed by the prototype (typical / empty / stress).
+        const rawProfiles = await page.evaluate(() => (typeof window.gateDataProfiles === 'function' ? window.gateDataProfiles() : null)).catch(() => null);
+        const normProfiles = normalizeProfiles(rawProfiles);
+        if (normProfiles.length) {
+          for (const pr of normProfiles) {
+            const prev = discoveredProfiles.get(pr.id);
+            if (!prev || (prev.label === prev.id && pr.label !== pr.id)) discoveredProfiles.set(pr.id, pr);
+          }
+          if ((wantProfiles || had((x) => x.startsWith(`${s.id}--`))) && !String(s.id ?? '').includes('edge-')) {
+            const extraProfiles = normProfiles.filter((p) => p.id !== 'typical' && p.id !== 'default');
+            for (const prof of extraProfiles) {
+              const applied = await page.evaluate((p) => {
+                if (typeof window.gateSetDataProfile !== 'function') return false;
+                window.gateSetDataProfile(p);
+                return true;
+              }, prof.id);
+              if (!applied) continue;
+              await page.waitForTimeout(150);
+              const pid = `${id}--${safeSlug(prof.id)}`;
+              const ppng = join(outDir, `${pid}.png`);
+              await page.screenshot({ path: ppng });
+              for (const f of await page.evaluate(findUnreadable, { dark: theme === 'dark' })) qa.push({ id: pid, profile: prof.id, ...f });
+              await runDomCraft(page, pid, null, { theme, profile: prof.id });
+              manifest.push({ id: pid, file: rel(ppng), viewport: s.viewport ?? DEFAULT_VIEWPORT, caption: `${s.caption ?? ''} (${prof.label} data)`.trim(), theme, hash: s.hash, profile: prof.id });
+            }
+            await page.evaluate(() => { if (typeof window.gateSetDataProfile === 'function') window.gateSetDataProfile('typical'); }).catch(() => {});
+          }
+        }
+      } catch (e) {
+        errors.push(`${s.id}: ${e.message.split('\n')[0]}`);
+        failed.add(s.id);
       }
-    }
+      await page.close();
+    };
+    // A few at a time; the lists are put back in order below.
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(4, availableParallelism(), shots.length)) }, async () => {
+      while (shots.length) await shoot(shots.shift());
+    }));
   }
 } finally {
   server?.close();
   await browser.close();
 }
 
-writeJson(join(outDir, 'manifest.json'), manifest);
-writeJson(join(outDir, 'qa.json'), qa);
+// ---- Put it together with what was kept, in the order of states.json or of the files ----
+const known = mode === 'states' ? states.map((x) => x.id) : picked?.list.map((f) => f.id) ?? manifest.map((c) => c.id);
+const stateOf = (id) => (mode === 'frames' ? (known.includes(id) ? id : null)
+  : known.find((k) => k === id) ?? known.find((k) => id === `${k}-dark` || id.startsWith(`${k}--`) || id.startsWith(`${k}-dark--`)) ?? null);
+const fresh = new Set(manifest.map((c) => c.id));
+const kept = (before?.manifest ?? []).filter((c) => !fresh.has(c.id) && stateOf(c.id) && (!picked.ids.has(stateOf(c.id)) || failed.has(stateOf(c.id))));
+const keptIds = new Set(kept.map((c) => c.id));
+for (const c of before?.manifest ?? []) if (!fresh.has(c.id) && !keptIds.has(c.id) && dirname(join(LAB, c.file)) === outDir) rmSync(join(LAB, c.file), { force: true });
+if (mode === 'states') {
+  // A caption can change without the picture.
+  for (const c of kept) {
+    const s = states.find((x) => x.id === stateOf(c.id));
+    c.caption = `${s.caption ?? ''}${c.profile ? / \([^()]* data\)$/.exec(c.caption ?? '')?.[0] ?? '' : ''}`.trim();
+    c.hash = s.hash;
+  }
+}
+const inOrder = (list, idOf) => {
+  const all = new Map([...kept, ...manifest].map((c) => [c.id, c]));
+  const rank = (id) => { const c = all.get(id); return [mode === 'states' && c?.theme === 'dark' ? 1 : 0, known.indexOf(stateOf(id) ?? id), c?.profile ? 1 : 0]; };
+  return list.map((x, i) => [x, rank(idOf(x)), i]).sort(([, a, i], [, b, j]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || i - j).map(([x]) => x);
+};
+const settled = settledIds(dir);
+const rulesOn = new Set(domPlan.owner.checked.map((r) => r.id));
+const keepFinding = (f) => keptIds.has(f.frame) && (f.check !== 'owner_rule' || rulesOn.has(f.rule));
+const open = (f) => f.check === 'owner_rule' || !settled.has(f.id);
+const dom = inOrder([...[...(before?.dom.act ?? []), ...(before?.dom.maybe ?? [])].filter(keepFinding), ...craftDom], (f) => f.frame);
+writeJson(join(outDir, 'manifest.json'), inOrder([...kept, ...manifest], (c) => c.id));
+writeJson(join(outDir, 'qa.json'), inOrder([...(before?.qa ?? []).filter((q) => keptIds.has(q.id)), ...qa], (q) => q.id));
 writeJson(join(outDir, 'craft-dom.json'), {
   fidelity: domPlan.fid,
   exemptions: domPlan.exemptions,
   checked_at: new Date().toISOString(),
-  act: craftDom.filter((f) => f.status === 'act'),
-  maybe: craftDom.filter((f) => f.status !== 'act'),
+  act: dom.filter((f) => f.status === 'act' && open(f)),
+  maybe: dom.filter((f) => f.status !== 'act' && open(f)),
 });
 
+const partsPath = join(outDir, 'parts.json');
+const allParts = inOrder([...(before?.parts ?? []).filter((p) => keptIds.has(p.where)), ...parts], (p) => p.where);
+if (allParts.length || existsSync(partsPath)) writeJson(partsPath, allParts);
+
+// A slot seen again is as it is now; one that wasn't looked at stays as it was, where it still is.
 const slotsPath = join(outDir, 'slots.json');
-if (slotsMap.size > 0) {
-  const slotsOut = [...slotsMap.values()].map((s) => {
-    const notes = [...s.from_notes];
-    const fromNoteField = notes.length === 0 ? {} : notes.length === 1 ? { from_note: notes[0] } : { from_note: notes };
-    return {
-      id: s.id,
-      label: s.label,
-      scope: s.scope,
-      ...fromNoteField,
-      where: [...s.where],
-      options: [...s.options.values()],
-    };
-  });
-  writeJson(slotsPath, slotsOut);
-} else if (existsSync(slotsPath)) {
-  rmSync(slotsPath, { force: true });
+const slotsOut = [...slotsMap.values()].map((s) => {
+  const notes = [...s.from_notes];
+  const was = before?.slots.find((x) => x.id === s.id);
+  const crops = new Map((was?.options ?? []).map((o) => [o.id, o.crop]));
+  return {
+    id: s.id,
+    label: s.label,
+    scope: s.scope,
+    ...(notes.length === 0 ? {} : { from_note: notes.length === 1 ? notes[0] : notes }),
+    where: [...(was?.where ?? []).filter((w) => keptIds.has(w)), ...s.where],
+    options: [...s.options.values()].map(({ id, label, crop }) => ({ id, label, crop: crop ?? crops.get(id) ?? null })),
+  };
+});
+for (const was of before?.slots ?? []) {
+  if (slotsMap.has(was.id)) continue;
+  const where = (was.where ?? []).filter((w) => keptIds.has(w));
+  if (where.length) slotsOut.push({ ...was, where });
 }
+for (const s of slotsOut) s.where = inOrder(s.where, (w) => w);
+if (slotsOut.length > 0) writeJson(slotsPath, slotsOut);
+else if (existsSync(slotsPath)) rmSync(slotsPath, { force: true });
 
 const profilesPath = join(outDir, 'profiles.json');
 if (discoveredProfiles.size > 0) {
   const profilesOut = [...discoveredProfiles.values()].map((p) => (p.label && p.label !== p.id ? { id: p.id, label: p.label } : p.id));
   writeJson(profilesPath, profilesOut);
-} else if (existsSync(profilesPath)) {
+} else if (existsSync(profilesPath) && !(picked && !manifest.length)) {
   rmSync(profilesPath, { force: true });
 }
 
-const domAct = craftDom.filter((f) => f.status === 'act');
-console.log(`captured ${manifest.length} images into ${rel(outDir)}${slotsMap.size ? ` (${slotsMap.size} variation slot(s))` : ''}${discoveredProfiles.size ? ` (profiles: ${[...discoveredProfiles.keys()].join(', ')})` : ''}`);
+for (const [id, why] of ruleErrors) console.warn(`warning: ${id}: ${why}`);
+const domAct = craftDom.filter((f) => f.status === 'act' && open(f));
+console.log(`captured ${manifest.length} images into ${rel(outDir)}${picked ? `, kept ${kept.length}` : ''}${slotsMap.size ? ` (${slotsMap.size} variation slot(s))` : ''}${discoveredProfiles.size ? ` (profiles: ${[...discoveredProfiles.keys()].join(', ')})` : ''}`);
 if (qa.length) {
   const counts = qa.reduce((m, q) => ({ ...m, [q.kind]: (m[q.kind] ?? 0) + 1 }), {});
   console.log(`${qa.length} problem(s) in captures/qa.json (${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ')}). Fix them before moving on:`);
@@ -532,6 +636,10 @@ if (domAct.length) {
   const counts = domAct.reduce((m, f) => ({ ...m, [f.check]: (m[f.check] ?? 0) + 1 }), {});
   console.log(`${domAct.length} deterministic craft finding(s) in captures/craft-dom.json (${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ')}). Fix clear issues inside your build turn:`);
   for (const f of domAct.slice(0, 12)) console.log(`  - ${f.frame} [${f.check}]: ${f.detail}${f.text ? ` — "${f.text.slice(0, 50)}"` : ''}`);
+}
+if (picked) {
+  const bare = known.filter((k) => ![...kept, ...manifest].some((c) => stateOf(c.id) === k));
+  if (bare.length) console.log(`No picture yet of: ${bare.join(', ')}. Add them to --only.`);
 }
 if (errors.length) {
   console.log(`${errors.length} capture error(s):`);

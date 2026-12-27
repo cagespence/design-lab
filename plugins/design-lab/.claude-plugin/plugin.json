@@ -1,7 +1,7 @@
 {
   "name": "design-lab",
-  "version": "2.0.1",
-  "description": "Explore many ways to design a product or feature, then turn your favorite into a polished, clickable prototype. Agents draw, build and test; you compare real screens and make the calls.",
+  "version": "3.0.0",
+  "description": "Explore many ways to design a product or feature, then shape your favorite into a polished, clickable prototype by talking to it. Agents draw, build and test while you react to real screens.",
   "author": {
     "name": "Cage Spence"
   },

@@ -3,17 +3,22 @@
 // capture -> craft check chain into one idempotent command, so fast
 // directions never sit idle waiting on slower siblings.
 //
-//   node tools/pipeline.mjs post-build <stage|dir> [--only id,id] [--round N] [--dark] [--profiles] [--no-jev] [--mock]
+//   node tools/pipeline.mjs post-build <stage|dir> [--only id,id] [--states id,id | --frames id,id] [--round N] [--dark] [--profiles] [--no-jev] [--mock]
 //   node tools/pipeline.mjs status
+//
+// --only picks directions. --states and --frames pick screens inside them: only those are captured and checked.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { LAB, readJson, rel, writeJson } from './lib.mjs';
+import { NOT_DIRECTIONS, inLive, pickFrames, pickStates } from './captures.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (n, d = null) => { const i = argv.indexOf(n); if (i < 0) return d; const v = argv[i + 1]; argv.splice(i, 2); return v; };
 const has = (n) => { const i = argv.indexOf(n); if (i < 0) return false; argv.splice(i, 1); return true; };
 const onlyFlag = flag('--only');
+const screensFlag = flag('--states') ?? flag('--frames');
+const screens = screensFlag ? screensFlag.split(',').map((s) => s.trim()).filter(Boolean) : null;
 const round = Number(flag('--round', '0'));
 const dark = has('--dark');
 const profiles = has('--profiles');
@@ -28,7 +33,6 @@ function runNode(script, args) {
   return r.status ?? 1;
 }
 
-const RESERVED = new Set(['review', 'ds', 'rivals', 'final']);
 const isDirArtifact = (d) =>
   existsSync(join(d, 'app/index.html')) || existsSync(join(d, 'states.json')) || existsSync(join(d, 'meta.json'));
 
@@ -44,10 +48,10 @@ function findDirs(t) {
     }
   }
   const base = existsSync(resolve(LAB, 'stages', t)) ? resolve(LAB, 'stages', t) : resolve(LAB, t);
-  if (!existsSync(base) || !statSync(base).isDirectory()) return [];
+  if (inLive(base) || !existsSync(base) || !statSync(base).isDirectory()) return []; // a live copy is named in full, never scanned for
   const out = [];
   for (const entry of readdirSync(base).sort()) {
-    if (RESERVED.has(entry)) continue;
+    if (NOT_DIRECTIONS.has(entry)) continue;
     const p = join(base, entry);
     if (!statSync(p).isDirectory()) continue;
     if (isDirArtifact(p)) {
@@ -56,7 +60,7 @@ function findDirs(t) {
     } else {
       // Container directory (e.g. stages/F3/<winner>/{r0,take-1,...}): descend 1 level.
       for (const child of readdirSync(p).sort()) {
-        if (RESERVED.has(child)) continue;
+        if (NOT_DIRECTIONS.has(child)) continue;
         const cp = join(p, child);
         if (!statSync(cp).isDirectory() || !isDirArtifact(cp)) continue;
         const mid = metaIdOf(cp);
@@ -72,27 +76,46 @@ if (cmd === 'status') {
 }
 
 if (cmd !== 'post-build' || !target) {
-  console.error('usage: pipeline.mjs post-build <stage|dir> [--only id,id] [--round N] [--dark] [--profiles] [--no-jev] [--mock] | status');
+  console.error('usage: pipeline.mjs post-build <stage|dir> [--only id,id] [--states id,id | --frames id,id] [--round N] [--dark] [--profiles] [--no-jev] [--mock] | status');
   process.exit(2);
 }
 
-const dirs = findDirs(target);
+let dirs = findDirs(target);
 if (!dirs.length) {
   console.error(`No direction folders found for "${target}".`);
   process.exit(1);
+}
+const modeOf = (d) => (existsSync(join(d, 'states.json')) || existsSync(join(d, 'app/index.html')) ? 'states' : 'frames');
+// Which of the asked-for screens each folder has. An id nobody has is a mistake, not nothing to do.
+const screensIn = new Map();
+if (screens) {
+  const known = [];
+  for (const d of dirs) {
+    const p = modeOf(d) === 'frames' ? pickFrames(d, screens) : existsSync(join(d, 'states.json')) ? pickStates(readJson(join(d, 'states.json')), screens) : { unknown: screens, known: [] };
+    known.push(...p.known);
+    screensIn.set(d, screens.filter((x) => !p.unknown.includes(x)));
+  }
+  const nobody = screens.filter((x) => ![...screensIn.values()].some((l) => l.includes(x)));
+  if (!screens.length || nobody.length) {
+    console.error(`No screen called ${nobody.join(', ') || '(nothing named)'} in "${target}". There are: ${known.join(', ')}`);
+    process.exit(2);
+  }
+  dirs = dirs.filter((d) => screensIn.get(d).length);
 }
 
 const summary = [];
 for (const d of dirs) {
   const id = basename(d);
-  const mode = existsSync(join(d, 'states.json')) || existsSync(join(d, 'app/index.html')) ? 'states' : 'frames';
+  const mode = modeOf(d);
+  const these = screens ? screensIn.get(d).join(',') : null;
   console.log(`\n── pipeline post-build: ${rel(d)} (${mode}) ──`);
-  const capArgs = [mode, d, ...(dark && mode === 'states' ? ['--dark'] : []), ...(profiles && mode === 'states' ? ['--profiles'] : [])];
+  const capArgs = [mode, d, ...(these ? ['--only', these] : []), ...(dark && mode === 'states' ? ['--dark'] : []), ...(profiles && mode === 'states' ? ['--profiles'] : [])];
   const capExit = runNode('capture.mjs', capArgs);
 
   const qa = existsSync(join(d, 'captures/qa.json')) ? readJson(join(d, 'captures/qa.json')) : [];
   const craftArgs = [
     'check', d, '--round', String(round),
+    ...(these ? ['--screens', these] : []),
     ...(dark ? ['--dark'] : []),
     ...(profiles && mode === 'states' ? ['--profiles'] : []),
     ...(noJev ? ['--no-jev'] : []),

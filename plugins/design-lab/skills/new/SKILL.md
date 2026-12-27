@@ -45,7 +45,7 @@ before captures run; Playwright installs inside the lab (`npm install`).
    outside the lab and from writing to `brief/`. Running extraction directly in the main turn writes
    `brief/context.md` and `brief/capabilities-draft.md` (capabilities & system constraints with zero
    UI/layout words). Also note the repo path for `lab.json` `product_repo` (used ONLY if the owner
-   wants the optional Phase 3 Brownfield Reality Check after divergence).
+   wants the optional reality check before sign-off).
 3. Check the cross-lab reference cache: `node tools/refs-cache.mjs list`.
 
 ## 3. Draft the whole frame & pick the track
@@ -55,9 +55,9 @@ before asking questions:
 
 | Track | When to pick it | Shape |
 |---|---|---|
-| `full` | New product or hard-to-reverse core change | Framing probes + 12 F0 lenses → 1–2 clickable sculpt backbones w/ axes → Harden 1 winner → Visual gate → 3 parallel hi-fi takes |
-| `standard` | New feature in a known area | Framing probes + 8 F0 lenses → 1–2 clickable sculpt backbones w/ axes → Harden 1 winner → Visual gate → 2 parallel hi-fi takes |
-| `quick` | Focused change or single insight | Skip probes, 4 F0 lenses → 1 sculpt backbone → Harden (hero walks) → Direct F3 port + 2 takes |
+| `full` | New product or hard-to-reverse core change | Framing probes, 30–40 written ideas, four concepts, four more, pick, live rounds, one check |
+| `standard` | New feature in a known area | The same with about 24 written ideas |
+| `quick` | Focused change or single insight | No probes, about 12 written ideas, four concepts (four more only if asked for), pick, live rounds, one check |
 
 ## 4. Confirm with the owner
 
@@ -85,11 +85,10 @@ before asking questions:
 - **`lab.json`**: Remove every `TODO`. Set `track`, `owner_scenarios` (3–4 hero scenarios),
   `first_class`, `edge_cases`, `constraints`, `viewports`, `families` (check `codex --version` and
   `agy --version`; pin `gemini` to a `gemini-*` model), `references`, `design_system`,
-  `product_repo`, `critics` (leave `[]` to use the track default), `stages.F3.polish_takes` (leave
-  `null` to use the track default), `decisions` (off by default unless credentials ready), and
+  `product_repo`, `decisions` (off by default unless credentials ready), and
   `craft` (`product`, `audience`, `content_note`, standing `rules` switched off only when the brief
   needs them).
-- **`lenses.json`**: Rewrite each `force` in this subject's words; verify `craft_exemptions` so no
+- **`lenses.json`** (what the idea writers start from): Rewrite each `force` in this subject's words; verify `craft_exemptions` so no
   lens fights standing craft rules.
 - **`references/areas.json`**: 3–6 concrete design decisions to settle (not moodboards).
 - **`data/sample-data.json`**: Generate via `prompts/make-sample-data.md` — MUST include `profiles`

@@ -15,9 +15,10 @@ Run every command from the lab folder. All paths below are relative to it.
    not started in the lab folder, stop and have the owner restart Claude Code in the lab folder so
    `.claude/settings.json` loads the fail-closed isolation guard (`tools/guard.mjs`).
 3. Load deferred tools once: `ToolSearch select:Workflow,PushNotification,Monitor`. Load Mobbin tools
-   only during scouting if `lab.json` `references.source` is `"mobbin"`.
+   only during scouting if `lab.json` `references.source` is `"mobbin"`. If `Agent` or `SendMessage` is deferred
+   too, load it: the live rounds keep two agents open with them.
 4. Stay inside the lab. Only two steps may read outside it: copying `design_system.source` into
-   `stages/F3/ds/`, and the optional Phase 3 `reality-check` (which requires temporarily adding
+   `stages/F3/ds/`, and the optional reality check (which requires temporarily adding
    `product_repo` to `lab.json` `guard.read_allow`).
 5. Read the single stage file in `runbook/` that `check.mjs` names.
 
@@ -42,13 +43,12 @@ Run every command from the lab folder. All paths below are relative to it.
 
 - Work spreads across every family enabled in `lab.json` `families` (`claude`, `codex`, `gemini` via
   `agy`, or custom CLIs). `--family <name>` shifts any compatible step to a specific family.
-- **Multi-family building works at every stage** (`probes`, `F0`, `sculpt`, `variations`, `visual`,
-  `polish-parallel`). Non-Claude CLI sandboxes cannot launch Chromium, so those builders write clean
+- **Multi-family building works for** `probes`, `ideas`, `draw-ideas`, `next-four`, `build-sculpt`, `riffs` and the
+  extras. In live rounds the one builder is Claude, because it stays open between rounds. Non-Claude CLI sandboxes cannot launch Chromium, so those builders write clean
   HTML/CSS/JS and finish; the orchestrator immediately runs `tools/pipeline.mjs post-build` outside
   their sandbox and only dispatches a targeted fix turn if `qa.json` or `craft-check.json` flags
   issues.
-- Browser-driving steps (`walks`, browser `interrogate`, `reproduce`, `fix-defects`, `build-harden`,
-  `port`) default to Claude.
+- Browser-driving steps (`one-check`, fresh eyes, `fix-defects`, `build-harden`) default to Claude.
 
 ### Per-direction post-build pipeline (`tools/pipeline.mjs`)
 
@@ -68,113 +68,63 @@ It runs in sequence for each finished direction:
 If any direction has `craft-check.json` `to_fix` findings:
 1. `node tools/jobs.mjs craft-fix <stage> --round 1` (run files as above).
 2. Re-run `node tools/pipeline.mjs post-build <stage> --only <fixed ids> --round 1` (at most 2 rounds;
-   whatever remains after round 2 is left untouched, and `level_up` notes in `craft-fixed.md` flow
-   silently to the Gate Synthesizer as product questions).
-Never mention the craft check on the gate board, in intros, or in pings.
+   whatever remains after round 2 is left, and goes on the bug list at the one check). A `level_up` note in
+   `craft-fixed.md` is a design question: show it to the owner as two versions, or decide it, never as a list.
+Live rounds do this themselves (`live.mjs check`), on the changed screens only.
+Never mention the craft check on the board, in intros, or in pings.
 
-### Review & synthesis (no numeric scoring councils)
+### Gate steps
 
-Before Gates 1 and 2 (and optionally Gate 3), pack the directions and run verification + synthesis:
+Gate ids: `gate-0-probes` (optional), `gate-1` (ideas; the owner picks), `gate-live` (live rounds), `gate-final`
+(sign-off). Only the pick and the sign-off hold the loop up.
 
-```bash
-node tools/pack.mjs <stage> stages/<stage>/review <directionDir>... [--scenarios <list>] [--blind]
-node tools/jobs.mjs audit <stage> stages/<stage>/review    # binary spec/decision coverage check
-node tools/jobs.mjs critic stages/<stage>/review           # 2–3 unscored opinionated critics
-node tools/jobs.mjs synthesize stages/<stage>/review       # defaults --keep from active track (pass --keep N to override)
-```
-
-- At **F0**, you can skip `critic` and run `audit` + `synthesize` directly (fast clustering, core
-  bets, spec gaps, parts and open axes).
-- At **sculpt**, run `critic` + `synthesize` (plus `audit` on hero scenarios).
-- **Never** invent 1–10 scores, Borda ranks, calibration runs, or noise-floor councils.
-
-### Gate steps (the same at every gate)
-
-Gate ids: `gate-0-probes` (optional), `gate-1` (F0), `gate-2` (sculpt), `gate-2b` (harden,
-optional), `gate-3a-visual` (optional), `gate-3` (final hi-fi).
-
-1. **Build the board data:**
-   `node tools/gate.mjs build <gateId> <reviewOrStageDir> [--stage S] [--keep N] --ask "…" --intro "…"`
-   - `--ask`: the one thing to decide, in a sentence of at most 25 words. It greets the owner.
-   - `--intro`: what changed since the last gate, as 2 to 4 lines each starting with `- `, at most 60
-     words together: what you did with their notes, any assumption in `frame.md` that changed, defects
-     already fixed. Never the craft check, and no lab ids.
+1. **Build the board data** with the `gate.mjs build` line in the phase's file, plus `--ask "…" --intro "…"`.
+   - `--ask`: the one thing to do here, in a sentence of at most 25 words. It greets the owner.
+   - `--intro`: what changed since the last gate, 2 to 4 lines each starting with `- `, at most 60 words together.
+     Never a favourite, the craft check, or a lab id.
    - The build lists words to tighten. Fix them where they come from (`states.json`, `meta.json`,
-     `synthesis.json`, `brief/people-and-scenarios.md`) and build again before pinging the owner.
-2. **Ensure the local board server is running:** `preview_start` (`board`) or `node tools/board.mjs`
-   in the background (`http://127.0.0.1:4317/`). Record the URL in `log.md`.
-3. **Ping the owner:** `PushNotification`: `"Gate <id> is ready: <one-line call>. <address>"`.
-4. **Wait for Submit (and serve live in-gate variation requests):**
-   Watch `stages/gates/<gateId>.feedback.json` (`submitted: true`) and
-   `stages/gates/<gateId>.variations.json` (`status: "requested"`) with Monitor, or end your turn.
-   - **When variations are requested mid-gate:**
-     1. `node tools/jobs.mjs variations <stage> <gateId>` and run the resulting job files.
-     2. Re-capture only the affected direction(s) while preserving the stage's capture flags (so
-        dark or multi-profile captures stay intact in `manifest.json`) and clearing `qa.json`:
-        - At `sculpt`: `node tools/pipeline.mjs post-build sculpt --only <affected ids> --no-jev`
-        - At `harden` (`gate-2b`): `node tools/pipeline.mjs post-build harden --only <affected ids> --profiles --no-jev`
-        - At `F3` (`gate-3`): `node tools/pipeline.mjs post-build stages/F3/<winner> --only <affected take folders, e.g. take-1> --dark --profiles --no-jev`
-          *(Target `stages/F3/<winner>`, not bare `F3`, because takes live nested under `<winner>/`.)*
-     3. `node tools/gate.mjs refresh <gateId>` (updates `gate.json` atomically and pushes SSE live to
-        the open board so the owner flips `‹ 1/4 ›` in place).
-     4. Resume waiting for final Submit.
-5. **Record feedback:** `node tools/gate.mjs record <gateId>`.
-6. **Sort every note and write verdicts:**
-   Sort each sentence by kind (preference, domain fact, product decision, cut, answer to a question)
-   and D31 level (1–7).
-   - Domain facts & changed assumptions → update `brief/frame.md` Changes table + rewrite brief in
-     place ("Late context" below).
-   - Decisions & answers → add numbered entries to `brief/decisions.md` (a question left blank,
-     or "you decide" in the owner's words = orchestrator makes the call and notes
-     `(orchestrator's call)`; "explore both" in their words = add to `stages/gates/<gateId>.axes.json`
-     so `build-sculpt` wires it as a live variation slot!).
-   - Lower-level notes (e.g., wording or visual polish noted during F0/sculpt) → park in
-     `stages/gates/parked.md` under their D31 level so Phase 4 (`polish-F3`) applies them.
-   - Write `stages/gates/<gateId>.verdicts.json` (`{ "<dir>": "keep|nudge|scrap", "<dir>::<part>": "keep|drop", "<dir>::slot:<slotId>": "<variantId>" }`) from the owner's words, then run
-     `node tools/gate.mjs record <gateId>` again so `unsorted` is empty and `<dir>::slot:<slotId>`
-     entries are persisted into `slot_verdicts` inside `stages/gates/<gateId>.json`.
-7. **Write grafts & axes (when moving to `sculpt` or `harden`):**
-   - `stages/gates/<gateId>.grafts.json`: `{ "<kept id>": [{ "from": "<id>", "part": "…", "where": "…" }] }`
-     from kept parts of scrapped directions and synthesizer grafts.
-   - After Gate 1, write `stages/gates/gate-1.axes.json` — a JSON array of 2–5 open design tensions
-     (`"both"` answers + `synthesis.json` `open_axes` + `areas.json` splits) to wire as live
-     `data-var-slot` axes inside Phase 2 (`sculpt`):
-     ```json
-     [
-       {
-         "id": "axis-slug",
-         "label": "Short axis name",
-         "question": "Design tension to compare live in sculpt",
-         "options": [
-           { "id": "opt-a", "label": "Short label", "summary": "How option A works" },
-           { "id": "opt-b", "label": "Short label", "summary": "How option B works" }
-         ]
-       }
-     ]
-     ```
-8. **Log the gate** in `log.md`.
+     `brief/people-and-scenarios.md`) and build again before pinging the owner.
+2. **Make sure the board is running:** `preview_start` (`board`) or `node tools/board.mjs` in the background
+   (`http://127.0.0.1:4317/`). Record the address in `log.md`.
+3. **Ping the owner:** `PushNotification`: `"<What is ready>. <address>"`.
+4. **Listen.** At `gate-1`, `gate-live` and `gate-final`, run the loop in [runbook/3-live.md](runbook/3-live.md), and never end
+   your turn without `node tools/live.mjs wait <gate>` running in the background. At `gate-0-probes`, and any gate from
+   `extras.md`, watch `stages/gates/<gate>.feedback.json` for `"submitted": true` with Monitor.
+5. **Record it:** `node tools/gate.mjs record <gate>`, then log a row in `log.md`.
 
-### Late context
-
-When a gate note, answer, or external fact changes what the brief says:
-1. Append a row to the Changes table in `brief/frame.md`.
-2. Classify impact: additive (write into brief), touches an assumption (flip status), contradicts a
-   confirmed decision (ask owner), or changes the core problem (pause and offer to re-frame).
-3. Rewrite contradicting text in place so agents never read stale claims.
-
-## 2. The five phases
+## 2. The phases
 
 Read only the file for the phase `node tools/check.mjs` names:
 
-| Phase | Stage | File |
+| Phase | What happens | File |
 |---|---|---|
-| 0 | Framing probes & light paradigm scout / cache | [runbook/0-probes.md](runbook/0-probes.md) |
-| 1 | F0: wide concept divergence → Gate 1 | [runbook/1-F0.md](runbook/1-F0.md) |
-| 2 | Deep decision scout + Sculpt (interactive backbones + swappable axes) → Gate 2 | [runbook/2-sculpt.md](runbook/2-sculpt.md) |
-| 3 | Harden the ONE winner (subtract, full spec, 3 data profiles, grouped walks, interrogate, auto fix-defects, optional reality check) | [runbook/3-harden.md](runbook/3-harden.md) |
-| 4 | Visual direction micro-gate → Port + Parallel hi-fi polish takes → Gate 3 & Handoff | [runbook/4-finish.md](runbook/4-finish.md) |
+| 0 | Framing probes, light scout | [runbook/0-probes.md](runbook/0-probes.md) |
+| 1 | Many written ideas, four drawn, reactions, four more, the pick | [runbook/1-ideas.md](runbook/1-ideas.md) |
+| 2 | The first clickable prototype | [runbook/2-prototype.md](runbook/2-prototype.md) |
+| 3 | Live rounds, and the design system once the flow is approved | [runbook/3-live.md](runbook/3-live.md) |
+| 4 | Take away, build the remaining screens, one check, sign-off | [runbook/4-check.md](runbook/4-check.md) |
+| 5 | Handoff | [runbook/5-handoff.md](runbook/5-handoff.md) |
 
-## 3. Troubleshooting
+Anything the owner might ask for beyond this is in [runbook/extras.md](runbook/extras.md).
+
+## 3. What the owner says, and where it goes
+
+Live gates sort notes themselves (the listener does it). You still move what outlives the gate into the brief:
+
+- **A fact about the world, or a corrected assumption** ("we have two managers per site"): rewrite the sentence it
+  contradicts in `brief/`, and add a row to the Changes table in `brief/frame.md`. Never leave the old claim standing.
+  If it changes the core problem, stop and offer to re-frame.
+- **A product decision:** a numbered entry in `brief/decisions.md`, with the owner's reason. A call the lab made for
+  them is marked `(the lab's call)`.
+- **A rule** ("no legends", "never say 'submit'"): `stages/rules.json`, from the first time it is said. The live loop
+  does this itself. *Rules said before the live gates* (at the probes, or in chat) go in with
+  `node tools/live.mjs rule "No legends on charts" --said "their words"`.
+- **A note about something later** ("the colours feel cold", while the look isn't on yet): the record keeps it, and it
+  is in the brief of the round that puts the design system on.
+
+After a record, read the listener's `fact` entries in `stages/live/<gate>/record.md` and check each one is in `brief/`.
+
+## 4. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -184,4 +134,7 @@ Read only the file for the phase `node tools/check.mjs` names:
 | Walker browser session left running | `node tools/walker.mjs <session> stop` (or wait 15m idle timeout). |
 | Guard blocked a needed external path | Add the path to `lab.json` `guard.read_allow` for that step only (`design_system.source` or `product_repo`), then remove it afterward. |
 | The owner wants the board on their phone | `node tools/board.mjs --share` (needs `cloudflared`) prints a link with a key in it. Only when they ask: anyone with the link can read the gates and leave notes. It ends with the server. |
+| The board says nobody is listening | `node tools/live.mjs wait <gate>` isn't running. Start it in the background: notes left meanwhile are picked up at once. |
+| A round is stuck: the builder died or went the wrong way | `node tools/live.mjs abandon <gate>`, then `live.mjs next <gate>`. The owner's version is untouched. Start a new builder with the message it prints. |
+| The owner undid something while the builder was working | `commit` says so and what to tell the builder. Do that; don't force it. |
 | Board cannot save | Restart `node tools/board.mjs` (`preview_start "board"`). Unsaved notes stay in the browser until reconnected. |

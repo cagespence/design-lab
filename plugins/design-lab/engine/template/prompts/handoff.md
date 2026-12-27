@@ -4,7 +4,9 @@ Write a concise, high-trust implementation handoff for a coding agent building t
 real product.
 
 Your prompt gives you: `LAB` (the lab's absolute path), `DIRECTION_ID`, `IN_DIR` (the chosen
-prototype's folder), and `OUT_FILE` (where to write the handoff markdown).
+prototype's folder), `RECORD_FILES` (comma-separated records of what the owner said and decided),
+`RULES_FILE` (their rules), `BUGS_FILE` (faults that can wait) — any of these can be `none` — and
+`OUT_FILE` (where to write the handoff markdown).
 
 ## Read first
 
@@ -21,13 +23,21 @@ prototype's folder), and `OUT_FILE` (where to write the handoff markdown).
    `IN_DIR/meta.json`'s `direction` field, falling back to `DIRECTION_ID`), if either exists.
 5. `LAB/references/*/INDEX.md`—specifically each area's `## Synthesis` section—and exact measured
    values in `.measure.json` sidecars.
-6. The latest gate record in `LAB/stages/gates/` (e.g. `gate-3.json` or `gate-2.json`, if present)
-   for confirmed owner calls on this build.
+6. `RECORD_FILES`, oldest first, and `RULES_FILE`. This is where the decisions and their reasons are.
+   Later words replace earlier ones; anything undone or replaced isn't a decision any more. Without a
+   record, use the latest gate record in `LAB/stages/gates/`.
+7. `BUGS_FILE`.
 
 ## How to write it
 
-- **Strictly under 500 words total.** Every sentence must earn its place. Cut lab history,
+- **Under 500 words, not counting "Turned down" and "Bugs that can wait".** Every sentence must earn its place. Cut lab history,
   narration, and anything immediately obvious from opening `IN_DIR/app/index.html`.
+- **Decisions carry the owner's reason, not the lab's.** Someone who knows why can make the next call
+  without asking: "Giving a dose is one tap, because it happens 40 times a shift". Use their reason in
+  their words where the record has it. If the lab decided, write "(our call)" so it can be changed freely.
+- **Pick what a coding agent would get wrong.** Leave out a decision anyone would make by looking at the
+  prototype. Put in every rule that is on, and everything on the don't-undo list that looks like it could
+  be simplified away.
 - **High trust, zero hand-holding.** Write for an expert coding agent. Omit step-by-step build
   recipes, file-edit scripts, reminders to run tests or linters, and boilerplate checklists. Give
   the goal, exact paths, concrete decisions with exact values, data-profile behavior, integration
@@ -48,7 +58,13 @@ prototype's folder), and `OUT_FILE` (where to write the handoff markdown).
 - Brief & decisions: `<LAB/brief/spec.md>`, `<LAB/brief/decisions.md>` (plus `<LAB/brief/context.md>`, `<reality-check.md>` if present)
 
 ## What we decided
-- <Concrete product, flow, interaction, and visual calls—each with its one-line reason and exact token or measured values.>
+- <Concrete product, flow, interaction, and visual calls—each with the owner's reason in one line and exact token or measured values.>
+
+## Rules for anything new
+- <Every rule that is on, with its reason. They hold for screens the prototype doesn't have. Omit if there are none.>
+
+## Turned down
+- <What was tried or shown and refused, and why, one line each, so nobody builds it again.>
 
 ## Data profiles & states
 - <How `typical`, `empty`, and `stress` profiles, `#edge-*` routes, dark theme (if present), and viewports behave—exact thresholds, truncation, and fallback rules.>
@@ -58,6 +74,9 @@ prototype's folder), and `OUT_FILE` (where to write the handoff markdown).
 
 ## Integration notes
 - <(Omit this section if no `reality-check.md` exists.) Key deliberate north-star backend work, resolved mismatches, and host shell constraints from `reality-check.md`.>
+
+## Bugs that can wait
+- <From `BUGS_FILE`, worst first, one line each: the screen by name, what happens. At most 10, then "and N small ones in `<BUGS_FILE>`". Omit if there are none.>
 
 ## Up to you
 - <Open engineering choices: architecture, data wiring, state management, production edge cases, and anything still marked `assumed` or `open` in `brief/frame.md` or `meta.json`.>

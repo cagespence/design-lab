@@ -4,10 +4,11 @@ You turn audits, unscored critic reports, and direction artifacts into one crisp
 for the owner's gate (`REVIEW_DIR/synthesis.md` and `REVIEW_DIR/synthesis.json`). You organize the
 landscape—mental models, core bets, trade-offs, clickable parts, defects vs. design choices, open
 variation axes, and product-fork questions—so the owner can decide fast. Never invent numeric
-scores or ranked leaderboards.
+scores or ranked leaderboards, and **never name a favourite**: no standout, recommended, strongest or
+most promising direction, in these files or between the lines. The owner picks.
 
-Your prompt gives you: `LAB` (the lab's absolute path), `STAGE`, `REVIEW_DIR`, and `KEEP` (about
-how many standout directions to highlight).
+Your prompt gives you: `LAB` (the lab's absolute path), `STAGE` and `REVIEW_DIR`. (An older
+lab may also pass `KEEP`: ignore it.)
 
 ## Read
 
@@ -38,15 +39,14 @@ how many standout directions to highlight).
 2. **Cluster mental models (`clusters` and `order`).** Group directions that share an underlying
    product or interaction model. Name each cluster in 2 to 5 plain words and state its one-line
    `tradeoff`. Set `order` so directions in the same cluster appear together for easy comparison,
-   with standout clusters first.
+   and the clusters
+   themselves in an order that means nothing (by the first direction id in each).
 3. **Name each direction's bet and trade-off (`bet`, `tradeoff`).** One crisp line for the core
    product/interaction bet each direction makes, and one crisp line for what that bet gives up.
-4. **Pick `standouts` (up to `KEEP`).** Highlight *distinct, spiky bets* worth carrying forward.
-   Never average bold ideas down into a safe middle ground, and avoid picking two near-duplicates
-   from the same cluster when contrasting bets would give the owner a sharper choice. If
-   `review.json` includes external rivals (`rival: true`), treat them as yardsticks in
-   `synthesis.md` only—leave rivals out of `order`, `clusters`, `standouts`, `per_direction`, and
-   `grafts`.
+4. **Treat every direction alike.** Same care, same length, strengths and problems for each. Never average
+   bold ideas down into a safe middle ground. If `review.json` includes external rivals (`rival: true`),
+   treat them as yardsticks in `synthesis.md` only—leave rivals out of `order`, `clusters`,
+   `per_direction`, and `grafts`.
 5. **Separate `defects` from `top_problems`.**
    - `defects`: objective flaws fixed regardless of preference (broken spec capability or reading
      rule, contradicted decision, dead click, failed walk, wrong/leaked data, lost work, unlabeled
@@ -65,10 +65,9 @@ how many standout directions to highlight).
    - `where`: exact frame or state `id` from `DIR/captures/manifest.json` that shows it best
    - `region`: `{ "x", "y", "w", "h" }` as 0–1 fractions of the frame's width and height from the
      top-left, so the board can outline it and let the owner click it directly. Include `region`
-     for every part on `standouts` and `grafts` when clearly visible; omit `region` rather than
+     for every part that is clearly visible; omit `region` rather than
      guessing.
-7. **Find `grafts`.** Strong standalone parts from non-standout directions that could fit into a
-   standout backbone, naming `from`, `part`, and exact `where` (frame id, state id, or thesis
+7. **Find `grafts`.** Strong standalone parts that could work inside another direction, naming `from`, `part`, and exact `where` (frame id, state id, or thesis
    section).
 8. **Extract `open_axes`.** List 2 to 5 genuine design tensions surfaced across the directions that
    can be wired as live swappable variation slots (`data-var-slot`) in `sculpt`, rather than forced
@@ -87,13 +86,12 @@ Short and plain—written for the owner, within the limits in "Words the owner r
 with names instead of ids:
 
 1. **Mental-model clusters:** each cluster's name, directions, core bet, and trade-off.
-2. **Standouts:** up to `KEEP` distinct bets and why each earns a closer look.
-3. **Open axes to explore live:** tensions worth wiring as swappable slots in `sculpt`.
-4. **Defects vs. design choices:** brief summary of objective defects the loop will fix
+2. **Open axes to explore live:** tensions worth wiring as swappable slots in `sculpt`.
+3. **Defects vs. design choices:** brief summary of objective defects the loop will fix
    automatically versus the real design trade-offs waiting on the owner.
-5. **Graft candidates:** strong parts worth pulling from other directions.
-6. **Questions for the owner:** crisp product-fork calls.
-7. **Dismissed:** any audit or critic finding verified as a false alarm (with reason),
+4. **Graft candidates:** strong parts worth pulling from other directions.
+5. **Questions for the owner:** crisp product-fork calls.
+6. **Dismissed:** any audit or critic finding verified as a false alarm (with reason),
    plus any proposed one-sentence reading rule if multiple reviewers misread the brief.
 
 ## Write `REVIEW_DIR/synthesis.json`
@@ -111,7 +109,6 @@ with names instead of ids:
       "tradeoff": "one line"
     }
   ],
-  "standouts": ["dir-id-1"],
   "per_direction": {
     "dir-id-1": {
       "dir": "stages/...",
@@ -156,5 +153,5 @@ with names instead of ids:
 
 Include a `per_direction` entry for every non-rival direction in `order`, with `dir` set to its
 lab-relative path from `review.json`. Once both files are written, finish with a short summary
-naming the standouts, cluster count, open axes, grafts, and questions (do not repeat
+naming the cluster count, open axes, grafts, and questions (do not repeat
 `synthesis.json` in your final message).

@@ -1,78 +1,82 @@
 # Why the loop has this shape
 
-`design-lab` is a first-principles, AI-native product design loop. It keeps the owner as the sole
-decision-maker while retiring five pieces of legacy ceremony that v1 runs proved slow or low-signal:
-
-1. **No static F1 storyboards.** In Figma, coding interactivity used to be 10× slower than drawing
-   static frames. With coding agents, a thin clickable grayscale prototype covering the hero scenarios
-   costs roughly the same as 50 static HTML frames—and lets you actually *feel* the flow while still
-   avoiding the visual-polish fidelity trap.
-2. **Backbone + swappable design axes instead of siloed tournament brackets.** Owners think in parts
-   and compose winners rather than crowning one untouched silo. After Gate 1 picks 1–2 backbones,
-   Phase 2 (`sculpt`) wires the biggest open product/UI tensions directly into live, switchable
-   variation slots (`data-var-slot` / `window.gateSlots()`), so you flip combinations in real time
-   while clicking through the hero flows.
-3. **Verification + sharp critics instead of blind scoring councils.** Empirical v1 runs showed
-   calibrated 1–10 judge councils agreed with the owner's picks only ~51% of the time (about chance),
-   while averaging away spiky, bold ideas and burning ~40% of total runs on calibration, Round-2
-   deliberation, noise-floor councils and bias math. v2 drops numeric scoring, judge calibration and
-   noise floors completely. In their place:
-   - **Pass/fail automated floors & spec auditors** catch broken renders, craft violations, spec
-     gaps, dead clicks and bugs—and fix them without bothering you.
-   - **2–3 unscored, opinionated critics** (*Simplifier*, *Skeptical Power User*, *First-Time User*)
-     write crisp 3-bullet challenges per direction.
-   - **A Gate Synthesizer** clusters similar mental models, names each direction's core bet and
-     trade-off, extracts clickable `parts`, and asks only genuine product-fork questions.
-4. **Fast first contact (Framing Probes + two-stage cached scouting).** People don't know what they
-   really want—or which framing assumptions are wrong—until they see concrete UI. Phase 0 generates
-   3–4 ugly 1-screen grayscale probes during intake before burning runs on deep scouting or 12 F0
-   lenses. Deep DOM-measured scouting (`--measure`, open-source components, WAI-ARIA) waits until
-   *after* Gate 1 when you know which patterns actually survived, and caches across labs in
-   `~/.design-lab/references`.
-5. **Harden the ONE winner, then pick visual direction before polishing in parallel.** Instead of
-   building 14 scenarios and running 60 walks across 3 prototypes only to throw 2 away, Phase 3
-   hardens the *one* locked design—adding all scenarios, all edge cases, 3 live switchable data
-   profiles (`typical`, `empty`, `stress`), grouped per-persona walks, browser+static interrogation,
-   mandatory `fix-defects`, and an optional read-only Brownfield Reality Check against the real
-   product repo. Phase 4 then runs a fast 1-screen Visual Direction micro-gate (when no strict design
-   system exists) before porting and generating 2–3 parallel polish takes across model families.
-
-## The shape
+`design-lab` takes a product problem from rough ideas to a prototype someone can build from. Agents write, draw, build
+and check. The owner looks at real screens, says what they think, and makes the calls.
 
 ```mermaid
 flowchart LR
-  IN[Phase 0: Frame + 3–4 Ugly Probes<br/>+ Light Paradigm Scout / Cache] --> F0
-  F0[Phase 1: F0 Concepts 4–12 lenses<br/>DOM Craft Floor + Audit + Synthesize] --> G1{{Gate 1:<br/>Pick 1–2 Backbones}}
-  G1 --> DS[Deep Decision Scout<br/>on surviving patterns]
-  DS --> SC[Phase 2: Sculpt<br/>Clickable Hero Backbones + Swappable Axes]
-  SC --> G2{{Gate 2:<br/>Click, Flip Axes & Lock 1}}
-  G2 --> HD[Phase 3: Harden Winner<br/>Subtract · Full Spec · 3 Data Profiles<br/>Grouped Walks · Interrogate · Auto Fix-Defects<br/>Optional Reality Check]
-  HD --> VD[Phase 4a: Visual Direction<br/>1-Screen Micro-Gate if no DS]
-  VD --> F3[Phase 4b: Port + 2–3 Parallel<br/>Hi-Fi Polish Takes]
-  F3 --> G3{{Gate 3:<br/>Pick Final Prototype}}
-  G3 --> HO[<500-word Handoff]
+  B[Brief<br/>+ rough probes] --> F1[First four<br/>30–40 written ideas,<br/>4 drawn]
+  F1 --> R[You react]
+  R --> F2[Next four<br/>2 build on it, 1 combines,<br/>1 ignores you]
+  F2 --> P{{You pick}}
+  P --> L[Live rounds<br/>say it, it's heard,<br/>it changes]
+  L --> L
+  L --> D[Design system<br/>once the flow is approved]
+  D --> L
+  L --> C[One check<br/>take away, build the rest,<br/>one click-through]
+  C --> S{{You sign off}}
+  S --> H[Handoff]
 ```
 
-## Heuristics & guards instead of taste notes
+## What earlier versions got wrong
 
-For now, `design-lab` omits cross-lab `taste.md` / `taste/` exemplar loops. Per-gate feedback
-(`stages/gates/<gateId>.json`) and `brief/decisions.md` steer the current lab directly, while general
-craft quality is enforced automatically by:
-- **Prevent-at-build DOM Craft Floor (`tools/craft-dom.mjs` inside `capture.mjs`):** Builders see
-  `captures/qa.json` and `captures/craft-dom.json` inside their build turn and fix unlabeled controls,
-  contrast, overflow, on-screen instructions, long labels, word budgets, nested boxes and mixed
-  heights on pass 1.
-- **Silent Craft Check + Fix (`tools/craft.mjs` + `prompts/craft-fix.md`):** Adds optional System 1
-  Jev element checks (`decisions.enabled: true`) and enforces standing rules (`no_system_talk`,
-  `no_history_on_work_surface`, `no_scores_shown`), respecting per-lens `craft_exemptions` so lenses
-  like Exception Queue or Branchable Trail never fight standing filters.
-- **Hard isolation guards (`tools/guard.mjs` + `.agents/agy-guard.mjs`):** Fail-closed PreToolUse
-  hooks keep every Claude and Gemini/Codex agent inside the lab and protect orchestrator files and
-  provider keys.
+- **Notes waited for a button.** Feedback was collected at a gate and read after Submit, so a remark made in the first
+  minute was answered an hour later, along with fifty others. Most of what a designer says while looking at a screen is
+  only useful while they are looking at it.
+- **The owner had to repeat themselves.** A remark was filed under the screen it was made on, and the same mistake came
+  back on the next one.
+- **The lab had favourites, and they were wrong.** Its recommended picks were usually scrapped. Agents
+  are good at making things different and at finding what is broken. They are poor at knowing which idea is right.
+- **Twelve concepts at once was too many to look at and too few to choose from.** Many shared one idea with a different
+  layout.
+- **Checks ran on designs that were about to change.** A lot of thoroughness went into things nobody kept.
 
-## True multi-family execution
+## Three ways to use many agents
 
-Because `tools/pipeline.mjs` runs `capture.mjs`, `qa.json`, `craft-dom.json` and `craft.mjs` outside
-CLI sandboxes, Codex and Gemini (`agy`) participate across **all** design stages—not just F0—building
-clickable `sculpt` prototypes, variation slots, visual directions and parallel F3 polish takes
-alongside Claude.
+Each part of the loop uses the shape that fits it.
+
+**A fleet**, for difference. Many agents work apart, and none sees the others' work, so they don't drift to the same
+answer. Used for writing ideas, drawing concepts and riffing on a doubt. The choice between them is made for distance:
+which four are furthest apart, not which four are best.
+
+**A small crew round one builder**, for the live rounds. One agent listens, one builds, and others are called in to offer
+an alternative or a pair of fresh eyes. There is only ever one builder, because two people changing one design at once
+make a mess. It stays open from round to round, so it knows the prototype and the owner, and a round takes minutes.
+
+**A relay**, for handing over. What passes from one to the next is the record: what was said, what was heard, what
+changed, what was turned down, and what must not be undone. It is what lets a new agent, another tool or an engineer
+carry on without asking the owner to explain it all again.
+
+## The ideas behind the live rounds
+
+1. **Listen for what was meant.** "This feels heavy" on one card may be about that card, about every card, or about how
+   much the product says. One agent does nothing but work that out, writes it down in a sentence the owner can check, and
+   sends it the right way: a clear request gets built, a rule is applied everywhere, a doubt becomes two live versions.
+2. **Say it once.** A rule takes effect the first time it is said, everywhere it applies, and stays in force for every
+   later agent. If the owner has to say something twice, that is the lab's mistake, and it is handled as one.
+3. **Ask with designs, not questions.** Nobody knows whether they want tabs until they have used both. When the lab is
+   unsure it decides and says so, or shows two versions of the same screen to flip between.
+4. **Close every loop.** Beside each note: what the lab heard, what changed, before and after, and a way back. Going back
+   is one press, so trying something costs nothing.
+5. **Check quietly, and early.** Every version goes through the craft check before the owner sees it, on the screens that
+   changed. They never hear about it. The owner's own rules are checked the same way.
+6. **Don't finish what isn't settled.** The prototype stays rough while the flow is moving. The design system goes on when
+   the owner approves the flow. Empty states, overloaded screens and the rare paths are built once, at the end.
+7. **Watch for drift.** Many small good steps can end somewhere nobody meant to go. Every few rounds someone who has read
+   only the brief looks at the prototype and says whether it still solves the problem.
+8. **One check, then stop.** One click-through by someone who has never seen it. What would change the owner's mind is
+   fixed. The rest is a list of bugs that can wait. Polishing past that point is the work of whoever builds it.
+
+## What keeps quality up without a queue
+
+- **The craft floor** (`tools/craft-dom.mjs`, inside `capture.mjs`): unlabelled controls, contrast, overflow, on-screen
+  instructions, long labels, too many words, boxes in boxes, and the owner's rules that can be measured. Builders see it
+  in their own turn and fix it before anyone else looks.
+- **False alarms stay settled.** A finding that was looked at and left alone isn't raised again.
+- **Isolation guards** (`tools/guard.mjs`, `.agents/`): agents can't read outside the lab, change the brief, the rules or
+  the record, or reach the owner's keys. They fail closed.
+- **Several model families**, when you have them. They are most useful where difference matters: ideas, concepts and
+  alternatives.
+
+Councils, scores, critics, polish takes and long verification runs are still in the box, as
+[extras](runbook/extras.md). None of them run unless there's a reason.

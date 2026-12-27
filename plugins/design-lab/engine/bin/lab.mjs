@@ -2,16 +2,20 @@
 // Create or upgrade a design lab.
 //
 //   node lab.mjs init <dir> [--name "Checkout"] [--no-git] [--force]
-//   node lab.mjs upgrade <dir> [--dry-run] [--to-v2]
+//   node lab.mjs upgrade <dir> [--dry-run] [--to-v3]
 //   node lab.mjs doctor [dir] [--json]
 //   node lab.mjs version
 //
 // init copies the engine template and library (critics, lenses) into <dir>, records installed
 // engine files in <dir>/.engine.json, and runs `git init`. Each lab is self-contained.
 //
-// A lab started on version 1 gets the new gate board and keeps its own loop: the two versions number their
-// gates differently, so v2 would misread how far it had got. --to-v2 moves one over at the only place the two
-// meet, once gate 1 (the F0 pick) is recorded and nothing after it is.
+// A version 2 lab is upgraded in place. Its records stay as they are, and it carries on from the furthest gate
+// it reached (tools/check.mjs reads them); lab.json is the lab's own and is never touched, since every setting
+// it lacks has a default.
+//
+// A lab started on version 1 gets the new gate board and keeps its own loop: it numbers its gates differently,
+// so this version would misread how far it had got. --to-v3 (or --to-v2, its old name) moves one over at the
+// only place the two meet, once gate 1 (the F0 pick) is recorded and nothing after it is.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -24,7 +28,7 @@ const ENGINE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = join(ENGINE, 'template');
 const LIBRARY = join(ENGINE, 'library');
 const PLUGIN_JSON = join(ENGINE, '..', '.claude-plugin', 'plugin.json');
-const VERSION = existsSync(PLUGIN_JSON) ? JSON.parse(readFileSync(PLUGIN_JSON, 'utf8')).version : '2.0.1';
+const VERSION = existsSync(PLUGIN_JSON) ? JSON.parse(readFileSync(PLUGIN_JSON, 'utf8')).version : '3.0.0';
 
 // Paths (relative to the lab) that the engine owns. Everything else belongs to the lab.
 const ENGINE_OWNED = [
@@ -51,12 +55,12 @@ const name = flag('--name');
 const noGit = has('--no-git');
 const force = has('--force');
 const dryRun = has('--dry-run');
-const toV2 = has('--to-v2');
+const move = [has('--to-v3'), has('--to-v2')].some(Boolean);
 const asJson = has('--json');
 const [cmd, dirArg] = args;
 
 // What the gate board needs. Nothing else in a lab imports these, so a v1 lab can have the new ones.
-const BOARD = ['board/app', 'tools/board.mjs', 'tools/voice.mjs', 'tools/voice-worker.py', 'prompts/voice-clean.md'];
+const BOARD = ['board/app', 'tools/board.mjs', 'tools/live-core.mjs', 'tools/voice.mjs', 'tools/voice-worker.py', 'prompts/voice-clean.md'];
 
 const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 16);
 function walk(root, base = root) {
@@ -66,7 +70,7 @@ function walk(root, base = root) {
 }
 const engineFiles = () => ENGINE_OWNED.flatMap((p) => walk(join(TEMPLATE, p), TEMPLATE)).sort();
 
-const EXECUTABLES = ['tools/shoot.mjs', 'tools/check.mjs', 'tools/guard.mjs', 'tools/pipeline.mjs', 'tools/voice-worker.py', '.agents/agy-guard.mjs'];
+const EXECUTABLES = ['tools/shoot.mjs', 'tools/check.mjs', 'tools/guard.mjs', 'tools/pipeline.mjs', 'tools/live.mjs', 'tools/voice-worker.py', '.agents/agy-guard.mjs'];
 
 function ensureExecutables(lab) {
   for (const f of EXECUTABLES) {
@@ -187,8 +191,8 @@ function upgradeBoard(lab, record, backupRoot) {
   if (kept.length) console.log(`  The lab had changed these; ${dryRun ? 'they would be' : 'old copies are'} in ${relative(lab, backupRoot)}/:\n    ${kept.join('\n    ')}`);
 }
 
-// Why a v1 lab can't move to the v2 loop now, or null. Reads the gates by what they were about, not their numbers.
-function blockedFromV2(lab) {
+// Why a v1 lab can't move to this version's loop now, or null. Reads the gates by what they were about, not their numbers.
+function blockedMove(lab) {
   const gates = existsSync(join(lab, 'board/gates')) ? readdirSync(join(lab, 'board/gates')).filter((id) => existsSync(join(lab, 'board/gates', id, 'gate.json'))) : [];
   const stage = (id) => JSON.parse(readFileSync(join(lab, 'board/gates', id, 'gate.json'), 'utf8')).stage;
   const recorded = (id) => existsSync(join(lab, 'stages/gates', `${id}.json`));
@@ -197,8 +201,23 @@ function blockedFromV2(lab) {
   const done = later.find(recorded);
   if (done) return { why: `It's past the point where the versions meet: ${done} (${stage(done)}) is recorded. Finish it on version 1.` };
   const said = later.find((id) => { const p = join(lab, 'stages/gates', `${id}.feedback.json`); if (!existsSync(p)) return false; const f = JSON.parse(readFileSync(p, 'utf8')); return f.submitted || f.notes?.length || f.picks?.length; });
-  if (said) return { why: `You've already left notes on ${said} (${stage(said)}), and version 2 has no such step to read them. Finish it on version 1.` };
+  if (said) return { why: `You've already left notes on ${said} (${stage(said)}), and version 3 has no such step to read them. Finish it on version 1.` };
   return { later };
+}
+
+// Where a version 2 lab carries on, in words. tools/check.mjs says the same with the commands.
+function resumesAt(lab) {
+  const recorded = (id) => existsSync(join(lab, 'stages/gates', `${id}.json`));
+  const kept = (id) => { const g = JSON.parse(readFileSync(join(lab, 'stages/gates', `${id}.json`), 'utf8')); return [...(g.kept ?? []), ...(g.nudged ?? [])].map((d) => d.id); };
+  if (recorded('gate-3')) return 'It is finished, and stays finished.';
+  if (recorded('gate-2')) return `It carries on in the live rounds, with the prototype you picked (${kept('gate-2').join(', ') || 'see gate-2'}).`;
+  if (recorded('gate-1')) {
+    const ids = kept('gate-1');
+    const built = ids.length && ids.every((id) => existsSync(join(lab, 'stages/sculpt', id, 'app/index.html')));
+    return built ? 'It carries on in the live rounds, with the prototypes it already has.' : 'It carries on from your pick: the first prototype comes next, then the live rounds.';
+  }
+  const drawn = existsSync(join(lab, 'stages/F0')) && readdirSync(join(lab, 'stages/F0')).some((d) => existsSync(join(lab, 'stages/F0', d, 'meta.json')));
+  return drawn ? 'It carries on at the first gate, with the concepts already drawn.' : 'Nothing is picked yet, so it starts on the new first phase: many written ideas, four of them drawn.';
 }
 
 if (cmd === 'version') {
@@ -244,23 +263,25 @@ Next:
      or fill in lab.json and brief/ yourself and follow RUNBOOK.md.
   4. node tools/check.mjs shows what's missing and the next step.`);
 } else if (cmd === 'upgrade') {
-  if (!dirArg) { console.error('usage: lab.mjs upgrade <dir> [--dry-run] [--to-v2]'); process.exit(2); }
+  if (!dirArg) { console.error('usage: lab.mjs upgrade <dir> [--dry-run] [--to-v3]'); process.exit(2); }
   const lab = resolve(dirArg);
   if (!existsSync(join(lab, 'lab.json'))) { console.error(`${lab} has no lab.json. Is it a design lab?`); process.exit(1); }
   const record = existsSync(join(lab, '.engine.json')) ? JSON.parse(readFileSync(join(lab, '.engine.json'), 'utf8')) : { files: {} };
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupRoot = join(lab, '.engine-backup', stamp);
-  if (toV2 && !isV1(lab, record)) { console.error(`${lab} is already on version 2. Leave out --to-v2.`); process.exit(1); }
+  const v1 = isV1(lab, record);
+  const major = Number((record.engine_version ?? '').split('.')[0]) || null;
+  if (move && !v1) { console.error(`${lab} is past version 1 already. Leave out --to-v3: upgrade does the rest.`); process.exit(1); }
   let aside = [];
-  if (isV1(lab, record)) {
-    const { why, later } = blockedFromV2(lab);
-    if (!toV2) {
+  if (v1) {
+    const { why, later } = blockedMove(lab);
+    if (!move) {
       upgradeBoard(lab, record, backupRoot);
-      if (!why) console.log('  It could also move to the version 2 loop now: run this again with --to-v2.');
+      if (!why) console.log('  It could also move to the version 3 loop now: run this again with --to-v3.');
       process.exit(0);
     }
-    if (why) { console.error(`Can't move ${lab} to version 2. ${why}\nNothing was changed. Without --to-v2 it gets the new gate board only.`); process.exit(1); }
-    // An open v1 gate would sit where v2 puts its own.
+    if (why) { console.error(`Can't move ${lab} to version 3. ${why}\nNothing was changed. Without --to-v3 it gets the new gate board only.`); process.exit(1); }
+    // An open v1 gate would sit where this version puts its own.
     aside = later;
     if (!dryRun) for (const id of later) {
       const to = join(lab, 'stages/v1-gates', id); mkdirSync(to, { recursive: true });
@@ -302,10 +323,11 @@ Next:
   console.log(`  ${report.added.length} added, ${report.updated.length} updated, ${report.removed.length} removed, ${report.unchanged} unchanged.`);
   if (report.removed.length) console.log(`  Removed (no longer part of the engine): ${report.removed.join(', ')}`);
   if (report.backed_up.length) console.log(`  The lab had changed these; ${dryRun ? 'they would be' : 'old copies are'} in ${relative(lab, backupRoot)}/ — merge back any lab-specific fixes:\n    ${report.backed_up.join('\n    ')}`);
-  if (aside.length) console.log(`  Version 2 goes from the first ideas straight to clickable prototypes, so ${aside.join(', ')} ${dryRun ? 'would be' : 'is'} set aside in stages/v1-gates/.`);
-  if (newCritics.length && !(toV2 && dryRun)) console.log(`  New library critics you may want (copy from ${relative(lab, join(LIBRARY, 'critics'))}): ${newCritics.join(', ')}`);
+  if (aside.length) console.log(`  Version 3 goes from the first ideas straight to a clickable prototype, so ${aside.join(', ')} ${dryRun ? 'would be' : 'is'} set aside in stages/v1-gates/.`);
+  if (newCritics.length && !(move && dryRun)) console.log(`  New library critics you may want (copy from ${relative(lab, join(LIBRARY, 'critics'))}): ${newCritics.join(', ')}`);
+  if (v1 || major === 2) console.log(`  ${resumesAt(lab)}`);
   console.log('  Then run: node tools/check.mjs');
 } else {
-  console.error('usage: lab.mjs init <dir> [--name "…"] | upgrade <dir> [--dry-run] [--to-v2] | doctor [dir] [--json] | version');
+  console.error('usage: lab.mjs init <dir> [--name "…"] | upgrade <dir> [--dry-run] [--to-v3] | doctor [dir] [--json] | version');
   process.exit(2);
 }

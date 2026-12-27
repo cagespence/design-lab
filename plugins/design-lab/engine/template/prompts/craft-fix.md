@@ -20,9 +20,11 @@ and `OUT_FILE` (`DIR/craft/fixed-r<ROUND>.json`).
    - `settled` and `earlier`: already-resolved items and prior round fixes—preserve them.
 3. `LAB/brief/spec.md`, `LAB/brief/decisions.md`, and `LAB/lab.json` (`craft.product`,
    `craft.audience`, `craft.content_note`, `craft.rules`).
-4. `DIR/defects-fixed.md` and `DIR/applied.md`, if present. Every fix and applied change there is
+4. The owner's words, if there are any: `LAB/stages/rules.json` (the rules that are on) and
+   `record.md` in `LAB/stages/live/*/` (its don't-undo list).
+5. `DIR/defects-fixed.md` and `DIR/applied.md`, if present. Every fix and applied change there is
    deliberate—preserve them.
-5. `DIR/meta.json` and the source files in `DIR` (frame HTML files or `DIR/app/` + `DIR/states.json`),
+6. `DIR/meta.json` and the source files in `DIR` (frame HTML files or `DIR/app/` + `DIR/states.json`),
    plus the relevant PNGs in `DIR/captures/` (and any `crop` image cited on a `to_fix` finding) so
    you inspect each element in context before editing.
 
@@ -34,18 +36,24 @@ sequence and stop at the first branch that honestly fits:
 1. **Purpose.** Look at the screenshot and ask what job this element or copy is doing. Is it real
    product content (see `craft.content_note`), required by `spec.md` or `decisions.md`, or leftover
    UI chrome/noise?
-2. **False alarm (`action: "false_alarm"`).** If the check misclassified real product content (for
+2. **The owner's own rule (`check: "owner_rule"`).** Always fix it: they said it, and a screen that still
+   breaks it means saying it twice. Fix every place on this direction with the same fault, not just the
+   one flagged. Never record it as `false_alarm` to be done with it. Only if the check matched something
+   the owner clearly didn't mean (the word "legend" in a customer's name), record `false_alarm` and say
+   exactly what was matched and why the rule doesn't reach it.
+3. **False alarm (`action: "false_alarm"`).** If the check misclassified real product content (for
    example, a participant quote flagged as an instruction, a domain timecode flagged as a timestamp,
    or a pattern covered by `exemptions` / `rules_off`), do NOT warp the UI to silence the check.
    Leave the code untouched and record `false_alarm` with a brief reason; `craft.mjs` will settle
    those `finding_ids` so future rounds skip them.
-3. **Level-up (`action: "level_up"`).** If fixing the finding would delete a real product capability,
-   break `spec.md` or `decisions.md`, or silently settle an open product question (for example,
-   whether history, system commentary, or an estimate belongs on the work surface), do NOT hack
-   around it or hide it behind a vague icon. Leave the code untouched, mark `level_up`, and write a
-   crisp plain-language product question for the owner (never mentioning the craft check) so
-   `synthesize.md` can surface it at the gate.
-4. **Smallest real fix (`action: "fixed"`).** When the finding is genuine UI craft friction, pick
+4. **Level-up (`action: "level_up"`).** If the fault is in the design itself — fixing it would delete a real
+   product capability, break `spec.md` or `decisions.md`, change the flow, undo something the owner
+   praised, or silently settle an open product question (whether history belongs on the work surface) —
+   do NOT hack around it or hide it behind a vague icon. Leave the code untouched, mark `level_up`, and
+   hand it back as **a choice between two versions**: `question` (up to 12 words, what is being compared)
+   and `between`, two names of 2 to 5 words, the one that is there now first. Never mention the craft
+   check. The lab shows the owner both, or decides; it doesn't send them a question to answer.
+5. **Smallest real fix (`action: "fixed"`).** When the finding is genuine UI craft friction, pick
    the smallest change in this priority order:
    - **Remove:** delete redundant instructions, keyboard legends, system self-talk, duplicate
      visible counts, build vocabulary, or decorative nested boxes/borders.
@@ -60,6 +68,8 @@ sequence and stop at the first branch that honestly fits:
 
 ## Guardrails
 
+- A craft fix never changes the flow: same steps, screens, order and controls. It never undoes a line on
+  the don't-undo list, and never breaks one of the owner's rules to satisfy a check. The owner wins.
 - Keep the direction's mental model, layout structure, frame/state ids, routes, `states.json`,
   variation slots (`data-var-slot` / `window.gateSlots()`), data profiles
   (`window.gateDataProfiles()` / `window.gateSetDataProfile()`), and `data-main` attributes.
@@ -93,7 +103,8 @@ sequence and stop at the first branch that honestly fits:
       "element_text": "exact text or label",
       "action": "fixed|false_alarm|level_up",
       "change": "concrete change made, why it is a false alarm, or why it needs a product call",
-      "question": "optional crisp owner product question when action is level_up"
+      "question": "only for level_up: what the two versions compare",
+      "between": ["What is there now", "The other way"]
     }
   ]
 }
@@ -105,8 +116,8 @@ Set `round` to the integer value of `ROUND`.
    three compact lists:
    - `### Fixed` — one line per fix (check, frame, what changed).
    - `### False alarms` — one line per settled false alarm (finding id, why).
-   - `### level_up` — one bullet per `level_up` item, written strictly as a plain product question
-     the owner can answer at the gate (no mention of checks, scripts, or rules).
+   - `### level_up` — one bullet per `level_up` item: the question and the two versions, in plain words
+     (no mention of checks, scripts, or rules).
 
 Finish with a one-line confirmation naming counts of `fixed`, `false_alarm`, and `level_up` items
 (do not repeat `OUT_FILE` JSON in your final message).

@@ -21,6 +21,11 @@ note only fixes what a builder may do.
   `captures/craft-dom.json`), then open the PNGs it writes and clear every objective QA and DOM
   craft finding before you finish. You have no browser-pane tools on purpose: a shared pane shows
   other agents' work.
+- In live rounds you stay open. Each later message names the next brief, sends back faults to fix, or
+  tells you a round was dropped: do that round by the same prompt, with what you already know about
+  the prototype. The owner is waiting, so work in minutes. You write in `stages/live/<gate>/work/` and
+  nowhere else, and you finish by writing `round.json` last.
+- What the owner praised or decided is binding, also when you would do it differently.
 - Return exactly what your prompt asks for.
 
 The lab enforces its boundary: a call that reaches outside the lab, or into a file only the

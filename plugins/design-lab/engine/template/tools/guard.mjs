@@ -8,7 +8,11 @@
 //   - Write, Edit, MultiEdit, NotebookEdit outside the lab or into orchestrator-owned paths;
 //   - Bash commands naming paths outside the lab in home or temp folders, or mutating protected paths;
 //   - macOS Keychain CLI calls (`security ...`);
-//   - orchestrator-only scripts (decide, craft, refs-cache, pipeline, gate, jobs, families, family-batch, pack, board).
+//   - orchestrator-only scripts (decide, craft, refs-cache, pipeline, gate, jobs, families, family-batch, pack, board,
+//     live, ideas).
+//
+// In the live loop's folder (stages/live/<gate>/) agents write only in work/, options/, heard/ and fresh/. The rest
+// of it, and the owner's rules (stages/rules.json), belong to the tools. Reading it is allowed.
 //
 // Allows builders to run deterministic local tools (capture.mjs, craft-dom.mjs, walker.mjs) with
 // zero API keys or Keychain access, so builders fix QA and deterministic craft issues on pass 1.
@@ -22,8 +26,10 @@ const PROTECTED = [
   'brief', 'lab.json', 'prompts', 'critics', 'lenses.json',
   'tools', 'workflows', 'AGENTS.md', 'CLAUDE.md', 'RUNBOOK.md', 'runbook', 'PROCESS.md',
   '.claude', '.agents', '.engine.json', '.git', 'board', 'package.json',
-  'stages/gates', 'stages/runs', 'stages/decisions',
+  'stages/gates', 'stages/runs', 'stages/decisions', 'stages/rules.json', 'stages/live',
 ];
+// What an agent may write in inside stages/live/<gate>/. Never the folder itself: only what is in it.
+const LIVE_OPEN = new Set(['work', 'options', 'heard', 'fresh']);
 const BARE_DIR_PROTECTED = new Set(['brief', 'prompts', 'critics', 'tools', 'workflows', 'runbook', 'board']);
 const KEYCHAIN = /(?:^|[\s;|&(`$'"\/])security(?=$|[\s;|&)`'"])/;
 const RUN = String.raw`(?:\b(?:node|bun|deno)\b[^;|&\n]*?|(?:^|[;|&\n(\x60]\s*)(?:\.\/)?)[\w./-]*?`;
@@ -39,8 +45,10 @@ const ORCHESTRATOR_SCRIPTS = [
   [new RegExp(`${RUN}\\bfamily-batch\\.mjs\\b`), 'tools/family-batch.mjs'],
   [new RegExp(`${RUN}\\bpack\\.mjs\\b`), 'tools/pack.mjs'],
   [new RegExp(`${RUN}\\bboard\\.mjs\\b`), 'tools/board.mjs'],
+  [new RegExp(`${RUN}\\blive(?:-core)?\\.mjs\\b`), 'tools/live.mjs'],
+  [new RegExp(`${RUN}\\bideas\\.mjs\\b`), 'tools/ideas.mjs'],
 ];
-const ORCHESTRATOR_BASENAMES = new Map(ORCHESTRATOR_SCRIPTS.map(([, p]) => [basename(p), p]));
+const ORCHESTRATOR_BASENAMES = new Map([...ORCHESTRATOR_SCRIPTS.map(([, p]) => [basename(p), p]), ['live-core.mjs', 'tools/live-core.mjs']]);
 const SHARED_BROWSER = /^mcp__(Claude_Browser|claude-in-chrome|computer-use|playwright|remote-devices)__|^mcp__plugin_[^_]*chrome-devtools|^mcp__.*(browser|chrome|puppeteer|computer)/i;
 const READS = { Read: 'file_path', Glob: 'path', Grep: 'path', LS: 'path', NotebookRead: 'notebook_path' };
 const WRITES = { Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' };
@@ -71,11 +79,32 @@ function readAllow() {
   return (cfg.guard?.read_allow ?? []).filter(Boolean).map((p) => realOr(resolve(LAB, p.replace(/^~(?=$|\/)/, homedir()))));
 }
 
-function protectedHit(absPath) {
-  return PROTECTED.find((f) => inside(absPath, join(LAB, f))) ?? null;
+export function protectedHit(absPath) {
+  const hit = PROTECTED.find((f) => inside(absPath, join(LAB, f))) ?? null;
+  if (hit !== 'stages/live') return hit;
+  const [, area, ...rest] = relative(join(LAB, 'stages/live'), absPath).split(/[\\/]/);
+  return LIVE_OPEN.has(area) && rest.length ? null : 'stages/live: only what is inside work/, options/, heard/ and fresh/ is open to agents';
+}
+
+// For what removes, moves or overwrites a whole folder: a protected path itself, a folder that holds one
+// (stages/ holds stages/live), or a pattern that could name either (stages/*).
+function takesProtected(absPath) {
+  const hit = protectedHit(absPath);
+  if (hit) return hit;
+  const parts = relative(LAB, absPath).split(/[\\/]/).filter(Boolean);
+  if (parts[0] === '..') return null;
+  const matches = (glob, name) => (/[*?[]/.test(glob)
+    ? new RegExp(`^${glob.replace(/\[[^\]]*\]?|[*?]|[^*?[]+/g, (m) => (m === '*' ? '.*' : m === '?' || m[0] === '[' ? '.' : m.replace(/[.+^${}()|\]\\]/g, '\\$&')))}$`).test(name) && (!name.startsWith('.') || glob[0] === '.')
+    : glob === name);
+  const held = PROTECTED.find((f) => { const want = f.split('/'); return parts.every((p, i) => i >= want.length || matches(p, want[i])); });
+  if (!held) return null;
+  // `stages/live/*/work/x` reaches past the protected name into a folder agents may write in.
+  if (held === 'stages/live' && parts.length > 4 && LIVE_OPEN.has(parts[3])) return null;
+  return held;
 }
 
 const MUTATING_BINS = new Set(['tee', 'rm', 'rmdir', 'chmod', 'chown', 'chgrp', 'truncate', 'unlink', 'touch', 'mkdir', 'shred', 'cpio']);
+const REMOVING_BINS = new Set(['rm', 'rmdir', 'shred', 'unlink', 'chmod', 'chown', 'chgrp']); // of those, the ones that reach a whole folder
 const LINK_BINS = new Set(['ln', 'link']);
 const SHELL_BINS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish']);
 const INLINE_LANG_BINS = new Set(['python', 'python3', 'python2', 'pypy3', 'ruby', 'perl']);
@@ -86,6 +115,7 @@ const CONTROL_KEYWORDS = new Set(['!', 'if', 'then', 'elif', 'else', 'do', 'whil
 const shellQuote = (s) => (s === '' || /[\s'"\\;|&()<>`$]/.test(s) ? `'${s.replace(/'/g, `'\\''`)}'` : s);
 const GIT_MUTATORS = new Set(['checkout', 'restore', 'reset', 'clean', 'mv', 'rm', 'apply', 'am', 'merge', 'rebase', 'cherry-pick', 'pull', 'stash', 'config', 'init', 'commit', 'switch']);
 const SCRIPT_MUTATOR_RE = /\b(?:writeFile(?:Sync)?|appendFile(?:Sync)?|rm(?:Sync)?|rmdir(?:Sync)?|unlink(?:Sync)?|rename(?:Sync)?|copyFile(?:Sync)?|cp(?:Sync)?|truncate(?:Sync)?|chmod(?:Sync)?|chown(?:Sync)?|mkdir(?:Sync)?|open(?:Sync)?|createWriteStream|write_text|write_bytes|rmtree|remove|replace|makedirs|shutil|subprocess|child_process|execSync|spawnSync|execFile(?:Sync)?|FileUtils|File\.(?:write|open|delete|unlink|rename)|os\.(?:system|popen|remove|unlink|rename|replace|rmdir|chmod|chown|mkdir|makedirs|exec\w*)|system\s*\()/;
+const SCRIPT_REMOVER_RE = /\b(?:rmtree|rm(?:dir)?(?:Sync)?|rm_rf?|rename(?:s|Sync)?|move)\s*\(/;
 const SCRIPT_SYMLINK_RE = /\b(?:symlink(?:Sync)?|link(?:Sync)?|os\.symlink|os\.link|File\.symlink|File\.link)\b/;
 
 function expandVars(str, vars) {
@@ -558,6 +588,36 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
     }
     return null;
   };
+  // A folder an agent removes or moves must not be, hold or match anything protected.
+  const checkGone = (tok, dir = initCwd) => {
+    const hit = checkTok(tok, dir);
+    if (hit || !tok || tok.startsWith('-')) return hit;
+    for (const cand of expandBraces(decodeFileUrl(tok))) {
+      const p = absIn(cand, dir);
+      const held = takesProtected(p);
+      if (held) return { kind: 'protected', p, hit: held };
+    }
+    return null;
+  };
+  // Where something is written: like checkTok, and a pattern that could name a protected path counts too.
+  const checkPut = (tok, dir = initCwd) => (/[*?[]/.test(tok ?? '') ? checkGone(tok, dir) : checkTok(tok, dir));
+  // The target of a copy or move. `heard/` itself may be named: what counts is the file that lands in it.
+  const checkDest = (tok, dir = initCwd) => {
+    const [root, area, ...more] = relative(join(LAB, 'stages/live'), absIn(tok, dir)).split(/[\\/]/);
+    return root && root !== '..' && LIVE_OPEN.has(area) && !more.length ? null : checkPut(tok, dir);
+  };
+  // What a copy or move writes when its target is a folder: a file of the same name in it, or everything the
+  // source holds (`cp -r x/. stages/`, `cp x/* stages/`).
+  const checkInto = (sources, dest, dir = initCwd, { contents = false } = {}) => {
+    const into = absIn(dest, dir);
+    for (const src of sources.flatMap((x) => expandBraces(decodeFileUrl(x)))) {
+      const name = basename(src);
+      const all = /(^|\/)\.{1,2}\/?$/.test(src) || (contents && src.endsWith('/'));
+      const held = takesProtected(all || /[*?[]/.test(name) ? into : join(into, name));
+      if (held) return { kind: 'protected', p: all ? into : join(into, name), hit: held };
+    }
+    return null;
+  };
   const home = realOr(homedir());
   const sysTmp = process.env.TMPDIR || tmpdir();
   const temps = [tmpdir(), sysTmp, '/tmp', '/private/tmp', '/var/folders', '/private/var/folders', '/etc', '/private/etc'].filter(Boolean).map(realOr);
@@ -626,6 +686,7 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
         const hit = checkTok(lit, dir);
         if (hit) return hit;
       }
+      if (SCRIPT_REMOVER_RE.test(text)) { const hit = checkGone(lit, dir); if (hit) return hit; }
     }
     // 3. Scan tokens across the snippet (never flagging bare JS/Python variable names like `tools` or `brief`).
     for (const piece of collapsed.split(/[\s'"`(),;{}[\]=+]+/)) {
@@ -688,6 +749,11 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
       return { kind: 'script', script: ORCHESTRATOR_BASENAMES.get(bin) };
     }
     if (JS_RUNNERS.has(bin)) {
+      // capture.mjs is open to builders, but it writes in the folder it is given.
+      const cap = rest.findIndex((a) => basename(a) === 'capture.mjs');
+      const capDir = cap >= 0 ? rest.slice(cap + 1).filter((a) => !a.startsWith('-'))[1] : null;
+      const capHit = capDir ? checkTok(capDir, effCwd) : null;
+      if (capHit) return capHit;
       const orchArg = rest.find((a) => !a.startsWith('-') && ORCHESTRATOR_BASENAMES.has(basename(a)));
       if (orchArg) return { kind: 'script', script: ORCHESTRATOR_BASENAMES.get(basename(orchArg)) };
     }
@@ -847,54 +913,61 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
     if (MUTATING_BINS.has(bin)) {
       for (const a of rest) {
         const val = a.startsWith('--target-directory=') ? a.slice('--target-directory='.length) : a;
-        const hit = checkTok(val, effCwd);
+        const hit = REMOVING_BINS.has(bin) ? checkGone(val, effCwd) : bin === 'mkdir' ? checkDest(val, effCwd) : checkPut(val, effCwd);
         if (hit) return hit;
       }
       return null;
     }
     if (bin === 'mv') {
+      const moved = [];
+      let into = null;
       for (let i = 0; i < rest.length; i++) {
         const a = rest[i];
         if ((a === '-t' || a === '--target-directory') && rest[i + 1]) {
-          const hit = checkTok(rest[++i], effCwd);
+          const hit = checkDest(into = rest[++i], effCwd);
           if (hit) return hit;
         } else if (a.startsWith('--target-directory=')) {
-          const hit = checkTok(a.slice('--target-directory='.length), effCwd);
+          const hit = checkDest(into = a.slice('--target-directory='.length), effCwd);
           if (hit) return hit;
         } else if (/^-[a-zA-Z]*t(.+)$/.test(a)) {
-          const hit = checkTok(a.replace(/^-[a-zA-Z]*t/, ''), effCwd);
+          const hit = checkDest(into = a.replace(/^-[a-zA-Z]*t/, ''), effCwd);
           if (hit) return hit;
         } else if (/^-[a-zA-Z]*t$/.test(a) && rest[i + 1]) {
-          const hit = checkTok(rest[++i], effCwd);
+          const hit = checkDest(into = rest[++i], effCwd);
           if (hit) return hit;
         } else {
-          const hit = checkTok(a, effCwd);
-          if (hit) return hit;
+          if (!a.startsWith('-')) moved.push(a);
         }
       }
-      return null;
+      if (into == null && moved.length >= 2) {
+        into = moved.pop();
+        const hit = checkDest(into, effCwd);
+        if (hit) return hit;
+      }
+      for (const a of moved) { const hit = checkGone(a, effCwd); if (hit) return hit; }
+      return into ? checkInto(moved, into, effCwd) : null;
     }
     if (bin === 'cp' || bin === 'install') {
       const nonFlags = [];
-      let hasTargetDir = false;
+      let hasTargetDir = null;
       let installDirMode = false;
       for (let i = 0; i < rest.length; i++) {
         const a = rest[i];
         if ((a === '-t' || a === '--target-directory') && rest[i + 1]) {
-          hasTargetDir = true;
-          const hit = checkTok(rest[++i], effCwd);
+          hasTargetDir = rest[i + 1];
+          const hit = checkDest(rest[++i], effCwd);
           if (hit) return hit;
         } else if (a.startsWith('--target-directory=')) {
-          hasTargetDir = true;
-          const hit = checkTok(a.slice('--target-directory='.length), effCwd);
+          hasTargetDir = a.slice('--target-directory='.length);
+          const hit = checkDest(a.slice('--target-directory='.length), effCwd);
           if (hit) return hit;
         } else if (/^-[a-zA-Z]*t(.+)$/.test(a)) {
-          hasTargetDir = true;
-          const hit = checkTok(a.replace(/^-[a-zA-Z]*t/, ''), effCwd);
+          hasTargetDir = a.replace(/^-[a-zA-Z]*t/, '');
+          const hit = checkDest(a.replace(/^-[a-zA-Z]*t/, ''), effCwd);
           if (hit) return hit;
         } else if (/^-[a-zA-Z]*t$/.test(a) && rest[i + 1]) {
-          hasTargetDir = true;
-          const hit = checkTok(rest[++i], effCwd);
+          hasTargetDir = rest[i + 1];
+          const hit = checkDest(rest[++i], effCwd);
           if (hit) return hit;
         } else if (bin === 'install' && (a === '-d' || a === '--directory')) {
           installDirMode = true;
@@ -910,7 +983,10 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
           if (hit) return hit;
         }
       } else if (!hasTargetDir && nonFlags.length >= 2) {
-        const hit = checkTok(nonFlags[nonFlags.length - 1], effCwd);
+        const hit = checkDest(nonFlags[nonFlags.length - 1], effCwd) ?? checkInto(nonFlags.slice(0, -1), nonFlags[nonFlags.length - 1], effCwd);
+        if (hit) return hit;
+      } else if (hasTargetDir) {
+        const hit = checkInto(nonFlags, hasTargetDir, effCwd);
         if (hit) return hit;
       }
       return null;
@@ -918,7 +994,7 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
     if (bin === 'dd') {
       for (const a of rest) {
         if (a.startsWith('of=')) {
-          const hit = checkTok(a.slice(3), effCwd);
+          const hit = checkPut(a.slice(3), effCwd);
           if (hit) return hit;
         }
       }
@@ -928,7 +1004,7 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
       const inPlace = rest.some((a) => /^-[a-zA-Z]*i/.test(a) || a === '--in-place' || a.startsWith('--in-place='));
       if (inPlace) {
         for (const a of rest) {
-          const hit = checkTok(a, effCwd);
+          const hit = checkPut(a, effCwd);
           if (hit) return hit;
         }
       } else {
@@ -998,8 +1074,10 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
       }
       if (rmSrc) {
         for (const p of nonFlags) { const hit = checkTok(p, effCwd); if (hit) return hit; }
-      } else if (nonFlags.length >= 2) {
-        const hit = checkTok(nonFlags[nonFlags.length - 1], effCwd);
+      }
+      if (nonFlags.length >= 2) {
+        const dest = nonFlags[nonFlags.length - 1];
+        const hit = checkDest(dest, effCwd) ?? checkInto(nonFlags.slice(0, -1), dest, effCwd, { contents: true });
         if (hit) return hit;
       }
       return null;
@@ -1073,7 +1151,7 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
           if (MUTATING_BINS.has(execBin) || ['mv', 'cp', 'install', 'sed', 'sh', 'bash', 'zsh', 'node', 'python', 'python3', 'perl', 'ruby'].includes(execBin)) {
             for (const r of roots) {
               const rp = absIn(r, effCwd);
-              const hit = protectedHit(rp) ?? (inside(LAB, rp) ? 'lab root' : null);
+              const hit = takesProtected(rp) ?? (inside(LAB, rp) ? 'lab root' : null);
               if (hit) return { kind: 'protected', p: rp, hit };
             }
           }
@@ -1082,7 +1160,7 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
       if (hasDelete) {
         for (const r of roots) {
           const rp = absIn(r, effCwd);
-          const hit = protectedHit(rp) ?? (inside(LAB, rp) ? 'lab root' : null);
+          const hit = takesProtected(rp) ?? (inside(LAB, rp) ? 'lab root' : null);
           if (hit) return { kind: 'protected', p: rp, hit };
         }
       }
@@ -1267,7 +1345,7 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
         if (tail) {
           const tailParsed = parseSegment(tail, vars);
           for (const t of tailParsed.redirTargets) {
-            const hit = checkTok(t, segCwd);
+            const hit = checkPut(t, segCwd);
             if (hit) return hit;
             const out = checkOutsideWord(t, segCwd);
             if (out) return out;
@@ -1285,7 +1363,7 @@ function bashCheck(cmd, baseCwd, { depth = 0, vars = new Map(), allowedReads = [
     // 1. Check output/read-write redirections.
     for (const segCwd of uniqueCwds) {
       for (const target of redirTargets) {
-        const hit = checkTok(target, segCwd);
+        const hit = checkPut(target, segCwd);
         if (hit) return hit;
         const out = checkOutsideWord(target, segCwd);
         if (out) return out;

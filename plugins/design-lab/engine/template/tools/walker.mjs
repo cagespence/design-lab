@@ -17,6 +17,7 @@ import { appendFileSync, existsSync, readFileSync, realpathSync, rmSync, writeFi
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DEFAULT_VIEWPORT, LAB, VIEWPORTS, ensureDir, playwright, viewportOptions } from './lib.mjs';
+import { protectedHit } from './guard.mjs';
 
 function realOr(p) {
   let cur = resolve(p);
@@ -38,6 +39,8 @@ const strictlyInside = (p, root) => {
 
 const STAGES_REAL = realOr(join(LAB, 'stages'));
 const FORBIDDEN_STAGES = ['gates', 'runs', 'decisions'].map((d) => realOr(join(LAB, 'stages', d)));
+// In the live loop's folder pictures go only where agents write: work/, options/, heard/, fresh/ (see guard.mjs).
+const isForbidden = (p) => FORBIDDEN_STAGES.some((f) => inside(p, f)) || !!protectedHit(p);
 const SESSION_RE = /^[a-zA-Z0-9._-]+$/;
 
 function validateSession(session) {
@@ -57,7 +60,7 @@ function validateShotsDir(shotsDir) {
     candidate = resolve(LAB, s);
   } else {
     const cwdCand = realOr(resolve(s));
-    candidate = strictlyInside(cwdCand, STAGES_REAL) && !FORBIDDEN_STAGES.some((f) => inside(cwdCand, f))
+    candidate = strictlyInside(cwdCand, STAGES_REAL) && !isForbidden(cwdCand)
       ? cwdCand
       : resolve(LAB, s);
   }
@@ -69,6 +72,7 @@ function validateShotsDir(shotsDir) {
   if (hit) {
     throw new Error(`Invalid shotsDir "${shotsDir}": cannot write inside protected folder (${relative(LAB, hit)}).`);
   }
+  if (isForbidden(resolved)) throw new Error(`Invalid shotsDir "${shotsDir}": cannot write inside protected folder (${protectedHit(resolved)}).`);
   return resolved;
 }
 

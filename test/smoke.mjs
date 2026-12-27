@@ -1,9 +1,11 @@
-// End-to-end test of design-lab on a throwaway lab: every phase (0 Probes -> 1 F0 -> 2 Sculpt
-// + Swappable Axes -> 3 Harden + Data Profiles + Grouped Walks + Fix-Defects + Reality Check ->
-// 4 Visual Micro-Gate + Port + Parallel Polish Takes + Handoff), guards, multi-family builds,
-// refs-cache, pipeline, craft-dom + craft exemptions, and live Board UI.
+// End-to-end test of design-lab on throwaway labs, in four parts that run side by side:
+//   1  syntax, packaging, init and upgrade (version 1 and version 2 labs)
+//   2  the guards, for lab agents and for agy
+//   3  the loop: probes, ideas, four drawn, four more, the pick, a prototype, live rounds, the check, sign-off, handoff
+//   4  the extras: every older step that only runs when asked for, and the board on their gates
+// The live rounds themselves are tested in test/live.mjs; here their files are written by hand.
 //
-//   PLAYWRIGHT_FROM=board-app/package.json node test/smoke.mjs [--keep]
+//   PLAYWRIGHT_FROM=board-app/package.json node test/smoke.mjs [--only 1,3] [--keep]
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -12,7 +14,25 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ENGINE = join(REPO, 'plugins/design-lab/engine');
+const VERSION = '3.0.0';
 const keep = process.argv.includes('--keep');
+const onlyAt = process.argv.indexOf('--only');
+const parts = onlyAt < 0 ? ['1', '2', '3', '4'] : process.argv[onlyAt + 1].split(',');
+
+// Each part has a lab of its own, so several run at once, each in its own process.
+if (parts.length > 1) {
+  const results = await Promise.all(parts.map((n) => new Promise((done) => {
+    const p = spawn(process.execPath, [fileURLToPath(import.meta.url), '--only', n, ...(keep ? ['--keep'] : [])], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.stderr.on('data', (d) => { out += d; });
+    p.on('exit', (status) => { console.log(out.trimEnd()); done({ status, sum: out.match(/Summary: (\d+) passed, (\d+) failed/) }); });
+  })));
+  const [passed, failed] = [1, 2].map((i) => results.reduce((n, r) => n + Number(r.sum?.[i] ?? (i === 2 ? 1 : 0)), 0));
+  console.log(`\nAll parts: ${passed} passed, ${failed} failed.`);
+  process.exit(failed || results.some((r) => r.status) ? 1 : 0);
+}
+
 const ROOT = mkdtempSync(join(tmpdir(), 'design-lab-smoke-'));
 const LAB = join(ROOT, 'lab');
 const BIN = join(ROOT, 'bin');
@@ -79,9 +99,107 @@ const W = (p, v) => { mkdirSync(dirname(join(LAB, p)), { recursive: true }); wri
 const R = (p) => JSON.parse(readFileSync(join(LAB, p), 'utf8'));
 const has = (p) => existsSync(join(LAB, p));
 
-try {
+const init = () => run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB, '--name', 'Rooms', '--no-git'], { cwd: ROOT });
+const check = (dir = LAB) => JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { cwd: dir, allowFail: true, env: { ...env, DESIGN_LAB_SKIP_SESSION_CHECK: '1' } }).stdout);
+
+// A lab with its brief written: meeting rooms, three scenarios, three model families (two of them fake).
+function makeFixture() {
+  const cfg = R('lab.json');
+  Object.assign(cfg, {
+    subject: 'meeting room booking and schedule coordination',
+    generic_baseline: 'a calendar grid with a booking modal',
+    track: 'full',
+    owner_scenarios: [1, 2],
+    first_class: [{ id: 'phone', name: 'Phone', definition: 'Designed for one hand on a phone.' }],
+    edge_cases: ['no rooms free', 'no access to building'],
+    constraints: ['at most 3 bookings per person per day'],
+    families: { claude: true, codex: true, gemini: true },
+    product_repo: FAKE_REPO,
+    references: { source: 'folder', collection_id: null, library: REFS_CACHE, intent: 'smoke' },
+    craft: { ...cfg.craft, product: 'Meeting room booking tool', audience: 'Office teams', content_note: 'Meeting titles and room capacities' },
+  });
+  W('lab.json', cfg);
+  W('brief/frame.md', '# Rooms V2 — frame\n\n## Problem\nP1. People waste 10 minutes finding open rooms.\n');
+  W('brief/spec.md', '# Rooms V2 — capability spec\n\n## Key concepts\nA room holds people for a time slot. A booking reserves a room.\n\n## Capabilities\n\n### 1. Finding & booking\n\n1.1 A person finds a free room that fits their group.\n1.2 A person books, moves or cancels their room.\n1.3 A person sees when no rooms fit or access is restricted.\n\n## Limits\nAt most 3 bookings per person per day.\n\n## Reading rules\n1. A room is free when no booking overlaps the requested range.\n');
+  W('brief/people-and-scenarios.md', '# Rooms V2\n\n## People\n\n| Person | Relationship | Cares about |\n|---|---|---|\n| **Organizer** | Books rooms | Speed |\n| **Attendee** | Checks room | Clarity |\n\n## Scenarios\n\n| # | Person | Entry | Goal | Success |\n|---|---|---|---|---|\n| 1 | Organizer | Blank | Book a room for 6 people at 10 | Confirmed booking shown |\n| 2 | Organizer | Link | Move booking to another room | Updated room shown |\n| 3 | Attendee (phone) | Notification | Check room location | Room and floor visible |\n');
+  W('references/areas.json', { areas: [{ id: 'finding', question: 'Inline availability vs timeline grid?' }, { id: 'booking', question: 'One-click book vs confirm sheet?' }] });
+  W('data/sample-data.json', {
+    _about: { lab: 'Rooms V2', today: '2026-12-19' },
+    rooms: [{ id: 'r1', name: 'Fjord', capacity: 6, free: true }],
+    profiles: {
+      typical: { rooms: [{ id: 'r1', name: 'Fjord', capacity: 6, free: true }] },
+      empty: { rooms: [] },
+      stress: { rooms: Array.from({ length: 40 }, (_, i) => ({ id: `r${i}`, name: `Conference Room Ultra Long Name ${i} — Building North Wing`, capacity: 4 + (i % 12), free: i % 2 === 0 })) },
+    },
+  });
+
+}
+
+const makeProto = (stage, id, withProfiles = false, withSlots = true) => {
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+    body{margin:0;padding:24px;font:15px system-ui;background:#fff;color:#111}
+    @media(prefers-color-scheme:dark){body{background:#121316;color:#f3f4f6}}
+    button{padding:8px 14px;border:1px solid #333;background:#fff;color:#111;cursor:pointer;height:36px}
+    @media(prefers-color-scheme:dark){button{background:#1f232b;color:#f3f4f6;border-color:#555}}
+    .row{display:flex;gap:8px;align-items:center}
+  </style></head><body>
+    <header data-var-slot="booking-confirm" data-var-slot-label="Booking flow" data-var-scope="global" class="row">
+      <strong id="mode-lbl">One-click</strong>
+      <button id="book-btn">Book Fjord</button>
+    </header>
+    <main data-main>
+      <h1 id="title">Rooms</h1>
+      <div id="status">Ready</div>
+      <div id="list"></div>
+    </main>
+    <script>
+      const PROFILES = {
+        typical: [{ name: 'Fjord', cap: 6 }],
+        empty: [],
+        stress: Array.from({ length: 12 }, (_, i) => ({ name: 'Room ' + (i + 1) + ' North', cap: 4 + i }))
+      };
+      let activeProfile = 'typical';
+      const ACTIVE_SLOTS = { 'booking-confirm': 'one-click' };
+      function render() {
+        const h = location.hash || '#s01-start';
+        document.getElementById('title').textContent = h.includes('s02') ? 'Move booking' : 'Book a room';
+        document.getElementById('mode-lbl').textContent = ACTIVE_SLOTS['booking-confirm'] === 'drawer' ? 'Confirm drawer' : 'One-click';
+        const items = PROFILES[activeProfile] || [];
+        document.getElementById('list').innerHTML = items.length
+          ? items.map((r) => '<div>' + r.name + ' (' + r.cap + ')</div>').join('')
+          : '<p>No rooms available</p>';
+      }
+      document.getElementById('book-btn').addEventListener('click', () => {
+        document.getElementById('status').textContent = 'Confirmed: Fjord';
+      });
+      window.addEventListener('hashchange', render);
+      window.gateScreen = () => (location.hash || '#s01-start') + ';profile=' + activeProfile;
+      window.gateApplyScreen = (s) => { const m = String(s).match(/profile=(\\w+)/); if (m) activeProfile = m[1]; render(); };
+      ${withSlots ? `
+      window.gateSlots = () => [{
+        id: 'booking-confirm', label: 'Booking flow', scope: 'global', active: ACTIVE_SLOTS['booking-confirm'],
+        options: [{ id: 'one-click', label: 'One-click' }, { id: 'drawer', label: 'Confirm drawer' }]
+      }];
+      window.gateSetSlot = (sid, opt) => { ACTIVE_SLOTS[sid] = opt; render(); };` : ''}
+      ${withProfiles ? `
+      window.gateDataProfiles = () => ['typical', 'empty', 'stress'];
+      window.gateSetDataProfile = (p) => { if (PROFILES[p]) { activeProfile = p; render(); } };` : ''}
+      render();
+    </script>
+  </body></html>`;
+  W(`stages/${stage}/${id}/app/index.html`, html);
+  W(`stages/${stage}/${id}/meta.json`, { id, name: id, family: 'claude', one_liner: `${id} proto`, key_states: [`${id}-s01-start-desktop`], concept_count: 3, assumes: [] });
+  W(`stages/${stage}/${id}/states.json`, [
+    { id: `${id}-s01-start-desktop`, hash: '#s01-start', viewport: 'desktop', caption: 'Book a room' },
+    { id: `${id}-s02-start-desktop`, hash: '#s02-start', viewport: 'desktop', caption: 'Move booking' },
+  ]);
+};
+
+
+// ---------------------------------------------------------------- 1
+async function packaging() {
   // ---------------------------------------------------------------- 1. Syntax & Packaging
-  section('1. Syntax, packaging & clean cut of v1 bloat');
+  section('Syntax and packaging');
   const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
   const scripts = walk(ENGINE).filter((p) => /\.(mjs|js)$/.test(p));
   const bad = scripts.filter((p) => spawnSync(process.execPath, ['--check', p], { encoding: 'utf8' }).status !== 0 && !p.endsWith('claude-batch.js'));
@@ -96,7 +214,7 @@ try {
   for (const f of ['.claude-plugin/marketplace.json', 'plugins/design-lab/.claude-plugin/plugin.json']) {
     const j = JSON.parse(readFileSync(join(REPO, f), 'utf8'));
     const ver = j?.version ?? j?.plugins?.[0]?.version;
-    ok(j?.name === 'design-lab' && ver === '2.0.1', `${f} is valid JSON (design-lab @ 2.0.1)`);
+    ok(j?.name === 'design-lab' && ver === VERSION, `${f} is valid JSON (design-lab @ ${VERSION})`);
   }
   for (const s of ['new', 'run']) {
     const md = readFileSync(join(REPO, `plugins/design-lab/skills/${s}/SKILL.md`), 'utf8');
@@ -104,13 +222,24 @@ try {
     ok(new RegExp(`^name: ${s}\\ndescription: .+`).test(fm), `skill ${s} has valid frontmatter`);
     if (s === 'run') ok(/^disable-model-invocation: true$/m.test(fm), 'skill run sets disable-model-invocation: true');
   }
-  for (const a of ['builder', 'reviewer', 'walker']) {
+  for (const a of ['builder', 'reviewer', 'walker', 'listener']) {
     const md = readFileSync(join(REPO, `plugins/design-lab/agents/${a}.md`), 'utf8');
     const fm = md.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
     const tools = (fm.match(/^tools: (.+)$/m)?.[1] ?? '').split(/,\s*/);
-    ok(new RegExp(`^name: ${a}$`, 'm').test(fm) && /^maxTurns: \d+/m.test(fm) && tools.includes('Read') && !tools.some((t) => /^mcp__|Browser|WebFetch/.test(t)) && (a !== 'reviewer' || !tools.includes('Bash')),
+    ok(new RegExp(`^name: ${a}$`, 'm').test(fm) && /^maxTurns: \d+/m.test(fm) && tools.includes('Read') && !tools.some((t) => /^mcp__|Browser|WebFetch/.test(t)) && (!['reviewer', 'listener'].includes(a) || !tools.includes('Bash')),
       `agent ${a} sets tools, model and maxTurns cleanly`);
   }
+
+  const runbooks = readdirSync(join(ENGINE, 'template/runbook')).sort();
+  ok(runbooks.join() === '0-probes.md,1-ideas.md,2-prototype.md,3-live.md,4-check.md,5-handoff.md,extras.md', 'the runbook has one file a phase, and the extras', runbooks.join());
+  const checkSrc = readFileSync(join(ENGINE, 'template/tools/check.mjs'), 'utf8');
+  ok([...checkSrc.matchAll(/'(runbook\/[\w-]+\.md)'/g)].every((m) => existsSync(join(ENGINE, 'template', m[1]))), 'every runbook file check.mjs names exists');
+  // Every jobs.mjs command the runbook, the run skill and check.mjs name is one that jobs.mjs has.
+  const jobsSrc = readFileSync(join(ENGINE, 'template/tools/jobs.mjs'), 'utf8');
+  const named = [join(ENGINE, 'template/RUNBOOK.md'), join(ENGINE, 'template/tools/check.mjs'), ...runbooks.map((f) => join(ENGINE, 'template/runbook', f)), join(REPO, 'plugins/design-lab/skills/run/SKILL.md')]
+    .flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/jobs\.mjs ([a-z][\w-]+)/g)].map((m) => m[1]));
+  const unknown = [...new Set(named)].filter((t) => !jobsSrc.includes(`task === '${t}'`));
+  ok(named.length > 15 && !unknown.length, `all ${new Set(named).size} jobs.mjs commands the runbook names exist`, unknown.join(', '));
 
   // Verify v1 taste/calibration/scoring bloat is gone from template and every referenced prompt exists
   const removed = ['taste.md', 'tools/taste.mjs', 'tools/calibration.mjs', 'tools/score.mjs', 'tools/deliberation.mjs', 'tools/rubrics.mjs', 'rubrics/base.json'];
@@ -134,10 +263,9 @@ try {
   }
   ok(!staleHits.length, `zero stale v1 taste/calibration/scoring references across ${checkFiles.length} engine files`, staleHits.join('; '));
 
-  // ---------------------------------------------------------------- 2. Init, Upgrade & Guards
-  section('2. Init, upgrade & fail-closed guards');
-  run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB, '--name', 'Rooms V2', '--no-git'], { cwd: ROOT });
-  ok(has('RUNBOOK.md') && has('runbook/0-probes.md') && has('runbook/4-finish.md') && has('critics/simplifier.md') && has('lenses.json') && has('.engine.json'), 'init installs v2 template, critics and lenses');
+  section('Init and upgrade');
+  run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB, '--name', 'Rooms', '--no-git'], { cwd: ROOT });
+  ok(has('RUNBOOK.md') && has('runbook/0-probes.md') && has('runbook/5-handoff.md') && has('critics/simplifier.md') && has('lenses.json') && has('.engine.json'), 'init installs the template, critics and lenses');
   const refused = run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'init', LAB], { cwd: ROOT, allowFail: true });
   ok(refused.status !== 0, 'init refuses non-empty directory');
   const upDry = run(process.execPath, [join(ENGINE, 'bin/lab.mjs'), 'upgrade', LAB, '--dry-run'], { cwd: ROOT });
@@ -169,23 +297,73 @@ try {
   const v1aRec = JSON.parse(v1a.text('.engine.json'));
   ok(v1aUp.status === 0 && v1a.text('tools/board.mjs') === boardSrc && !existsSync(v1a.at('board/app/assets/old.js')) && existsSync(v1a.at('board/app/index.html')), 'a v1 lab: upgrade brings the new board and clears the old one', v1aUp.stderr);
   ok(v1a.text('RUNBOOK.md') === 'version 1 runbook' && existsSync(v1a.at('tools/taste.mjs')) && !existsSync(v1a.at('critics')) && existsSync(v1a.at('board/gates/gate-2/gate.json')), 'a v1 lab: its loop and gates are left alone');
-  ok(v1aRec.engine_version === '0.7.0' && v1aRec.board_version === '2.0.1' && /--to-v2/.test(v1aUp.stdout), 'a v1 lab: still says version 1, and hears it could move');
+  ok(v1aRec.engine_version === '0.7.0' && v1aRec.board_version === VERSION && /--to-v3/.test(v1aUp.stdout), 'a v1 lab: still says version 1, and hears it could move');
   ok(walk(v1a.at('.engine-backup')).some((p) => p.endsWith('tools/board.mjs')), 'a v1 lab: what it had changed is backed up');
   ok(v1a.up().status === 0 && !/had changed/.test(v1a.up().stdout), 'a v1 lab: upgrading again finds nothing of its own to back up');
-  const v1aMove = v1a.up('--to-v2');
+  // The board runs in a version 1 lab, next to that version's own tools: everything it imports has to come with it.
+  const reach = (f, seen = new Set()) => { if (seen.has(f)) return seen; seen.add(f); for (const m of readFileSync(join(ENGINE, 'template/tools', f), 'utf8').matchAll(/from '\.\/([\w-]+\.mjs)'|import\('\.\/([\w-]+\.mjs)'\)/g)) reach(m[1] ?? m[2], seen); return seen; };
+  const strangers = [...reach('board.mjs')].filter((f) => !v1a.text('.engine.json').includes(`"tools/${f}"`));
+  ok(!strangers.length, 'a v1 lab: the new board comes with every tool it imports', strangers.join(', '));
+  const v1aMove = v1a.up('--to-v3');
   ok(v1aMove.status === 0 && existsSync(v1a.at('stages/v1-gates/gate-2/board/gate.json')) && existsSync(v1a.at('stages/v1-gates/gate-2/gate-2.feedback.json')) && !existsSync(v1a.at('board/gates/gate-2')) && existsSync(v1a.at('stages/gates/gate-1.json')),
-    '--to-v2 sets the open storyboard gate aside and keeps gate 1', v1aMove.stderr);
-  ok(v1a.text('RUNBOOK.md') !== 'version 1 runbook' && readdirSync(v1a.at('critics')).length > 3 && JSON.parse(v1a.text('.engine.json')).engine_version === '2.0.1', '--to-v2 brings the v2 loop and its critics');
-  ok(v1a.up('--to-v2').status === 1, '--to-v2 on a v2 lab is refused');
+    '--to-v3 sets the open storyboard gate aside and keeps gate 1', v1aMove.stderr);
+  ok(v1a.text('RUNBOOK.md') !== 'version 1 runbook' && readdirSync(v1a.at('critics')).length > 3 && JSON.parse(v1a.text('.engine.json')).engine_version === VERSION, '--to-v3 brings this loop and its critics');
+  ok(v1a.up('--to-v3').status === 1, '--to-v3 on a lab past version 1 is refused');
   for (const [name, gates, why] of [
     ['v1-early', [['calibration', 'Calibration', 'recorded'], ['gate-1', 'F0', 'opened']], /isn't recorded yet/],
     ['v1-late', [['gate-1', 'F0', 'recorded'], ['gate-2', 'F1', 'recorded'], ['gate-3', 'F2', 'opened']], /gate-2 \(F1\) is recorded/],
     ['v1-noted', [['gate-1', 'F0', 'recorded'], ['gate-2', 'F1', 'notes']], /already left notes on gate-2/],
   ]) {
-    const l = v1Lab(name, gates); const r = l.up('--to-v2');
-    ok(r.status === 1 && why.test(r.stderr) && l.text('tools/board.mjs') === '// v1 board' && l.text('RUNBOOK.md') === 'version 1 runbook', `--to-v2 is refused, and changes nothing: ${name}`, r.stderr);
+    const l = v1Lab(name, gates); const r = l.up('--to-v2'); // the flag's old name still works
+    ok(r.status === 1 && why.test(r.stderr) && l.text('tools/board.mjs') === '// v1 board' && l.text('RUNBOOK.md') === 'version 1 runbook', `the move is refused, and changes nothing: ${name}`, r.stderr);
   }
 
+  // A lab from version 2: the whole engine, in place, carrying on from the furthest gate it reached.
+  section('Version 2 labs');
+  const v2Lab = (name, files) => {
+    const dir = join(ROOT, name);
+    lab('init', dir, '--no-git');
+    const put = (p, v) => { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), typeof v === 'string' ? v : JSON.stringify(v)); };
+    const cfg = JSON.parse(readFileSync(join(dir, 'lab.json'), 'utf8'));
+    for (const k of ['loop', 'live', 'extras']) delete cfg[k];
+    cfg.feedback_levels.sculpt.ask = 'Which prototype should we carry on with? Use them, flip the variations, and say what to keep.';
+    cfg.feedback_levels.harden.ask = 'In my own words: is it done?';
+    put('lab.json', cfg);
+    put('runbook/2-sculpt.md', 'version 2');
+    const engine = JSON.parse(readFileSync(join(dir, '.engine.json'), 'utf8'));
+    put('.engine.json', { ...engine, engine_version: '2.0.1', files: { ...engine.files, 'runbook/2-sculpt.md': 'x' } });
+    for (const [p, v] of Object.entries(files)) put(p, v);
+    return { dir, cfg: readFileSync(join(dir, 'lab.json'), 'utf8'), up: (...a) => lab('upgrade', dir, ...a) };
+  };
+  const picked = (id) => ({ kept: [{ id }], nudged: [], scrapped: [] });
+  const built = (stage, id) => ({ [`stages/${stage}/${id}/app/index.html`]: '<main></main>', [`stages/${stage}/${id}/meta.json`]: { id }, [`stages/${stage}/${id}/captures/manifest.json`]: [], [`stages/${stage}/${id}/craft-check.json`]: { to_fix: [] } });
+  const g1 = { 'stages/gates/gate-1.json': picked('f0-01-document') };
+  const g2 = { ...g1, ...built('sculpt', 'f0-01-document'), 'stages/gates/gate-2.json': picked('f0-01-document') };
+  for (const [name, files, says, step, detail] of [
+    ['v2-new', {}, /starts on the new first phase/, 'framing probes', /probes/],
+    ['v2-drawn', { ...built('F0', 'f0-01-document'), ...built('F0', 'f0-02-canvas'), 'stages/gates/gate-0-probes.json': {} }, /concepts already drawn/, 'gate 1 open', /build gate-1 stages\/F0/],
+    ['v2-picked', g1, /the first prototype comes next/, 'first prototype', /build-sculpt gate-1/],
+    ['v2-built', { ...g1, ...built('sculpt', 'f0-01-document'), 'stages/gates/gate-2.feedback.json': { notes: [{ id: 'n1', text: 'Too busy' }] } }, /live rounds, with the prototypes/, 'live rounds', /already left notes on the old gate/],
+    ['v2-shaped', { ...g2, ...built('harden', 'f0-01-document') }, /live rounds, with the prototype you picked/, 'live rounds', /--only f0-01-document --live rounds/],
+    ['v2-looked', { ...g2, 'stages/gates/gate-3a-visual.json': picked('v1-calm') }, /live rounds/, 'live rounds', /gate-3a-visual\.json/],
+    ['v2-done', { ...g2, 'stages/gates/gate-3.json': picked('take-1') }, /stays finished/, 'complete', /loop is done/],
+  ]) {
+    const l = v2Lab(name, files);
+    const dry = l.up('--dry-run');
+    const up = l.up();
+    const c = check(l.dir);
+    ok(up.status === 0 && says.test(dry.stdout) && says.test(up.stdout) && c.next.step === step && detail.test(c.next.detail), `${name}: upgrades in place, says where it carries on, and check.mjs agrees (${c.next.step})`, `${up.stdout}\n${up.stderr}\n${c.next.detail}`);
+    if (name !== 'v2-shaped') continue;
+    const asks = JSON.parse(run(process.execPath, ['--input-type=module', '-e', `import { CONFIG, LIVE } from '${join(l.dir, 'tools/lib.mjs')}'; console.log(JSON.stringify([CONFIG.feedback_levels.sculpt.ask, CONFIG.feedback_levels.harden.ask, LIVE.settle_seconds]))`], { cwd: l.dir }).stdout);
+    ok(readFileSync(join(l.dir, 'lab.json'), 'utf8') === l.cfg && !existsSync(join(l.dir, 'runbook/2-sculpt.md')) && existsSync(join(l.dir, 'runbook/3-live.md')) && JSON.parse(readFileSync(join(l.dir, '.engine.json'), 'utf8')).engine_version === VERSION, 'v2: the old runbook goes, lab.json is not touched');
+    ok(!/carry on with/.test(asks[0]) && asks[1] === 'In my own words: is it done?' && asks[2] === 4, "v2: a gate question the lab never reworded reads as this version's, its own words stay");
+  }
+}
+
+// ---------------------------------------------------------------- 2
+async function guards() {
+  section('Guards');
+  init();
   const hook = (payload) => run(process.execPath, ['tools/guard.mjs'], { input: typeof payload === 'string' ? payload : JSON.stringify(payload) }).stdout;
   ok(/permissionDecision":"deny/.test(hook('{not-json')), 'guard fails closed on malformed JSON');
   ok(/permissionDecision":"deny/.test(hook('')), 'guard fails closed on empty stdin');
@@ -289,44 +467,19 @@ try {
   ok(/"decision":"deny"/.test(agyHook({ hookEventName: 'PreToolUse', toolCall: { name: 'read_url_content', args: { Url: 'https://example.com' } } }, 'work')), 'agy-guard blocks read_url_content in work mode');
   ok(!existsSync(join(ENGINE, 'template/stages')), 'template/stages stays clean (no stray agy-tools.log)');
 
-  // Populate fixture brief & lab.json
-  const cfg = R('lab.json');
-  Object.assign(cfg, {
-    subject: 'meeting room booking and schedule coordination',
-    generic_baseline: 'a calendar grid with a booking modal',
-    track: 'full',
-    owner_scenarios: [1, 2],
-    first_class: [{ id: 'phone', name: 'Phone', definition: 'Designed for one hand on a phone.' }],
-    edge_cases: ['no rooms free', 'no access to building'],
-    constraints: ['at most 3 bookings per person per day'],
-    families: { claude: true, codex: true, gemini: true },
-    product_repo: FAKE_REPO,
-    references: { source: 'folder', collection_id: null, library: REFS_CACHE, intent: 'smoke' },
-    craft: { ...cfg.craft, product: 'Meeting room booking tool', audience: 'Office teams', content_note: 'Meeting titles and room capacities' },
-  });
-  W('lab.json', cfg);
-  W('brief/frame.md', '# Rooms V2 — frame\n\n## Problem\nP1. People waste 10 minutes finding open rooms.\n');
-  W('brief/spec.md', '# Rooms V2 — capability spec\n\n## Key concepts\nA room holds people for a time slot. A booking reserves a room.\n\n## Capabilities\n\n### 1. Finding & booking\n\n1.1 A person finds a free room that fits their group.\n1.2 A person books, moves or cancels their room.\n1.3 A person sees when no rooms fit or access is restricted.\n\n## Limits\nAt most 3 bookings per person per day.\n\n## Reading rules\n1. A room is free when no booking overlaps the requested range.\n');
-  W('brief/people-and-scenarios.md', '# Rooms V2\n\n## People\n\n| Person | Relationship | Cares about |\n|---|---|---|\n| **Organizer** | Books rooms | Speed |\n| **Attendee** | Checks room | Clarity |\n\n## Scenarios\n\n| # | Person | Entry | Goal | Success |\n|---|---|---|---|---|\n| 1 | Organizer | Blank | Book a room for 6 people at 10 | Confirmed booking shown |\n| 2 | Organizer | Link | Move booking to another room | Updated room shown |\n| 3 | Attendee (phone) | Notification | Check room location | Room and floor visible |\n');
-  W('references/areas.json', { areas: [{ id: 'finding', question: 'Inline availability vs timeline grid?' }, { id: 'booking', question: 'One-click book vs confirm sheet?' }] });
-  W('data/sample-data.json', {
-    _about: { lab: 'Rooms V2', today: '2026-12-19' },
-    rooms: [{ id: 'r1', name: 'Fjord', capacity: 6, free: true }],
-    profiles: {
-      typical: { rooms: [{ id: 'r1', name: 'Fjord', capacity: 6, free: true }] },
-      empty: { rooms: [] },
-      stress: { rooms: Array.from({ length: 40 }, (_, i) => ({ id: `r${i}`, name: `Conference Room Ultra Long Name ${i} — Building North Wing`, capacity: 4 + (i % 12), free: i % 2 === 0 })) },
-    },
-  });
-
-  // Session check in check.mjs
+  makeFixture();
   const badSession = run(process.execPath, ['tools/check.mjs', '--json'], { allowFail: true, env: { ...env, CLAUDE_CODE_SESSION_ID: 'wrong-session' } });
   ok(badSession.status === 1 && /started in the lab folder/.test(badSession.stdout), 'check.mjs blocks unguarded session mismatch');
   const goodSession = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'sess-test-123' } }).stdout);
-  ok(goodSession.next.step === 'framing probes' && goodSession.next.runbook_file === 'runbook/0-probes.md', `check.mjs starts at Phase 0 (${goodSession.next.step})`);
+  ok(goodSession.next.step === 'framing probes' && goodSession.next.runbook_file === 'runbook/0-probes.md', `check.mjs starts at the probes (${goodSession.next.step})`);
+}
 
-  // ---------------------------------------------------------------- 3. Phase 0: Probes + Refs Cache + Shoot
-  section('3. Phase 0: Framing probes, shoot --measure & refs-cache');
+// ---------------------------------------------------------------- 3
+async function loop() {
+  init();
+  makeFixture();
+  section('Probes and scout');
+  ok(check().next.step === 'framing probes', 'the loop starts with the probes');
   tool('jobs.mjs', 'probes', '--count', '3');
   ok(has('stages/runs/probes.claude-1.json') && has('stages/runs/probes.families.json'), 'jobs.mjs probes spreads across Claude, Codex & Gemini');
   for (const id of ['probe-01-minimal', 'probe-02-workflow']) {
@@ -341,8 +494,183 @@ try {
   ok(g0.stage === 'Probes' && g0.items.length === 2 && g0.items[0].sketch?.html, 'gate.mjs builds Probes gate directly from raw folder');
   W('stages/gates/gate-0-probes.feedback.json', { format: 1, gate: 'gate-0-probes', submitted: true, notes: [{ id: 'gate', about: { gate: true }, text: 'Framing looks right.' }], picks: [] });
   tool('gate.mjs', 'record', 'gate-0-probes');
+  ok(check().next.step === 'scout', `then the scout (${check().next.step})`);
+  tool('jobs.mjs', 'scout');
+  for (const area of ['finding', 'booking']) W(`references/${area}/INDEX.md`, `# ${area}\nMode: paradigm\n\n## Synthesis\n\n- Keep free rooms visible.\n`);
 
-  // References + shoot --measure + refs-cache export/import
+  // ---- Ideas
+  section('Ideas: written, chosen, drawn');
+  const first = check();
+  ok(first.next.step === 'ideas written' && first.next.runbook_file === 'runbook/1-ideas.md', `then the ideas (${first.next.step})`);
+  tool('jobs.mjs', 'ideas');
+  const tasks = (name) => [...(has(`stages/runs/${name}.claude-1.json`) ? R(`stages/runs/${name}.claude-1.json`).tasks : []), ...(has(`stages/runs/${name}.families.json`) ? R(`stages/runs/${name}.families.json`) : [])];
+  const value = (t, k) => t.values?.[k] ?? t.prompt?.match(new RegExp(`^${k}=(.*)$`, 'm'))?.[1];
+  const writers = tasks('ideas');
+  const bundles = writers.map((t) => JSON.parse(value(t, 'LENSES')).map((l) => l.id));
+  ok(writers.length === 6 && writers.reduce((n, t) => n + Number(value(t, 'COUNT')), 0) === 36 && new Set(writers.map((t) => t.family ?? 'claude')).size === 3, 'six writers, 36 ideas, spread over three families');
+  ok(new Set(bundles.flat()).size === bundles.flat().length && bundles.flat().length === R('lenses.json').lenses.length, 'every lens goes to exactly one writer');
+  ok(writers.filter((t) => t.agent).every((t) => t.agent === 'reviewer') && writers.filter((t) => t.family).every((t) => t.mode === 'judge' && t.images.length === 0), 'writers only write their own file');
+
+  const idea = (n, w, lens, model) => ({ name: `Idea ${w}${n}`, thesis: `Thesis ${w}${n} in one paragraph.`, mental_model: model, first_screen: `Screen ${w}${n}`, gives_up: 'Overview', lens });
+  W('stages/ideas/w1.json', 'Here you go {really}:\n```json\n' + JSON.stringify({ ideas: [idea(1, 'A', 'f0-01-document', 'A page I edit as I read'), idea(2, 'A', 'f0-08-triage', 'A pile I clear before lunch')] }) + '\n```\nDone.');
+  W('stages/ideas/w2.json', '{ "ideas": [ { "name": "Half');
+  W('stages/ideas/w3.json', { ideas: [idea(1, 'C', 'Exception queue', 'The pile I clear before lunch'), idea(2, 'C', 'f0-02-canvas', 'A floor plan I walk through'), { name: 'No thesis' }] });
+  const col1 = run(process.execPath, ['tools/ideas.mjs', 'collect'], { allowFail: true });
+  ok(col1.status === 1 && /w2/.test(col1.stdout) && /--only w2/.test(col1.stdout) && R('stages/ideas/pool.json').ideas.length === 4, 'collect reads fenced JSON, names the broken file, and keeps the rest', col1.stdout + col1.stderr);
+  ok(/i02 .* and i03 /.test(col1.stdout) && /"No thesis"\): left out/.test(col1.stdout), 'collect points out twins and ideas with something missing', col1.stdout);
+  tool('jobs.mjs', 'ideas', '--only', 'w2');
+  ok(tasks('ideas').length <= 6 && [...tasks('ideas')].some((t) => value(t, 'WRITER') === 'w2'), 'a writer can be run again on its own');
+  W('stages/ideas/w2.json', { ideas: [idea(1, 'B', 'f0-13-calendar', 'A week with holes in it'), idea(2, 'B', 'f0-17-people', 'A promise to six colleagues'), idea(3, 'B', 'f0-15-absent', 'My calendar just handles it')] });
+  tool('ideas.mjs', 'collect');
+  const pool = R('stages/ideas/pool.json').ideas;
+  ok(pool.length === 7 && pool.find((i) => i.name === 'Idea A1').id === 'i01' && pool.find((i) => i.name === 'Idea C1').lens === 'f0-08-triage' && new Set(pool.map((i) => i.id)).size === 7, 'collecting again keeps every id');
+  const id = (n) => pool.find((i) => i.name === `Idea ${n}`).id;
+
+  tool('jobs.mjs', 'pick-different');
+  ok(value(tasks('pick-different')[0], 'COUNT') === '4' && value(tasks('pick-different')[0], 'POOL').endsWith('pool.json'), 'one judge picks four');
+  const groups = [{ name: 'A pile I clear', ideas: [id('A2'), id('C1')] }, { name: 'A page', ideas: [id('A1')] }, { name: 'A place', ideas: [id('C2')] }, { name: 'Time', ideas: [id('B1')] }, { name: 'Nothing to open', ideas: [id('B2'), id('B3')] }];
+  const choice = (n, slug, name) => ({ id: id(n), slug, name, why_different: `Only this one is about ${slug}` });
+  W('stages/ideas/chosen.json', { groups, chosen: [choice('A2', 'pile', 'The pile'), choice('C1', 'pile', 'Another pile'), { id: 'i99', slug: 'x', name: 'x' }] });
+  const bad = run(process.execPath, ['tools/ideas.mjs', 'chosen'], { allowFail: true });
+  ok(bad.status === 1 && /has 3 idea\(s\), not 4/.test(bad.stdout) && /both from "A pile I clear"/.test(bad.stdout) && /i99 is not in the pool/.test(bad.stdout) && /used twice/.test(bad.stdout), 'ideas.mjs chosen lists every problem with a bad choice', bad.stdout);
+  W('stages/ideas/chosen.json', '```json\n' + JSON.stringify({ groups, chosen: [choice('A2', 'pile', 'The pile'), choice('A1', 'page', 'The page'), choice('C2', 'floor', 'The floor plan'), choice('B1', 'week', 'The week')] }) + '\n```');
+  tool('ideas.mjs', 'chosen');
+
+  tool('jobs.mjs', 'draw-ideas');
+  const F = ['f0-01-pile', 'f0-02-page', 'f0-03-floor', 'f0-04-week'];
+  const draws = tasks('draw-ideas');
+  const others = (own) => pool.filter((i) => i.name !== own).map((i) => i.name);
+  ok(draws.length === 4 && F.every((f) => draws.some((t) => value(t, 'DIRECTION_ID') === f && value(t, 'SET') === '1' && value(t, 'ROLE') === 'first' && value(t, 'RULES_FILE') === 'none')), 'four concepts, one job each', draws.map((t) => value(t, 'DIRECTION_ID')).join());
+  ok(F.every((f) => { const t = JSON.stringify([draws.find((x) => value(x, 'DIRECTION_ID') === f), readFileSync(join(LAB, `stages/F0/${f}/idea.json`), 'utf8')]); return !['pile', 'page', 'floor plan', 'week'].some((w) => !f.includes(w.split(' ')[0]) && t.includes(`The ${w}`)) && others(null).filter((n) => t.includes(n)).length <= 1; }) && !readFileSync(join(LAB, 'stages/F0/f0-01-pile/idea.json'), 'utf8').includes('Only this one'), 'each is handed its own idea and nothing of the others');
+  ok(value(draws.find((t) => value(t, 'DIRECTION_ID') === 'f0-01-pile'), 'CRAFT_EXEMPTIONS') === '["no_history_on_work_surface"]', "a concept gets the craft exemptions of its idea's lens");
+  if (has('stages/runs/draw-ideas.claude-1.json')) ok(run(process.execPath, ['tools/jobs.mjs', 'verify', 'stages/runs/draw-ideas.claude-1.json'], { allowFail: true }).status === 1, "idea.json alone doesn't pass for a drawn concept");
+
+  const draw = (f, set, role, body = '<main data-main><h1>Fjord</h1><button>Book</button></main>') => {
+    W(`stages/F0/${f}/meta.json`, { id: f, name: f.replace(/^f0-\d+-/, 'The '), family: 'claude', one_liner: `${f} pitch`, bet: 'One pile', tradeoff: 'No overview', set, role, concept_count: 2, assumes: [] });
+    W(`stages/F0/${f}/thesis.md`, `# ${f}\n\nThesis.`);
+    W(`stages/F0/${f}/frames/${f}-desktop.html`, `<!doctype html><html data-frame="${f}-desktop" data-viewport="desktop" data-caption="Desktop"><body style="margin:0;padding:24px;font:16px system-ui">${body}</body></html>`);
+  };
+  for (const f of F) draw(f, 1, 'first', f === 'f0-01-pile' ? '<main data-main><h1>Needs a room</h1><p>Edited 5m ago</p><button>Assign</button></main>' : undefined);
+  tool('pipeline.mjs', 'post-build', 'F0', '--no-jev');
+  ok(!R('stages/F0/f0-01-pile/captures/craft-dom.json').act.some((f) => f.check === 'timestamp'), 'the exemption holds in the craft check');
+  const open1 = check();
+  ok(open1.next.step === 'gate 1 open' && /--live ideas/.test(open1.next.detail), `drawn and checked: on to the gate (${open1.next.step})`);
+
+  // ---- Reactions and the next four
+  section('Reactions, the next four, the pick');
+  tool('gate.mjs', 'build', 'gate-1', 'stages/F0', '--stage', 'F0', '--live', 'ideas');
+  const live = (gate, mode, stage, ids, more = {}) => W(`stages/live/${gate}/live.json`, {
+    format: 1, gate, mode, phase: 'flow', flow_approved_at: null, finish_asked_at: null, more_ideas: null, revision: 1, status: { doing: 'idle', text: '', round: null },
+    targets: ids.map((t) => ({ id: t, name: t, dir: `stages/${stage}/${t}` })), entries: [], rounds: [], options: [], open_round: null, dont_undo: [], stop_asking: [], heard: {}, reading: {}, actions: [], fresh: { last_round: 0, runs: [] }, counters: {}, ...more,
+  });
+  live('gate-1', 'ideas', 'F0', F);
+  const listening = check();
+  ok(listening.open_gate === 'gate-1' && listening.next.step === 'gate 1 (pick)' && /live\.mjs next gate-1/.test(listening.next.detail), 'an open live gate comes first, and points at live.mjs next', listening.next.detail);
+  ok(listening.progress.find((s) => s.id === 'next four').optional && !listening.progress.find((s) => s.id === 'next four').done, 'the next four are optional');
+
+  const thin = tool('jobs.mjs', 'next-four', 'gate-1').stdout;
+  const N0 = thin.match(/^Next four: (.+)$/m)[1].split(' ');
+  ok(N0.length === 4 && N0[0].startsWith('f0-05-') && R(`stages/live/gate-1/briefs/next-${N0[0]}.json`).signal === 'thin', 'with nothing said yet it still finds four, and says the signal is thin', thin);
+  W('stages/gates/gate-1.feedback.json', { format: 1, gate: 'gate-1', submitted: false, picks: [], notes: [
+    { id: 'n1', about: { direction: 'f0-03-floor', element: { label: 'Free rooms' }, frame: 'f0-03-floor-desktop' }, text: 'Seeing the free rooms at a glance is lovely' },
+    { id: 'n2', about: { direction: 'f0-04-week' }, text: 'I like the holes' },
+    { id: 'n3', about: { direction: 'f0-02-page' }, kind: 'remove', text: 'SECRET hate this page' },
+  ] });
+  live('gate-1', 'ideas', 'F0', F, { entries: [{ id: 'e1', notes: ['n1'], source: 'owner', said: 'Seeing the free rooms at a glance is lovely', heard: 'Free rooms must be visible at once', intent: 'keep', target: 'f0-03-floor', screens: ['f0-03-floor-desktop'], status: 'answered' }] });
+  W('stages/rules.json', { format: 1, rules: [{ id: 'rule-1', text: 'No legends', on: true }] });
+  const four = tool('jobs.mjs', 'next-four', 'gate-1').stdout;
+  const N = four.match(/^Next four: (.+)$/m)[1].split(' ');
+  const more = tasks('next-four-gate-1');
+  const roleOf = (n) => value(more.find((t) => value(t, 'DIRECTION_ID') === n), 'ROLE');
+  const briefs = N.map((n) => R(`stages/live/gate-1/briefs/next-${n}.json`));
+  ok(N.map(roleOf).join() === 'builds_on,builds_on,combines,ignores' && N[0].startsWith('f0-05-') && N[3].startsWith('f0-08-') && more.every((t) => value(t, 'SET') === '2' && value(t, 'RULES_FILE').endsWith('stages/rules.json')) && N0.filter((n) => !N.includes(n)).every((n) => !has(`stages/F0/${n}`)), 'two build on, one combines, one ignores, with ids that carry on', N.join());
+  ok(briefs[0].base.id === 'f0-03-floor' && briefs[1].base.id === 'f0-04-week' && briefs[0].reactions[0].part === 'Free rooms' && briefs[0].reactions[0].heard, 'the two build on what was liked, with the words that say so', JSON.stringify(briefs.slice(0, 2)));
+  ok(briefs[2].combine.map((c) => c.id).join() === 'f0-03-floor,f0-04-week' && briefs[2].combine[0].liked.length === 1, 'one combines the parts they liked');
+  const wild = JSON.stringify([briefs[3], R(`stages/F0/${N[3]}/idea.json`), more.find((t) => value(t, 'DIRECTION_ID') === N[3])]);
+  ok(!/SECRET|lovely|holes"|reactions/.test(wild) && [id('B2'), id('B3')].includes(R(`stages/F0/${N[3]}/idea.json`).id) && briefs[3].exists.length === 4, 'the last one hears nothing of what was said, and comes from a way of thinking nobody drew', wild);
+  ok(/post-build F0 --only/.test(four) && /gate\.mjs add gate-1 --only .* --set 2/.test(four), 'and it prints what to run next', four);
+  for (const n of N) draw(n, 2, roleOf(n));
+  tool('pipeline.mjs', 'post-build', 'F0', '--only', N.join(','), '--no-jev');
+  tool('gate.mjs', 'add', 'gate-1', '--only', N.join(','), '--set', '2');
+  const board = R('board/gates/gate-1/gate.json').items;
+  ok(board.length === 8 && N.every((n) => board.find((i) => i.id === n)?.set === 2) && board.find((i) => i.id === N[3]).role === 'ignores', 'the commands it prints put them on the open board', board.map((i) => `${i.id}:${i.set}:${i.role}`).join());
+  ok(run(process.execPath, ['tools/jobs.mjs', 'next-four', 'gate-1'], { allowFail: true }).status !== 0, 'four more a second time has to be asked for');
+
+  W('stages/gates/gate-1.feedback.json', { ...R('stages/gates/gate-1.feedback.json'), submitted: true, picks: [{ pair: 'direction', pick: 'f0-03-floor' }] });
+  tool('gate.mjs', 'record', 'gate-1');
+  const rec = R('stages/gates/gate-1.json');
+  ok([...rec.kept, ...rec.nudged].map((k) => k.id).join() === 'f0-03-floor', 'the pick is what the record keeps', JSON.stringify(rec.kept));
+
+  // ---- The prototype and the live rounds
+  section('The first prototype and live rounds');
+  const P = 'f0-03-floor';
+  ok(check().next.step === 'first prototype' && check().next.runbook_file === 'runbook/2-prototype.md', `picked: on to the prototype (${check().next.step})`);
+  W('stages/live/gate-1/record.md', '# Record');
+  tool('jobs.mjs', 'build-sculpt', 'gate-1');
+  const sculpt = tasks('build-sculpt');
+  ok(sculpt.length === 1 && value(sculpt[0], 'DIRECTION_ID') === P && value(sculpt[0], 'RULES_FILE').endsWith('rules.json') && value(sculpt[0], 'RECORD_FILE').endsWith('gate-1/record.md'), 'build-sculpt builds the pick, with the rules and the record');
+  makeProto('sculpt', P, false, true);
+  tool('pipeline.mjs', 'post-build', 'sculpt', '--no-jev');
+  const toLive = check();
+  ok(toLive.next.step === 'live rounds' && toLive.next.runbook_file === 'runbook/3-live.md' && toLive.next.detail.includes(`--only ${P} --live rounds`), `built: on to the live rounds (${toLive.next.step})`, toLive.next.detail);
+  live('gate-live', 'rounds', 'sculpt', [P]);
+  ok(check().open_gate === 'gate-live' && /live\.mjs next gate-live/.test(check().next.detail), 'the live rounds are open');
+  W('stages/live/gate-live/briefs/o1.json', { option: 'o1', gate: 'gate-live', target: P, options: ['a', 'b'].map((key) => ({ key, dir: `stages/live/gate-live/options/o1/${key}`, angle: `Way ${key}` })) });
+  tool('jobs.mjs', 'riffs', 'gate-live', 'o1');
+  const riffs = tasks('riffs-gate-live-o1');
+  ok(riffs.length === 2 && new Set(riffs.map((t) => t.family ?? 'claude')).size === 2 && riffs.every((t) => value(t, 'OUT_DIR').endsWith(`options/o1/${value(t, 'KEY')}`)) && riffs.find((t) => t.expect).expect.endsWith('option.json'), 'riffs: one job a version, each from another family');
+
+  // ---- One check, sign-off, handoff
+  section('One check, sign-off, handoff');
+  const finish = new Date(Date.now() - 1000).toISOString();
+  live('gate-live', 'rounds', 'sculpt', [P], { finish_asked_at: finish, entries: [{ id: 'e1', status: 'queued', source: 'owner' }] });
+  ok(check().next.step === 'live rounds', 'Finish waits for what is still queued');
+  live('gate-live', 'rounds', 'sculpt', [P], { finish_asked_at: finish });
+  ok(check().next.step === 'subtract' && check().next.runbook_file === 'runbook/4-check.md', `finished: take away first (${check().next.step})`);
+  tool('jobs.mjs', 'subtract', 'sculpt', 'gate-live');
+  const cutJob = tasks('subtract-sculpt')[0];
+  ok(value(cutJob, 'DIRECTION_ID') === P && value(cutJob, 'GATE_FILE') === 'none' && value(cutJob, 'RULES_FILE').endsWith('rules.json') && value(cutJob, 'RECORD_FILE') === 'none', 'subtract works on the live prototype, without a gate record');
+  W(`stages/sculpt/${P}/cuts.md`, '# Cuts\nNone.');
+  ok(check().next.step === 'remaining screens', `then the remaining screens (${check().next.step})`);
+  makeProto('harden', P, true, false); // one from before the live rounds, as a version 2 lab has
+  tool('jobs.mjs', 'build-harden', 'gate-live');
+  ok(!has(`stages/harden/${P}/app/index.html`) && has(`stages/before-live/harden/${P}/app/index.html`) && value(tasks('build-harden')[0], 'IN_DIR').endsWith(`sculpt/${P}`), 'build-harden starts from the live prototype and sets an older full one aside');
+  makeProto('harden', P, true, false);
+  tool('pipeline.mjs', 'post-build', 'harden', '--profiles', '--no-jev');
+  ok(check().next.step === 'one check', `then the one check (${check().next.step})`);
+  tool('jobs.mjs', 'one-check', 'harden');
+  const oneCheck = tasks('one-check-harden');
+  ok(oneCheck.length === 1 && oneCheck[0].agent === 'walker' && value(oneCheck[0], 'VIEWPORTS') === 'desktop,phone' && value(oneCheck[0], 'URL').startsWith('file://') && value(oneCheck[0], 'OUT_FILE').endsWith('one-check.json'), 'one walker, both sizes');
+  W(`stages/harden/${P}/one-check.json`, { would_change_mind: [{ screen: 's02-start', what: 'Moving a booking loses the first one', why: 'Work is lost' }], can_wait: [{ screen: 's01-start', what: 'The name is clipped', severity: 'low' }, { screen: 's01-start', what: 'Escape does nothing', severity: 'high' }], walked: [1, 2, 3] });
+  ok(check().next.step === 'fixes', `something would change their mind: fix it (${check().next.step})`);
+  tool('jobs.mjs', 'fix-defects', 'harden');
+  ok(value(tasks('fix-defects-harden')[0], 'ONE_CHECK').endsWith('one-check.json') && value(tasks('fix-defects-harden')[0], 'FINDINGS') === 'none', 'fix-defects takes the one check by itself');
+  W(`stages/harden/${P}/defects-fixed.md`, '# Fixed');
+  ok(check().next.step === 'reality check', `product_repo is set, so the reality check runs (${check().next.step})`);
+  W(`stages/harden/${P}/reality-check.md`, '# Fits');
+  ok(check().next.step === 'bugs that can wait', `then the list of what can wait (${check().next.step})`);
+  const craft = R(`stages/harden/${P}/craft-check.json`);
+  W(`stages/harden/${P}/craft-check.json`, { ...craft, to_fix: [], left_after_last_round: [{ frame: 's01', check: 'long_label', text: 'Book this very long room' }] });
+  tool('jobs.mjs', 'bugs', 'harden');
+  const bugs = R(`stages/harden/${P}/bugs.json`);
+  ok(bugs.map((b) => `${b.severity}:${b.from}`).join() === 'high:one_check,low:one_check,low:craft' && bugs.every((b) => b.what), 'bugs.json: what can wait and what the craft fixer left, worst first', JSON.stringify(bugs));
+  ok(check().next.step === 'gate final (sign-off)' && /--live final/.test(check().next.detail), `then the sign-off (${check().next.step})`);
+  live('gate-final', 'final', 'harden', [P]);
+  ok(check().open_gate === 'gate-final' && check().next.runbook_file === 'runbook/4-check.md', 'the sign-off gate is open');
+  W('stages/gates/gate-final.json', { gate: 'gate-final', kept: [{ id: P }], nudged: [] });
+  ok(check().next.step === 'handoff' && check().next.runbook_file === 'runbook/5-handoff.md', `signed off: the handoff (${check().next.step})`);
+  tool('jobs.mjs', 'handoff', P, '--from', 'harden');
+  const hand = tasks(`handoff-${P}`)[0];
+  ok(value(hand, 'IN_DIR').endsWith(`harden/${P}`) && value(hand, 'RECORD_FILES').endsWith('gate-1/record.md') && value(hand, 'BUGS_FILE').endsWith('bugs.json') && value(hand, 'RULES_FILE').endsWith('rules.json'), 'the handoff gets the records, the rules and the bugs');
+  W(`stages/handoff/${P}-handoff.md`, '# Build it');
+  ok(check().next.step === 'complete', `and it is done (${check().next.step})`);
+}
+
+// ---------------------------------------------------------------- 4
+async function extras() {
+  init();
+  makeFixture();
+  section('Extras: references and shoot --measure');
   const lib = await import(join(LAB, 'tools/lib.mjs'));
   const fencedParsed = lib.parseLooseJson('Summary {note} before fence:\n```json\n{"ok":true,"count":3}\n```\nTrailing {brace}');
   ok(fencedParsed?.ok === true && fencedParsed?.count === 3, 'lib.mjs parseLooseJson prefers fenced JSON block over braces in surrounding prose');
@@ -367,8 +695,7 @@ try {
   ok(has('references/finding-copy/INDEX.md'), 'refs-cache imports cached area into references/');
   rmSync(join(LAB, 'references/finding-copy'), { recursive: true, force: true });
 
-  // ---------------------------------------------------------------- 4. Phase 1: F0 + Craft Exemptions + Audit + Synthesize
-  section('4. Phase 1: F0 concepts, craft-dom lint, exemptions, audit & synthesis');
+  section('Extras: all lenses at once, craft checks, audit and synthesis');
   tool('jobs.mjs', 'generate-F0');
   ok(has('stages/runs/generate-F0.claude-1.json') && has('stages/runs/generate-F0.families.json'), 'generate-F0 spreads lenses across families');
   const f0Dirs = [
@@ -426,80 +753,12 @@ try {
   tool('gate.mjs', 'record', 'gate-1');
   W('stages/gates/gate-1.axes.json', g1Data.open_axes);
 
-  // Verify Phase 2a deep decision scout is NOT prematurely marked done by Phase 0b paradigm scout!
-  const afterG1Check = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'sess-test-123' } }).stdout);
-  ok(afterG1Check.next.step === 'deep decision scout', `check.mjs requires Phase 2a deep scout after gate-1 (${afterG1Check.next.step})`);
-  for (const area of ['finding', 'booking']) {
-    W(`references/${area}/INDEX.md`, `# ${area}\nMode: deep\n\n| File | Product | Viewport | Shows | Why | Source | How I know |\n|---|---|---|---|---|---|---|\n| \`acme-01.png\` | Acme | desktop | List | Fast | https://example.com | measured |\n\n## Synthesis\n\n### Conventions\n- Keep free rooms visible.\n`);
-  }
-
-  // ---------------------------------------------------------------- 5. Phase 2: Sculpt + Swappable Axes + Critics + In-Gate Variations
-  section('5. Phase 2: Multi-family sculpt backbones, swappable axes, critics & live variations');
+  section('Extras: two backbones, swappable axes, critics and variations (a version 2 lab half way)');
   tool('jobs.mjs', 'build-sculpt', 'gate-1');
   ok(has('stages/runs/build-sculpt.claude-1.json') && has('stages/runs/build-sculpt.families.json'), 'build-sculpt unlocks multi-family prototype building (Claude + Codex/Gemini)');
   // Verify jobs.mjs verify does NOT false-positive on pre-written builder.json!
   const verSculptBefore = run(process.execPath, ['tools/jobs.mjs', 'verify', 'stages/runs/build-sculpt.claude-1.json'], { allowFail: true });
   ok(verSculptBefore.status === 1, 'jobs.mjs verify rejects build-sculpt when only builder.json exists');
-
-  const makeProto = (stage, id, withProfiles = false, withSlots = true) => {
-    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-      body{margin:0;padding:24px;font:15px system-ui;background:#fff;color:#111}
-      @media(prefers-color-scheme:dark){body{background:#121316;color:#f3f4f6}}
-      button{padding:8px 14px;border:1px solid #333;background:#fff;color:#111;cursor:pointer;height:36px}
-      @media(prefers-color-scheme:dark){button{background:#1f232b;color:#f3f4f6;border-color:#555}}
-      .row{display:flex;gap:8px;align-items:center}
-    </style></head><body>
-      <header data-var-slot="booking-confirm" data-var-slot-label="Booking flow" data-var-scope="global" class="row">
-        <strong id="mode-lbl">One-click</strong>
-        <button id="book-btn">Book Fjord</button>
-      </header>
-      <main data-main>
-        <h1 id="title">Rooms</h1>
-        <div id="status">Ready</div>
-        <div id="list"></div>
-      </main>
-      <script>
-        const PROFILES = {
-          typical: [{ name: 'Fjord', cap: 6 }],
-          empty: [],
-          stress: Array.from({ length: 12 }, (_, i) => ({ name: 'Room ' + (i + 1) + ' North', cap: 4 + i }))
-        };
-        let activeProfile = 'typical';
-        const ACTIVE_SLOTS = { 'booking-confirm': 'one-click' };
-        function render() {
-          const h = location.hash || '#s01-start';
-          document.getElementById('title').textContent = h.includes('s02') ? 'Move booking' : 'Book a room';
-          document.getElementById('mode-lbl').textContent = ACTIVE_SLOTS['booking-confirm'] === 'drawer' ? 'Confirm drawer' : 'One-click';
-          const items = PROFILES[activeProfile] || [];
-          document.getElementById('list').innerHTML = items.length
-            ? items.map((r) => '<div>' + r.name + ' (' + r.cap + ')</div>').join('')
-            : '<p>No rooms available</p>';
-        }
-        document.getElementById('book-btn').addEventListener('click', () => {
-          document.getElementById('status').textContent = 'Confirmed: Fjord';
-        });
-        window.addEventListener('hashchange', render);
-        window.gateScreen = () => (location.hash || '#s01-start') + ';profile=' + activeProfile;
-        window.gateApplyScreen = (s) => { const m = String(s).match(/profile=(\\w+)/); if (m) activeProfile = m[1]; render(); };
-        ${withSlots ? `
-        window.gateSlots = () => [{
-          id: 'booking-confirm', label: 'Booking flow', scope: 'global', active: ACTIVE_SLOTS['booking-confirm'],
-          options: [{ id: 'one-click', label: 'One-click' }, { id: 'drawer', label: 'Confirm drawer' }]
-        }];
-        window.gateSetSlot = (sid, opt) => { ACTIVE_SLOTS[sid] = opt; render(); };` : ''}
-        ${withProfiles ? `
-        window.gateDataProfiles = () => ['typical', 'empty', 'stress'];
-        window.gateSetDataProfile = (p) => { if (PROFILES[p]) { activeProfile = p; render(); } };` : ''}
-        render();
-      </script>
-    </body></html>`;
-    W(`stages/${stage}/${id}/app/index.html`, html);
-    W(`stages/${stage}/${id}/meta.json`, { id, name: id, family: 'claude', one_liner: `${id} proto`, key_states: [`${id}-s01-start-desktop`], concept_count: 3, assumes: [] });
-    W(`stages/${stage}/${id}/states.json`, [
-      { id: `${id}-s01-start-desktop`, hash: '#s01-start', viewport: 'desktop', caption: 'Book a room' },
-      { id: `${id}-s02-start-desktop`, hash: '#s02-start', viewport: 'desktop', caption: 'Move booking' },
-    ]);
-  };
 
   makeProto('sculpt', 'f0-01-document', false, true);
   makeProto('sculpt', 'f0-02-canvas', false, true);
@@ -540,8 +799,7 @@ try {
   const g2Rec = R('stages/gates/gate-2.json');
   ok(Array.isArray(g2Rec.slot_verdicts) && g2Rec.slot_verdicts.some((sv) => sv.direction === 'f0-01-document' && sv.slot === 'booking-confirm' && sv.verdict === 'one-click'), 'gate.mjs record persists ::slot: verdicts in gate-2.json');
 
-  // ---------------------------------------------------------------- 6. Phase 3: Harden + Data Profiles + Grouped Walks + Fix-Defects + Reality Check
-  section('6. Phase 3: Harden winner, 3 data profiles, grouped walks, auto fix-defects & reality check');
+  section('Extras: data profiles, grouped walks, interrogation and the reality check');
   tool('jobs.mjs', 'subtract', 'sculpt', 'gate-2');
   W('stages/sculpt/f0-01-document/cuts.md', '# Cuts\nRemoved redundant label.');
   tool('jobs.mjs', 'build-harden', 'gate-2');
@@ -597,8 +855,7 @@ try {
   ok(R('stages/runs/reality-check-f0-01-document.claude-1.json').tasks[0].values.PRODUCT_REPO === FAKE_REPO, 'jobs.mjs reality-check wires product_repo');
   W('stages/harden/f0-01-document/reality-check.md', '# Reality Check\nMatches /v1/rooms.');
 
-  // ---------------------------------------------------------------- 7. Phase 4: Visual Micro-Gate + Port + Parallel Polish + Board UI + Handoff
-  section('7. Phase 4: Visual micro-gate, rivals, parallel F3 polish, live Board UI & handoff');
+  section('Extras: visual directions, rivals, polish takes, the board and handoff');
   tool('jobs.mjs', 'visual-directions', 'f0-01-document', '--from', 'harden', '--count', '3');
   ok(has('stages/runs/visual-f0-01-document.claude-1.json') && has('stages/runs/visual-f0-01-document.families.json'), 'visual-directions spreads across model families');
   for (const vid of ['v1-calm', 'v2-crisp']) {
@@ -700,8 +957,12 @@ try {
   ok(/ok\s+judge reads a file/.test(famTest.stdout) && /ok\s+worker writes in its folder/.test(famTest.stdout) && /ok\s+worker can't write outside the lab/.test(famTest.stdout),
     'families.mjs test passes file-read, workspace-write and escape checks against fake codex & agy CLIs', famTest.stdout.slice(-400));
 
-  const finalCheck = JSON.parse(run(process.execPath, ['tools/check.mjs', '--json'], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'sess-test-123' } }).stdout);
-  ok(finalCheck.next.step === 'complete', `check.mjs reaches complete (${finalCheck.next.step})`);
+  const finalCheck = check();
+  ok(finalCheck.next.step === 'complete', `a version 2 lab with its last gate recorded is done (${finalCheck.next.step})`);
+}
+
+try {
+  await { 1: packaging, 2: guards, 3: loop, 4: extras }[parts[0]]();
 } catch (err) {
   failures++;
   console.error(`\nUNEXPECTED ERROR: ${err.stack ?? err.message}`);

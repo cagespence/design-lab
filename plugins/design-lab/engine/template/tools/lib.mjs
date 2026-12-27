@@ -15,6 +15,22 @@ export const rel = (p) => relative(LAB, p).split('\\').join('/');
 // The lab's settings. lab.json is written at intake and edited by the orchestrator.
 export const CONFIG = existsSync(join(LAB, 'lab.json')) ? readJson(join(LAB, 'lab.json')) : {};
 
+// What each gate asks. A lab from version 2 keeps its lab.json, but a question it never reworded was about
+// that version's gates, so it reads as this version's.
+const ASKS = {
+  F0: ['Which one or two ideas should we build, and which parts of the others? Looks come later.', 'React to anything you see. Pick one to build when you are ready, or ask for four more.'],
+  sculpt: ['Which prototype should we carry on with? Use them, flip the variations, and say what to keep.', 'Use it and say what you think. Changes show up here while you carry on.'],
+  harden: ['Does the full prototype work for every scenario? This is the last look before the visual design.', 'Every screen is here now. Sign off when it is right, or say what is not.'],
+};
+for (const [stage, [was, now]] of Object.entries(ASKS)) if (CONFIG.feedback_levels?.[stage]?.ask === was) CONFIG.feedback_levels[stage].ask = now;
+
+// The live rounds: how long a note must sit still before it is read, how often someone new looks, and how
+// many versions a doubt gets (lab.json "live").
+export const LIVE = { settle_seconds: 4, fresh_eyes_every: 3, options: 2, ...CONFIG.live };
+
+// Extra steps that are off unless the lab turns them on (lab.json "extras", runbook/extras.md).
+export const EXTRAS = { visual_gate: false, polish_takes: 0, rivals: false, ...CONFIG.extras };
+
 // Viewports every artifact is built, captured and walked at. The first one is the default.
 export const VIEWPORTS = CONFIG.viewports ?? { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844, mobile: true } };
 export const DEFAULT_VIEWPORT = Object.keys(VIEWPORTS)[0];
@@ -133,23 +149,23 @@ export function scenariosByPerson(list = scenarios()) {
   return [...map.values()];
 }
 
-// Tracks scale the v2 loop to the bet (lab.json "track").
-//   full:     probes + 12 F0 lenses → 1–2 clickable sculpt backbones w/ axes → harden 1 winner → visual direction gate → 3 parallel hi-fi polish takes.
-//   standard: probes + 8 F0 lenses → 1–2 clickable sculpt backbones w/ axes → harden 1 winner → visual direction gate → 2 parallel hi-fi polish takes.
-//   quick:    skip probes + 4 F0 lenses → 1 clickable sculpt backbone w/ axes → harden winner (hero walks) → direct F3 port + 2 parallel takes.
+// Tracks scale the loop to the bet (lab.json "track"): how many ideas are written and by how many writers, how
+// many are drawn first and next, and how many versions a doubt gets. The fields after `options` size the extras
+// (all lenses at once, critics, walks, polish takes), which only run when asked for.
 export const TRACKS = {
-  full:     { probes: true,  lenses: 12, keep: { F0: 2, sculpt: 1 }, visual_gate: true,  polish_takes: 3, walks: 'all',  critics: ['simplifier', 'power-user', 'first-time-user'] },
-  standard: { probes: true,  lenses: 8,  keep: { F0: 2, sculpt: 1 }, visual_gate: true,  polish_takes: 2, walks: 'all',  critics: ['simplifier', 'power-user'] },
-  quick:    { probes: false, lenses: 4,  keep: { F0: 1, sculpt: 1 }, visual_gate: false, polish_takes: 2, walks: 'hero', critics: ['simplifier'] },
+  full:     { probes: true,  ideas: 36, writers: 6, first: 4, next: 4, options: 2, lenses: 12, keep: { F0: 2, sculpt: 1 }, polish_takes: 3, walks: 'all',  critics: ['simplifier', 'power-user', 'first-time-user'] },
+  standard: { probes: true,  ideas: 24, writers: 4, first: 4, next: 4, options: 2, lenses: 8,  keep: { F0: 2, sculpt: 1 }, polish_takes: 2, walks: 'all',  critics: ['simplifier', 'power-user'] },
+  quick:    { probes: false, ideas: 12, writers: 4, first: 4, next: 0, options: 2, lenses: 4,  keep: { F0: 1, sculpt: 1 }, polish_takes: 2, walks: 'hero', critics: ['simplifier'] },
 };
 export const TRACK_NAME = TRACKS[CONFIG.track] ? CONFIG.track : 'full';
 export const TRACK = TRACKS[TRACK_NAME];
 
 export const AGENT_ROLES = {
-  reviewer: ['audit.md', 'critic.md', 'synthesize.md', 'interrogate-static.md', 'reality-check.md'],
-  walker: ['walker.md', 'interrogate.md', 'reproduce.md'],
+  listener: ['live-listen.md'],
+  reviewer: ['ideas.md', 'pick-different.md', 'audit.md', 'critic.md', 'synthesize.md', 'interrogate-static.md', 'reality-check.md'],
+  walker: ['one-check.md', 'live-fresh.md', 'walker.md', 'interrogate.md', 'reproduce.md'],
   builder: [
-    'framing-probe.md', 'generate-F0.md', 'build-sculpt.md', 'build-variations.md',
+    'framing-probe.md', 'draw-idea.md', 'live-build.md', 'live-riff.md', 'generate-F0.md', 'build-sculpt.md', 'build-variations.md',
     'subtract.md', 'build-harden.md', 'visual-direction.md', 'build-F3.md',
     'polish-F3.md', 'craft-fix.md', 'fix-defects.md', 'make-sample-data.md', 'handoff.md',
   ],
@@ -179,13 +195,48 @@ export function activeLenses() {
   return on.filter((l) => picked.has(l));
 }
 
-// Standing craft rule exemptions for one direction: union of meta.json craft_exemptions and matching lens exemptions.
+// ---- Ideas (tools/ideas.mjs, jobs.mjs) ----
+export const POOL = join(LAB, 'stages/ideas/pool.json');
+export const CHOSEN = join(LAB, 'stages/ideas/chosen.json');
+export const lensOf = (idea) => allLenses().find((l) => l.id === idea?.lens || l.name === idea?.lens) ?? null;
+export const conceptId = (n, slug) => `f0-${String(n).padStart(2, '0')}-${slug}`;
+// The first concepts, in the order they were chosen: [{ id, idea }]. The folder is stages/F0/<id>.
+export function chosenConcepts() {
+  try { return (parseLooseJson(readFileSync(CHOSEN, 'utf8')).chosen ?? []).map((c, i) => ({ id: conceptId(i + 1, c.slug), idea: c.id, name: c.name })); } catch { return []; }
+}
+// Every concept drawn or being drawn, with what the lab knows of where it came from (idea.json).
+export function concepts() {
+  const base = join(LAB, 'stages/F0');
+  if (!existsSync(base)) return [];
+  const read = (p) => { try { return readJson(p); } catch { return null; } };
+  return readdirSync(base).filter((d) => d !== 'review' && statSync(join(base, d)).isDirectory()).sort()
+    .map((id) => ({ id, dir: join(base, id), meta: read(join(base, id, 'meta.json')), idea: read(join(base, id, 'idea.json')), drawn: existsSync(join(base, id, 'frames')) }));
+}
+// How alike two short texts are, 0 to 1, by the words that carry meaning.
+const SMALL = new Set('a an and are as at be but by for from has have i in into is it its like of on or our so that the their them then they this to up was what when where which who with you your'.split(' '));
+export const wordsOf = (t) => new Set(String(t ?? '').toLowerCase().match(/[a-z0-9]+/g)?.filter((w) => !SMALL.has(w)).map((w) => w.replace(/(ing|ed|es|s)$/, '')) ?? []);
+export function alike(a, b) {
+  const [x, y] = [wordsOf(a), wordsOf(b)];
+  const both = [...x].filter((w) => y.has(w)).length;
+  return both ? both / (x.size + y.size - both) : 0;
+}
+
+// Standing craft rule exemptions for one direction: its meta.json, and the lens its idea came from. A concept
+// keeps its id all the way through, so stages/F0/<id>/idea.json answers for the prototype too.
 export function craftExemptionsFor(dir) {
   const out = new Set();
   const abs = resolve(LAB, dir);
   let meta = {};
   try { meta = readJson(join(abs, 'meta.json')); } catch { /* optional */ }
   for (const r of meta.craft_exemptions ?? []) out.add(r);
+  for (const id of new Set([basename(abs), meta.id, meta.direction])) {
+    if (!id) continue;
+    try {
+      const idea = readJson(join(LAB, 'stages/F0', id, 'idea.json'));
+      for (const r of idea.craft_exemptions ?? []) out.add(r);
+      return [...out];
+    } catch { /* drawn from a lens, not from a written idea */ }
+  }
   const strippedId = String(meta.id ?? '').replace(/-(r\d+|take-\d+)$/, '');
   const lens =
     lensById(meta.id ?? basename(abs))
@@ -206,6 +257,7 @@ export function activeCritics() {
 
 export function parseLooseJson(text) {
   const raw = String(text ?? '');
+  try { const all = JSON.parse(raw); if (all && typeof all === 'object') return all; } catch { /* words around it */ }
   for (const m of raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
     const body = m[1].trim();
     if (!body) continue;

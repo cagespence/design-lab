@@ -3,8 +3,9 @@
 // captures/craft-dom.json so builders fix deterministic craft issues on pass 1!) and
 // tools/craft.mjs (combines this Tier 0 pass with optional Tier 1 Jev element checks).
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
-import { CONFIG, LAB, craftExemptionsFor, rel } from './lib.mjs';
+import { existsSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { CONFIG, LAB, craftExemptionsFor, readJson, rel } from './lib.mjs';
 
 const C = CONFIG.craft ?? {};
 
@@ -28,6 +29,7 @@ export const DOM_CHECKS = {
   mixed_heights: { who: 'script', level: 4, name: 'Controls side by side at different heights' },
   ref_by_number: { who: 'script', level: 4, name: 'Reference by number' },
   timestamp: { who: 'script', level: 2, name: 'Timestamps and relative times', rule: true },
+  owner_rule: { who: 'script', level: 2, name: "The owner's own rule", rule: true },
 };
 
 export const DEFAULT_RULES = {
@@ -75,8 +77,20 @@ const STAGE_FIDELITY = {
   ...(C.stage_fidelity ?? {}),
 };
 
+// The live loop works on copies: stages/live/<gate>/work/<target>, options/<set>/<key>, rounds/<id>/<target>.
+// The folder in stages/ that such a copy belongs to, or null.
+export function liveTargetOf(dir) {
+  const m = rel(resolve(LAB, dir)).match(/^stages\/live\/([^/]+)\/(?:work\/([^/]+)|rounds\/[^/]+\/([^/]+)|options\/([^/]+)\/[^/]+)$/);
+  if (!m) return null;
+  let live = null;
+  try { live = readJson(join(LAB, 'stages/live', m[1], 'live.json')); } catch { return null; }
+  const id = m[2] ?? m[3] ?? (live.options ?? []).find((o) => o.id === m[4])?.target;
+  const at = (live.targets ?? []).find((t) => t.id === id)?.dir;
+  return at ? resolve(LAB, at) : null;
+}
+
 export function fidelityOf(dir) {
-  const r = rel(resolve(LAB, dir));
+  const r = rel(liveTargetOf(dir) ?? resolve(LAB, dir));
   const m = r.match(/(?:^|\/)stages\/(probes|F0|sculpt|harden|visual|F3|F1|F2)(?:\/|$|-)/);
   return (m && STAGE_FIDELITY[m[1]]) || C.fidelity || 'sketch';
 }
@@ -93,6 +107,53 @@ export function resolvedRules(exemptions = []) {
   return out;
 }
 
+// The owner's rules that are on (stages/rules.json), split into those a script can check on a screen and those
+// someone has to look for. Neither an exemption, checks_off nor a stage's list of checks switches one off.
+const CHECK_KEYS = ['never_selector', 'never_text', 'max_words_per_screen'];
+export function ownerRules() {
+  const p = join(LAB, 'stages/rules.json');
+  const out = { checked: [], look: [], warnings: [] };
+  if (!existsSync(p)) return out;
+  let rules;
+  try { rules = readJson(p).rules ?? []; } catch (e) { out.warnings.push(`stages/rules.json can't be read (${e.message}): the owner's rules were not checked`); return out; }
+  for (const r of rules) {
+    if (!r?.text || r.on === false) continue;
+    const check = {};
+    const bad = (why) => out.warnings.push(`${r.id} ("${r.text}"): ${why}`);
+    for (const k of Object.keys(r.check ?? {})) if (!CHECK_KEYS.includes(k)) bad(`there is no check called ${k}`);
+    const { never_selector: sel, never_text: text, max_words_per_screen: max } = r.check ?? {};
+    if (typeof sel === 'string' && sel.trim()) check.never_selector = sel;
+    if (typeof text === 'string' && text.trim()) {
+      try { if (new RegExp(text, 'i').test('')) bad(`never_text /${text}/ matches everything, so it is ignored`); else check.never_text = text; }
+      catch { bad(`never_text /${text}/ is not a valid pattern, so it is ignored`); }
+    }
+    if (max != null) { if (Number.isFinite(Number(max)) && Number(max) >= 0) check.max_words_per_screen = Number(max); else bad(`max_words_per_screen isn't a number`); }
+    if (Object.keys(check).length) out.checked.push({ id: r.id, text: r.text, check });
+    else out.look.push({ id: r.id, text: r.text, ...(r.why ? { why: r.why } : {}), ...(r.said ? { said: r.said } : {}) });
+  }
+  return out;
+}
+
+// Findings the craft fixer has settled as false alarms or as questions for the owner, by finding id. They stay
+// settled: in this folder's fix files, in its last check, and in the folder a live copy was taken from.
+export function settledIds(dir) {
+  const out = new Map();
+  const from = (d) => {
+    let last = null; try { last = readJson(join(d, 'craft-check.json')); } catch { /* not checked yet */ }
+    for (const s of last?.settled ?? []) if (s?.id) out.set(s.id, s.action);
+    const cd = join(d, 'craft');
+    if (!existsSync(cd)) return;
+    for (const f of readdirSync(cd).filter((x) => /^fixed-r\d+\.json$/.test(x)).sort()) {
+      let j; try { j = readJson(join(cd, f)); } catch { continue; }
+      for (const it of j.items ?? []) if (['false_alarm', 'level_up'].includes(it.action)) for (const id of it.finding_ids ?? []) out.set(id, it.action);
+    }
+  };
+  const target = liveTargetOf(dir);
+  if (target) from(target);
+  from(resolve(LAB, dir));
+  return out;
+}
+
 export function domChecksFor(dir, fid = fidelityOf(dir)) {
   const exemptions = craftExemptionsFor(dir);
   const rules = resolvedRules(exemptions);
@@ -106,13 +167,15 @@ export function domChecksFor(dir, fid = fidelityOf(dir)) {
     fid,
     exemptions,
     rules,
-    checks: new Set(list),
+    checks: new Set([...list, 'owner_rule']),
+    owner: ownerRules(),
     actFactor: fids[fid]?.word_budget_act_factor ?? 1,
   };
 }
 
-// Runs inside Playwright page.evaluate(collectInPage, rootSel). Self-contained (no outer closures).
-export function collectInPage(rootSel) {
+// Runs inside Playwright page.evaluate(collectInPage, { rootSel, rules }). Self-contained (no outer closures).
+export function collectInPage(arg) {
+  const { rootSel = null, rules = [] } = arg && typeof arg === 'object' ? arg : { rootSel: arg };
   const root = (rootSel && document.querySelector(rootSel)) || document.body;
   const CONTROL = 'button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=tab], [role=checkbox], [role=switch], [role=menuitem], [role=radio], [onclick], [tabindex]:not([tabindex="-1"])';
   const REGION = 'header, nav, footer, aside, section, article, form, dialog, main, [role=dialog], [role=region], [role=navigation], [role=toolbar], [data-region]';
@@ -232,9 +295,69 @@ export function collectInPage(rootSel) {
     }
   }
   containers.forEach((c) => delete c._el);
+
+  // The owner's rules, on whatever a person can see: labels inside a chart and things hidden from screen
+  // readers count too, unlike above. One hit per kind of thing, with how many there are.
+  const owner = [];
+  const ruleErrors = [];
+  if (rules.length) {
+    const seen = (el) => {
+      const b = el.getBoundingClientRect();
+      if (b.width < 2 || b.height < 2 || getComputedStyle(el).visibility !== 'visible') return false;
+      for (let e = el; e && e.nodeType === 1; e = e.parentElement) if (Number(getComputedStyle(e).opacity) <= 0.05) return false;
+      return true;
+    };
+    const lines = new Map();
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+      const p = n.parentElement;
+      if (!n.textContent.trim() || !p || p.closest('script, style, template, title, noscript, option') || !seen(p)) continue;
+      let block = p;
+      while (block !== root && block.parentElement && /^(inline|contents)$/.test(getComputedStyle(block).display) && !(block.ownerSVGElement && block.tagName === 'text')) block = block.parentElement;
+      lines.set(block, `${lines.get(block) ?? ''} ${n.textContent}`);
+    }
+    const texts = [...lines].map(([el, t]) => ({ el, text: norm(t) }));
+    for (const el of root.querySelectorAll('input:not([type=hidden]):not([type=password]), textarea, select')) {
+      const text = norm(el.matches('select') ? el.selectedOptions[0]?.textContent ?? '' : ['checkbox', 'radio', 'range', 'color'].includes(el.type) ? '' : el.value || el.placeholder || '');
+      if (text && seen(el)) texts.push({ el, text });
+    }
+    const frame = root === document.body ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : root.getBoundingClientRect();
+    const onScreen = (el) => {
+      const b = el.getBoundingClientRect();
+      let [l, t, r, d] = [Math.max(b.left, frame.left), Math.max(b.top, frame.top), Math.min(b.right, frame.right), Math.min(b.bottom, frame.bottom)];
+      for (let e = el.parentElement; e && e !== root; e = e.parentElement) {
+        if (getComputedStyle(e).overflow === 'visible') continue;
+        const c = e.getBoundingClientRect();
+        [l, t, r, d] = [Math.max(l, c.left), Math.max(t, c.top), Math.min(r, c.right), Math.min(d, c.bottom)];
+      }
+      return r - l >= 2 && d - t >= 2;
+    };
+    const say = (rule, kind, hits) => {
+      const kinds = new Map();
+      for (const h of hits) { const k = patOf(h.el); if (kinds.has(k)) kinds.get(k).n++; else kinds.set(k, { ...h, n: 1 }); }
+      for (const h of [...kinds.values()].slice(0, 8)) owner.push({ rule: rule.id, kind, sel: selOf(h.el), box: boxOf(h.el), text: norm(h.text ?? h.el.innerText ?? h.el.textContent ?? '').slice(0, 160), ...(h.found ? { found: h.found } : {}), n: h.n });
+    };
+    for (const rule of rules) {
+      const { never_selector: never, never_text: pattern, max_words_per_screen: max } = rule.check;
+      if (never) {
+        try { say(rule, 'never_selector', [...root.querySelectorAll(never)].filter(seen).map((el) => ({ el }))); }
+        catch { ruleErrors.push({ rule: rule.id, why: `never_selector ${never} is not a valid selector, so it is ignored` }); }
+      }
+      if (pattern) {
+        const rx = new RegExp(pattern, 'i');
+        say(rule, 'never_text', texts.map((t) => ({ ...t, found: t.text.match(rx)?.[0] })).filter((t) => t.found));
+      }
+      if (max != null) {
+        const n = texts.filter((t) => onScreen(t.el)).reduce((sum, t) => sum + words(t.text), 0);
+        if (n > max) owner.push({ rule: rule.id, kind: 'max_words_per_screen', sel: rootSel ?? 'body', box: boxOf(root), text: '', words: n, n: 1 });
+      }
+    }
+  }
   return {
     elements,
     containers,
+    owner,
+    rule_errors: ruleErrors,
     screen_text: norm(root.innerText || ''),
     page: { w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight },
   };
@@ -252,8 +375,8 @@ const RX = {
     /\b\d+\s?(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?|d|days?|w|wks?|weeks?|mo|months?|y|yrs?|years?)\s+ago\b/i,
     /\b(just now|yesterday|today at|tomorrow at|last (edited|updated|seen|changed|modified)|edited|updated)\b/i,
     /\b(mon|tue|wed|thu|fri|sat|sun)(day|s|nes|rs|ur|urday)?\.?,?\s+\d{1,2}\b/i,
-    /\b\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b/i,
-    /\b(jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b/i,
+    /\b\d{1,2}\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i,
+    /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}\b/i,
     /\b\d{1,2}\/\d{1,2}\/(\d{2}|\d{4})\b/,
   ],
   ref: [/\b(note|line|item|question|step|row|comment|task|card|section|part|option)\s+#?\d+\b/i, /\b[QS]\d{1,2}\b/, /(^|\s)#\d+\b/],
@@ -262,8 +385,20 @@ const RX = {
 const internalRx = (C.internal_words ?? []).map((w) => ({ w, rx: new RegExp(`(^|[^\\p{L}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}]|$)`, 'iu') }));
 export const normText = (t) => String(t ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-export function scriptFindings(frame, data, only, { actFactor = 1, budgets = BUDGETS } = {}) {
+export function scriptFindings(frame, data, only, { actFactor = 1, budgets = BUDGETS, rules = [] } = {}) {
   const out = [];
+  for (const h of data.owner ?? []) {
+    const rule = rules.find((r) => r.id === h.rule);
+    if (!rule) continue;
+    const what = h.kind === 'max_words_per_screen' ? `${h.words} words on this screen (limit ${rule.check.max_words_per_screen})`
+      : h.kind === 'never_text' ? `it says "${h.found}"` : `${rule.check.never_selector} is on the screen`;
+    out.push({
+      id: createHash('sha1').update(`${frame.id}|owner_rule|${h.rule}|${h.kind}|${normText(h.text) || h.sel}`).digest('hex').slice(0, 10),
+      check: 'owner_rule', who: 'script', level: DOM_CHECKS.owner_rule.level, rule: rule.id, rule_text: rule.text,
+      frame: frame.id, sel: h.sel, box: h.box, text: h.text,
+      detail: `the owner's rule "${rule.text}": ${what}${h.n > 1 ? `, ${h.n} places` : ''}`, p: 1, status: 'act',
+    });
+  }
   const add = (check, el, detail, extra = {}) => {
     if (!only.has(check)) return;
     const text = (el.text || el.placeholder || el.aria || '').slice(0, 160);
