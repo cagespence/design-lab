@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import * as api from '../data/api.js';
-import { flipHolds, flipStep, modeOf, newest, pickOf, presence, putAway, readySets, roundName, roundOf, roundsNow, roundTitle, canCompare, showRound, showSet } from '../model/live.js';
+import { flipHolds, flipStep, modeOf, newest, pickOf, presence, putAway, readySets, roundName, roundOf, roundsNow, roundTitle, canCompare, pressFlip, showRound, showSet } from '../model/live.js';
 import { effMode } from '../model/view.js';
 import { dirById } from '../model/gate.js';
 import { when } from '../data/words.js';
@@ -77,10 +77,10 @@ export function useLiveLoop({ g, view, set, state, store, act, readOnly }) {
   }, []);
 
   const see = (id, entry) => set((v) => ({ ...showRound(g, v, now(), roundOf(now(), id), entry), toast: null }));
-  const compare = (s) => { if (view.comp) act.settle(); set((v) => showSet(g, v, s)); };
+  const compare = (s) => { if (view.comp) act.settle(); set((v) => showSet(g, v, now(), s)); };
   const rounds = () => set((v) => ({ ...v, toast: null, ltab: 'rounds', ...(v.card ? { panelCard: true, ptab: 'mine' } : { panelHome: true }) }));
-  const flip = (d) => { if (view.comp) act.settle(); set((v) => (v.flip ? { ...v, flip: flipStep(now(), v.flip, d) } : v)); };
-  const flipTo = (to) => { if (view.comp) act.settle(); set((v) => ({ ...v, flip: { ...v.flip, ...to } })); };
+  const flip = (d) => { if (view.comp) act.settle(); set((v) => (v.flip ? pressFlip(g, v, now(), flipStep(now(), v.flip, d)) : v)); };
+  const flipTo = (to) => { if (view.comp) act.settle(); set((v) => pressFlip(g, v, now(), { ...v.flip, ...to })); };
   const unflip = () => set(putAway);
 
   // An option set shows itself once its design is in view and the owner isn't in the middle of a note.

@@ -2,7 +2,7 @@
 // became of each note, and which version of a design to show. Pure; no DOM. `loop` is what the server
 // sends for a live gate (live.json without the lab's own bookkeeping, plus the rules), or null.
 import { dirById, startScenario } from './gate.js';
-import { frameKey, screenKey } from './agentNotes.js';
+import { screenKey } from './agentNotes.js';
 import { dirCard, hasWords } from './notes.js';
 import { effMode, momentOf, open } from './view.js';
 import { isPhone } from './phone.js';
@@ -75,32 +75,80 @@ export const flipStep = (loop, flip, d) => {
   return { ...flip, key: keys[(keys.indexOf(flip.key) + d + keys.length) % keys.length] };
 };
 
+/* ---- the screens where a version differs ----
+   The lab names a screen by its picture ("main-s03-start-desktop"), a prototype by its address ("s03-start"). */
+
+function screenId(d, id) {
+  let k = String(id);
+  if (k.startsWith(`${d.id}-`)) k = k.slice(d.id.length + 1);
+  k = k.replace(/-dark$/, '');
+  const size = /-(desktop|tablet|mobile|phone)$/.exec(k)?.[1] ?? null;
+  return { key: size ? k.slice(0, -size.length - 1) : k, size: size === 'mobile' ? 'phone' : size };
+}
+// Their keys, only those that differ at this window's size when there are any.
+function keysHere(d, ids) {
+  const all = (ids ?? []).map((id) => screenId(d, id)), mine = isPhone() ? 'phone' : 'desktop';
+  const fit = all.filter((x) => !x.size || x.size === mine);
+  return [...new Set((fit.length ? fit : all).map((x) => x.key))];
+}
+// Where a round differs from the one before. Going back undoes every round since, so it differs where they did.
+function roundScreens(loop, r, target) {
+  const mine = r.screens?.[target] ?? [];
+  if (mine.length || r.kind !== 'restore') return mine;
+  const to = roundOf(loop, r.restored)?.n ?? r.n;
+  return roundsNow(loop).filter((x) => x.n > to && x.n < r.n).flatMap((x) => x.screens?.[target] ?? []);
+}
+// Where what a flip shows can be seen: an option's own screens, for "Now" those of any option. Screens every
+// option changes come first, so the other choices can be compared without moving again.
+function flipScreens(loop, flip, d) {
+  if (flip.kind === 'round') { const r = roundOf(loop, flip.round); return r ? keysHere(d, roundScreens(loop, r, d.id)) : []; }
+  const s = setOf(loop, flip.set), lists = (s?.options ?? []).map((o) => keysHere(d, o.changed_screens));
+  const own = lists[s?.options.findIndex((o) => o.key === flip.key)] ?? [];
+  const keys = own.length ? own : [...new Set(lists.flat())];
+  const by = (k) => lists.filter((l) => l.includes(k)).length;
+  return keys.length ? keys.slice().sort((a, b) => by(b) - by(a)) : s?.state ? keysHere(d, [s.state]) : [];
+}
+
 // Go to a design at one of these screens (the one in view when it's among them), showing a flip.
-function goScreen(g, v, target, screens, flip) {
+function goScreen(g, v, target, keys, flip) {
   const d = dirById(g, target) ?? (g.dirs.length === 1 ? g.dirs[0] : null);
   if (!d) return v;
   const base = { ...v, flip, cf: null, marking: false, sel: null, info: false, gateInfo: false, ...(isPhone() ? { panelHome: false, panelCard: false } : { panelCard: v.card ? v.panelCard : v.panelHome }) };
   if (g.kind === 'sketches') {
     const here = v.card?.dir === d.id ? v.fpos[d.id] : null;
-    const at = d.frames.filter((f) => screens.includes(frameKey(d, f)) || screens.includes(f.id));
+    const at = d.frames.filter((f) => keys.includes(screenId(d, f.rawId ?? f.id).key));
     const f = at.find((x) => x.id === here) ?? at[0];
     return { ...base, card: { t: 'sketch', dir: d.id }, back: null, ...(f ? { fpos: { ...v.fpos, [d.id]: f.id } } : {}) };
   }
-  if (v.card?.t === 'item' && v.card.dir === d.id && effMode(g, v) === 'proto' && (!screens.length || screens.includes(momentOf(g, v)))) return base;
-  const s = d.starts.find((x) => screens.includes(screenKey(x.hash)));
-  const scn = s?.scenario ?? (screens[0] ? startScenario({ hash: `#${screens[0]}` }) : null);
-  const card = s && d.groups.some((x) => x.scn === scn) ? { t: 'item', dir: d.id, scn } : dirCard(g, d.id, scn ?? v.card?.scn);
+  const mine = v.card?.t === 'item' && v.card.dir === d.id;
+  if (mine && effMode(g, v) === 'proto' && (!keys.length || keys.includes(momentOf(g, v)))) return base;
+  const starts = keys.map((k) => d.starts.find((x) => screenKey(x.hash) === k)).filter((s) => s && d.groups.some((x) => x.scn === s.scenario));
+  const s = (mine && starts.find((x) => x.scenario === v.card.scn)) || starts[0];
+  const card = s ? { t: 'item', dir: d.id, scn: s.scenario } : dirCard(g, d.id, (keys[0] && startScenario({ hash: `#${keys[0]}` })) || v.card?.scn);
   if (!card) return v;
   const k = `${card.dir}|${card.scn}`;
-  return { ...open(base, card, null), mode: 'proto', flip, ...(s ? { starts: { ...v.starts, [k]: s.hash }, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 } } : {}) };
+  return { ...open(base, card, null), mode: 'proto', flip, ...(s ? { at: { dir: d.id, key: screenKey(s.hash) }, starts: { ...v.starts, [k]: s.hash }, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 } } : {}) };
 }
 export function showRound(g, v, loop, r, entry = null) {
   const target = r.targets.includes(v.card?.dir) ? v.card.dir : r.targets.includes(entry?.target) ? entry.target : r.targets[0];
-  const changed = r.screens?.[target] ?? [];
-  const asked = (entry?.screens ?? []).filter((s) => !changed.length || changed.includes(s));
-  return goScreen(g, v, target, asked.length ? asked : changed, { kind: 'round', round: r.id, side: 'after' });
+  const flip = { kind: 'round', round: r.id, side: 'after' }, d = dirById(g, target);
+  if (!d) return goScreen(g, v, target, [], flip);
+  const changed = flipScreens(loop, flip, d), asked = keysHere(d, entry?.screens).filter((k) => !changed.length || changed.includes(k));
+  return goScreen(g, v, target, asked.length ? asked : changed, flip);
 }
-export const showSet = (g, v, s) => goScreen(g, { ...v, later: { ...v.later, [s.id]: false } }, s.target, s.state ? [s.state] : [], { kind: 'option', set: s.id, key: 'now' });
+export function showSet(g, v, loop, s) {
+  const flip = { kind: 'option', set: s.id, key: 'now' }, d = dirById(g, s.target);
+  return goScreen(g, { ...v, later: { ...v.later, [s.id]: false } }, s.target, d ? flipScreens(loop, flip, d) : [], flip);
+}
+// A choice pressed in the bar. It has to show something: from a screen where that version is no different, it goes
+// to one where it is. Only a press moves the owner; walking on by themselves leaves them where they are.
+export function pressFlip(g, v, loop, flip) {
+  const d = dirById(g, v.card?.dir), keys = d ? flipScreens(loop, flip, d) : [];
+  const f = g.kind === 'sketches' ? d?.frames.find((x) => x.id === v.fpos[d.id]) ?? d?.frames[0] : null;
+  const here = f ? f.rawId ?? f.id : momentOf(g, v);
+  if (!keys.length || (here && keys.includes(screenId(d, here).key))) return { ...v, flip };
+  return { ...goScreen(g, v, d.id, keys, flip), marking: v.marking, panelCard: v.panelCard };
+}
 
 /* ---- what the lab is doing ---- */
 

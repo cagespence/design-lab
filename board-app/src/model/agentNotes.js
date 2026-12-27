@@ -14,7 +14,7 @@ const short = (s) => String(s ?? '').split(/[;:.]\s/)[0].trim();
 export const frameKey = (d, f) => {
   let k = String(f.rawId ?? f.id);
   if (k.startsWith(`${d.id}-`)) k = k.slice(d.id.length + 1);
-  return k.replace(/-(desktop|tablet|mobile)$/, '');
+  return k.replace(/-(desktop|tablet|mobile|phone)$/, '');
 };
 export const screenKey = (s) => (s ? String(s).replace(/^#/, '').split(/[;?&]/)[0] : null);
 
@@ -24,7 +24,7 @@ function reader(g, d) {
   const keys = [...new Set([...frames.keys(), ...starts.keys()])].filter(Boolean).sort((a, b) => b.length - a.length);
   const nth = (scn, i) => d.frames.filter((f) => f.scenario === scn)[i - 1];
   const alt = [
-    ...(keys.length ? [`(?:key-dir-|${esc(d.id)}-)?(?<key>${keys.map(esc).join('|')})(?:-(?:desktop|tablet|mobile))?`] : []),
+    ...(keys.length ? [`(?:key-dir-|${esc(d.id)}-)?(?<key>${keys.map(esc).join('|')})(?:-(?:desktop|tablet|mobile|phone))?`] : []),
     '(?<scn>s\\d\\d)(?:\\.png)?(?:\\s+frames?\\s+(?<n>\\d+)(?:\\s*(?:[–-]|,|and)\\s*\\d+)*)?',
     '[Ss]cenario\\s+(?<num>\\d+)',
   ];

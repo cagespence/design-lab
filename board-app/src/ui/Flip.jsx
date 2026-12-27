@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { frameKey } from '../model/agentNotes.js';
-import { canCompare, flipVersion, newest, roundOf, roundTitle, setOf } from '../model/live.js';
+import { canCompare, flipVersion, newest, readySets, roundOf, roundTitle, setOf } from '../model/live.js';
 import { fileUrl } from '../data/api.js';
 import { IconButton } from './IconButton.jsx';
 import { useLoop } from './Loop.jsx';
@@ -9,10 +9,10 @@ import { StandIn } from './Thumb.jsx';
 
 // Two or three versions of a design in the same place, one press apart: what is being asked, or which
 // round it was, and which one shows now. It has its own row under the design and never lies over it.
-function Bar({ title, sub, choices, now, onPick, children, onClose, close, kind }) {
+function Bar({ title, nth, sub, choices, now, onPick, children, onClose, close, kind }) {
   return (
     <div className="fb-w"><div className="flipbar" data-kind={kind} data-now={now} data-testid="flipbar">
-      <div className="fb-q"><b>{title}</b>{sub && <span data-testid="flip-sub">{sub}</span>}</div>
+      <div className="fb-q"><b>{title}</b>{nth && <small data-testid="flip-nth">{nth}</small>}{sub && <span data-testid="flip-sub">{sub}</span>}</div>
       <div className="seg" role="radiogroup" aria-label={title} title="[ and ] flip">
         {choices.map(([k, name]) => <button key={k} role="radio" aria-checked={k === now} data-key={k} data-testid="flip-to" onClick={() => onPick(k)}>{name}</button>)}
       </div>
@@ -34,9 +34,10 @@ function Options() {
   const s = setOf(loop, view.flip.set), key = view.flip.key;
   if (!s) return null;
   const o = s.options.find((x) => x.key === key);
+  const all = readySets(loop), nth = all.length > 1 ? `${all.indexOf(s) + 1} of ${all.length}` : null;
   const use = () => choose(s, key, but.trim());
   return (
-    <Bar kind="option" title={s.question} sub={o?.gives_up ? `Gives up: ${o.gives_up.charAt(0).toLowerCase()}${o.gives_up.slice(1)}` : o ? '' : 'As it is now'} now={key}
+    <Bar kind="option" title={s.question} nth={nth} sub={o?.gives_up ? `Gives up: ${o.gives_up.charAt(0).toLowerCase()}${o.gives_up.slice(1)}` : o ? '' : 'As it is now'} now={key}
       choices={[['now', 'Now'], ...s.options.map((x) => [x.key, x.name])]} onPick={(k) => flipTo({ key: k })} onClose={unflip} close="Later">
       <input className="fb-but" value={but} onChange={(e) => setBut(e.target.value)} placeholder="This, but…" aria-label="This, but… (optional)" data-testid="flip-words"
         onKeyDown={(e) => { if (e.key === 'Enter' && but.trim() && !e.nativeEvent.isComposing) { e.preventDefault(); use(); } }} />

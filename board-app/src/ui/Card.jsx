@@ -532,6 +532,13 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   };
   useEffect(() => { if (!held && want.page !== on.current.page && loaded.current.has(want.page)) takeOver(want); }, [want.page, held]);
   useEffect(() => { if (!areas) return undefined; const id = setTimeout(() => setAreas(null), 2600); return () => clearTimeout(id); }, [areas]);
+  // Where the owner is now, known at once: a press in the bar goes by it (model/live.js pressFlip).
+  const heard = (f) => {
+    const s = screenOf(f);
+    setNow(s);
+    let key; try { key = screenKey(s || f.contentWindow.location.hash); } catch { return; }
+    set((v) => (!key || (v.at?.dir === d.id && v.at.key === key) ? v : { ...v, at: { ...(v.at?.dir === d.id ? v.at : {}), dir: d.id, key } }));
+  };
   const connect = (f, kept = false) => {
     try {
       const doc = f.contentDocument;
@@ -575,11 +582,11 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
       }
       attachBridge(f);
       slotState.syncLoad(f);
-      const look = () => setTimeout(() => { if (frame.current === f) { setNow(screenOf(f)); slotState.refresh(); } }, 30);
+      const look = () => setTimeout(() => { if (frame.current === f) { heard(f); slotState.refresh(); } }, 30);
       playDemo(f);
       if (!doc.__gateLook) for (const ev of ['click', 'keyup', 'change', 'hashchange']) (ev === 'hashchange' ? f.contentWindow : doc).addEventListener(ev, look, true);
       doc.__gateLook = true;
-      setNow(screenOf(f));
+      heard(f);
       if (kept) return;
       const want = !screen && start ? screenKey(start.hash) : null;
       setTimeout(() => {

@@ -449,6 +449,120 @@ try {
     await fin.close();
   });
 
+  /* ---- a flow of three scenarios: a version that differs somewhere the owner isn't ---- */
+  const S = makeLab('Shifts'), SD = 'week-2', SDIR = 'stages/sculpt/week-2';
+  const KEYS = ['s01-start', 's02-start', 's02-done', 's03-start', 's03-done'], WHO = { s01: 'Ines', s02: 'Tomasz', s03: 'Priya' };
+  // The lab names a screen by its picture, at a size: "week-2-s03-start-desktop".
+  const pics = (...keys) => keys.flatMap((k) => (/-(desktop|phone)$/.test(k) ? [`${SD}-${k}`] : [`${SD}-${k}-desktop`, `${SD}-${k}-phone`]));
+  const shift = (dir, words = {}) => write(S, `${dir}/app/index.html`, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Shifts</title><style>body{margin:0;padding:48px;font:22px/1.4 system-ui;color:#1d2321;background:#f7f8f6}h1{font-size:44px}</style><h1></h1><p></p><script>
+    const w=${JSON.stringify(words)},who=${JSON.stringify(WHO)};const draw=()=>{const k=(location.hash||'#s01-start').slice(1);document.body.dataset.screen=k;document.querySelector('h1').textContent=who[k.slice(0,3)]+(k.endsWith('done')?', all set':'');document.querySelector('p').textContent=w[k]||'As it was'};
+    window.gateScreen=()=>location.hash||'#s01-start';window.gateApplyScreen=(h)=>{location.hash=h;draw()};addEventListener('hashchange',draw);draw();</script>`);
+  const sizes = { desktop: [1200, 760], phone: [390, 780] }, scn = (k) => k.slice(0, 3), frames = [];
+  shift(SDIR); mkdirSync(join(S, SDIR, 'captures'), { recursive: true });
+  for (const k of KEYS) for (const [size, [width, height]] of Object.entries(sizes)) {
+    await shooter.setViewportSize({ width, height }); await shooter.setContent(`<h1>${WHO[scn(k)]}</h1><p>${k.slice(4)}</p>`);
+    const src = `${SDIR}/captures/${k}-${size}.png`; await shooter.screenshot({ path: join(S, src) });
+    frames.push({ id: `${SD}-${k}-${size}`, src, scenario: scn(k), step: KEYS.filter((x) => scn(x) === scn(k)).indexOf(k) + 1, caption: `${WHO[scn(k)]}, ${k.slice(4)}`, viewport: size, key: true });
+  }
+  write(S, `board/gates/${G}/gate.json`, JSON.stringify({ gate_id: G, lab_name: 'Shifts', stage: 'sculpt', status: 'live', published_at: '2026-12-20T10:00:00Z', revision: 1, title: 'The prototype', live: { mode: 'rounds' },
+    scenarios: Object.entries(WHO).map(([id, person]) => ({ id, person, goal: `${person} is asked` })),
+    items: [{ kind: 'direction', id: SD, name: 'The week', one_liner: 'One week, three people.', prototype: `${SDIR}/app/index.html`, prototype_starts: KEYS.map((k) => ({ hash: `#${k}`, caption: k.slice(4) })), frames, images: [] }] }));
+  core.update(S, G, (l, put) => { l.targets.push({ id: SD, name: 'The week', dir: SDIR }); core.addRound(l, put, { kind: 'start', title: 'Where it started', from: { [SD]: SDIR } }); }, { create: () => core.newLive(G, 'rounds') });
+  hear(S, G);
+  let made = 0;
+  // Each option: its key, its name, the words it changes on which screens, and the screens the lab says differ.
+  const ask = (question, state, opts) => {
+    const options = opts.map(([key, name, words, screens]) => { const dir = `stages/live/${G}/options/x${++made}/${key}`; shift(dir, words); return { key, name, gives_up: 'A little room', dir, changed: [name], changed_screens: screens }; });
+    return core.update(S, G, (l) => { const e = core.addEntry(l, { target: SD, heard: question, status: 'choose' }), id = core.nextId(l, 'option', 'o'); e.option = id; l.options.push({ id, entry: e.id, target: SD, question, state: `${SD}-${state}-desktop`, options, base: core.versionRound(l, SD).id, status: 'ready', choice: null, words: null }); return id; });
+  };
+  const first = ask('What should Ines see first?', 's01-start', [['a', 'The day', { 's01-start': 'The day first' }, pics('s01-start')], ['b', 'The week', { 's01-start': 'The week first' }, pics('s01-start')]]);
+  const second = ask('What should Priya see first?', 's03-start', [
+    ['a', 'Six over', { 's03-start': 'Six over' }, pics('s03-start')],
+    ['b', 'Inside the week', { 's03-done': 'Decided', 's03-start': 'In the week' }, pics('s03-done', 's03-start')]]);
+  const sbase = await serve(S), sp = await open(sbase), ST = (id) => sp.getByTestId(id), sin = (p = sp) => p.frameLocator('[data-testid="proto"]');
+  const seen = (p = sp) => sin(p).locator('body').evaluate(() => `${document.body.dataset.screen}: ${document.querySelector('p').textContent}`);
+  const shows = async (want, msg, p = sp) => { let was; await waitFor(async () => (was = await seen(p)) === want, `${msg}: ${want}`).catch((e) => { throw new Error(`${e.message}, not ${was}`); }); };
+  const stays = async (want, msg, p = sp) => { await shows(want, msg, p); await sleep(400); assert(await seen(p) === want, `${msg}: ${await seen(p)}, not ${want}`); };
+  const pick = (k, p = sp) => p.locator(`.seg [data-key="${k}"]`).click();
+  const walk = async (h, p = sp) => { await sin(p).locator('body').evaluate((_, x) => { location.hash = x; }, h); await sleep(120); }; // the board has heard where they are
+
+  await check('two questions waiting: the bar says which of the two this is, and choosing leaves the owner where they are', async () => {
+    await ST('flipbar').waitFor(); await stays('s01-start: As it was', 'opens at Now');
+    assert(await ST('flip-nth').textContent() === '1 of 2', 'one of two');
+    await pick('a'); await stays('s01-start: The day first', 'a difference in view: no move');
+    await shot(sp, 'one-of-two-1440');
+    await ST('flip-use').click();
+    await waitFor(async () => /What should Priya see first/.test(await ST('flipbar').textContent()), 'the next one follows');
+    assert(await ST('flip-nth').count() === 0, 'the last one has no count');
+    assert(core.readLive(S, G).options.find((o) => o.id === first).choice === 'a', 'the first is chosen');
+    await stays('s01-start: The day first', 'still with Ines');
+  });
+
+  await check('a choice that differs elsewhere goes there and stays; so does Now, and walking on is left alone', async () => {
+    await pick('a'); await stays('s03-start: Six over', 'to Priya');
+    assert(await ST('flipbar').getAttribute('data-now') === 'a', 'the choice holds');
+    await shot(sp, 'goes-to-the-difference-1440');
+    await pick('b'); await stays('s03-start: In the week', 'already where it differs');
+    await walk('#s03-done'); await stays('s03-done: Decided', 'walked on');
+    await pick('now'); await stays('s03-done: As it was', 'Now is looked at from here too');
+    await pick('a'); await stays('s03-start: Six over', 'not different at the end, so back to where it is');
+    await walk('#s02-start'); await stays('s02-start: As it was', 'left alone after walking away');
+    assert(await ST('flipbar').getAttribute('data-now') === 'a', 'and the choice still holds');
+    await pick('a'); await stays('s03-start: Six over', 'pressing it again goes back');
+    await walk('#s02-start'); await shows('s02-start: As it was', 'away again');
+    await pick('now'); await stays('s03-start: As it was', 'Now goes there too');
+    await walk('#s02-done'); await shows('s02-done: As it was', 'away once more');
+    await sp.keyboard.press(']'); await stays('s03-start: Six over', 'and so do the keys');
+  });
+
+  await check('putting it away stays on the screen; "to compare" goes back to the difference', async () => {
+    await walk('#s02-done'); await shows('s02-done: As it was', 'on another screen');
+    await ST('flip-close').click();
+    await waitFor(async () => (await ST('flipbar').count()) === 0, 'put away');
+    await stays('s02-done: As it was', 'still here');
+    await ST('to-compare').click(); await ST('flipbar').waitFor(); await stays('s03-start: As it was', 'to the difference, at Now');
+    await pick('b'); await stays('s03-start: In the week', 'second version');
+    await ST('flip-use').click();
+    await waitFor(async () => (await ST('flipbar').count()) === 0, 'chosen');
+    await stays('s03-start: As it was', 'stays; a round landed since these were made, so what was chosen is built on it next');
+    assert(core.readLive(S, G).options.find((o) => o.id === second).choice === 'b', 'chosen');
+  });
+
+  await check('it goes to the difference at this size, in the scenario in view when there is one', async () => {
+    ask('How is it said?', 's02-done', [['a', 'Plainly', { 's01-start': 'Plain', 's02-done': 'Plain', 's03-done': 'Plain' }, pics('s01-start-phone', 's02-done-desktop', 's03-done')]]);
+    await ST('flipbar').waitFor();
+    await pick('a'); await stays('s03-done: Plain', 'the same scenario first');
+    const ph = await open(sbase, { w: 390, h: 844, touch: true });
+    await ph.getByTestId('flipbar').waitFor(); await walk('#s02-done', ph); await shows('s02-done: As it was', 'on a phone', ph);
+    await ph.locator('.seg [data-key="a"]').tap(); await stays('s01-start: Plain', 'where it differs on a phone', ph);
+    await ph.close();
+    await ST('flip-use').click(); await waitFor(async () => (await ST('flipbar').count()) === 0, 'chosen');
+  });
+
+  await check('"See what changed" and "Before / after" on a note go to a screen that changed, in any scenario', async () => {
+    if (!await ST('notes-panel').count()) await ST('card-count').click();
+    await ST('foot-note').fill('Say who asked'); await sp.keyboard.press('Enter');
+    let n; await waitFor(() => (n = feedback(S, G).notes.find((x) => x.text === 'Say who asked')), 'saved');
+    await walk('#s01-start'); await shows('s01-start: Plain', 'with Ines');
+    const work = `stages/live/${G}/work/asked`; shift(work, { 's02-start': 'Ines asked', 's02-done': 'Ines asked' });
+    core.update(S, G, (l, put) => {
+      const e = core.addEntry(l, { target: SD, notes: [n.id], heard: 'Say who asked.', screens: pics('s02-done') });
+      const r = core.addRound(l, put, { kind: 'change', title: 'Says who asked', changed: ['The name is there'], entries: [e.id], screens: { [SD]: pics('s02-start', 's02-done') }, from: { [SD]: work } });
+      Object.assign(core.entryOf(l, e.id), { status: 'done', round: r.id, changed: ['The name is there'], done_at: core.nowIso() });
+    });
+    await waitFor(async () => /Says who asked/.test(await ST('toast').textContent()), 'landed, once the last Undo has had its time', 12000);
+    await ST('toast').getByText('See what changed').click();
+    await stays('s02-start: Ines asked', 'to a changed screen');
+    await walk('#s03-start'); await shows('s03-start: As it was', 'walked on');
+    await pick('before'); await stays('s02-start: As it was', 'Before goes there too');
+    await ST('flip-close').click(); await stays('s02-start: Ines asked', 'Done stays');
+    await walk('#s01-start'); await shows('s01-start: As it was', 'with Ines');
+    await sp.locator(`.note[data-note="${n.id}"]`).getByText('Before / after').click();
+    await stays('s02-done: Ines asked', 'to the one the note was about');
+    await shot(sp, 'before-after-elsewhere-1440');
+  });
+  await sp.close();
+
   /* ---- the first ideas ---- */
   const I = makeLab('Ideas'), GI = 'gate-1';
   const NAMES = [['idea-1', 'Inbox first'], ['idea-2', 'One at a time'], ['idea-3', 'By trip'], ['idea-4', 'Just the odd ones'], ['idea-5', 'Inbox by trip'], ['idea-6', 'Odd ones first'], ['idea-7', 'Say yes by voice'], ['idea-8', 'No inbox at all']];

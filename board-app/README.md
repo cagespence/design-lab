@@ -13,7 +13,7 @@ prototypes, on one origin at `http://127.0.0.1:4317/`.
 - `src/model/` what the board shows: the gate, the view, marks, and the agents' notes
 - `src/model/live.js` the live loop's record (`docs/LIVE.md`), read for the owner: what the lab is doing, what became of
   each note, which version to show. `view.flip` is the one place that says another version is showing (a round's before
-  or after, or an option)
+  or after, or an option). Pressing one that is no different on the screen in view goes to a screen where it is; nothing else moves the owner
 - `src/voice/` talking: `timeline.js` decides which note words belong to, by what was open when they were said (never by the mouse)
 - `src/ui/` the board's parts. `Dock.jsx` holds the floating groups along the top and bottom; a view puts its own
   controls in one with `<InDock to="left|right|place">`. `Display.jsx` is the View menu
