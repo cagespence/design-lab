@@ -3,6 +3,7 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from './Pop.jsx
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
 import { cap, countLabel, stageOf, stageWords, when } from '../data/words.js';
 import { Icon } from './icons.jsx';
+import { Presence } from './Loop.jsx';
 import { Arrival } from './Scenario.jsx';
 
 // Where you are (B1, D38): the lab and its stage, and the round's ask on request. Moved in on a frame,
@@ -15,6 +16,7 @@ export function Header({ g, view, set, list, readOnly, setPlace }) {
         {g.ask && !readOnly && !view.gateInfo && !view.cf && <Arrival g={g} scn={null} s={{ lead: g.ask }} />}
       </div>
       <div className="place" ref={setPlace} />
+      <Presence />
       {readOnly && <span className="isl tag" data-kind="readonly"><Icon name="eye" />Read only</span>}
     </header>
   );
@@ -46,7 +48,7 @@ function GateInfo({ g, view, set, list }) {
             </ul>
           </div>
         )}
-        <p className="muted">{what} at this gate.</p>
+        <p className="muted">{g.live ? `${what}.` : `${what} at this gate.`}</p>
         {list?.gates.length > 1 && <Gates g={g} list={list} />}
       </PopoverContent>
     </Popover>
@@ -67,7 +69,7 @@ function Intro({ text }) {
 function Gates({ g, list }) {
   return (
     <section data-testid="gates">
-      <h3>Every gate</h3>
+      <h3>{g.live ? 'Every step' : 'Every gate'}</h3>
       <div className="ways">
         {[...list.gates].reverse().map((x) => (
           <a key={x.id} href={x.id === list.live ? '/' : `/?gate=${x.id}`} aria-current={x.id === g.id ? 'page' : undefined}>

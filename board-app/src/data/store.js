@@ -33,6 +33,7 @@ export function createStore(gate, { readOnly = false, io = api, onGate, onVariat
     serverSubmitted: false, // what the file on disk says: the header only claims Submitted once it's there
     live: false,         // the event stream from the server is connected
     unsaved: [],
+    loop: undefined,     // the live loop's record; null when this gate has none, undefined until asked
   };
   const subs = new Set();
   // `unsaved` lists the notes not on disk yet, so a failed save can say which (edge-savefail).
@@ -108,6 +109,13 @@ export function createStore(gate, { readOnly = false, io = api, onGate, onVariat
     set({ doc, serverSubmitted: remote.submitted });
   }
 
+  // The live loop's record comes whole each time; one that was overtaken on its way is dropped.
+  function receiveLoop(next) {
+    if (closed || (next && state.loop && (next.revision ?? 0) < (state.loop.revision ?? 0))) return;
+    set({ loop: next ?? null });
+  }
+  const askLoop = () => (io.getLive ? io.getLive(gate).then(receiveLoop, () => {}) : Promise.resolve(receiveLoop(null)));
+
   async function load() {
     try {
       const remote = normalize(await io.getFeedback(gate), gate);
@@ -127,6 +135,7 @@ export function createStore(gate, { readOnly = false, io = api, onGate, onVariat
       return;
     }
     attempt = 0;
+    askLoop();
     listen();
   }
 
@@ -136,10 +145,12 @@ export function createStore(gate, { readOnly = false, io = api, onGate, onVariat
       onFeedback: receive,
       onGate: (gDoc) => onGate?.(gDoc),
       onVariations: (vDoc) => onVariations?.(vDoc),
+      onLive: receiveLoop,
       onOpen: () => {
         set({ live: true, everLive: true });
         // Back after the server was away: pick up anything that changed, and send what's waiting.
         io.getFeedback(gate).then(receive, () => {});
+        askLoop();
         if (dirty.size || removed.size) schedule(0);
       },
       onError: () => set({ live: false }),
@@ -214,6 +225,7 @@ export function createStore(gate, { readOnly = false, io = api, onGate, onVariat
     focus(id) { focused = id; },
     blur(id) { if (focused === id) focused = null; },
     flush,
+    askLoop,
     retry() { attempt = 0; return state.loaded ? flush() : load(); },
     close() {
       closed = true; clearTimeout(timer); clearTimeout(retryTimer); events?.close();

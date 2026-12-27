@@ -18,11 +18,15 @@ import { Counts } from './Counts.jsx';
 import { Across } from './Across.jsx';
 import { InDock } from './Dock.jsx';
 import { MarkLayer } from './Marks.jsx';
-import { Pick } from './Grid.jsx';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
 import { InfoPopover } from './InfoPopover.jsx';
 import { NoteText } from './NoteText.jsx';
+import { FlipBar, PictureFlip, useQuiet } from './Flip.jsx';
+import { Presence, useLoop } from './Loop.jsx';
+import { changedAreas, placeIn, putPlace } from '../pick/changed.js';
+import { flipKey, flipVersion, onThis, PICK, pickOf, setOf, versionOf } from '../model/live.js';
+import { useVoiceControl } from '../voice/context.js';
 import { SlotDock, SlotOutline, useIframeSlots } from './Slots.jsx';
 import { Scenario } from './Scenario.jsx';
 import { FrameImage, StandIn } from './Thumb.jsx';
@@ -74,6 +78,7 @@ export function CardBar({ g, view, set, readOnly }) {
         <IconButton icon="right" label={canStep(g, view, 1) ? `Next: ${stepLabel(g, view, 1)}` : 'Next'} tip="Next" disabled={!canStep(g, view, 1)}
           onClick={() => set((v) => step(g, v, 1))} data-testid="next" />
       </div>
+      <Presence />
       {readOnly && <span className="isl tag" data-kind="readonly"><Icon name="eye" />Read only</span>}
     </div>
   );
@@ -96,7 +101,7 @@ function Where({ g, d, c, view, set }) {
           <b className="t-main" data-testid="card-dir">{d.name}</b>{c.t === 'item' && others.length > 1 && <span className="wh-n">{others.indexOf(d) + 1} of {others.length} designs</span>}<Icon name="down" />
         </MenuTrigger>
         <MenuContent className="dirs">
-          {others.length > 1 && others.map((x) => <MenuItem key={x.id} value={x.id} aria-current={x.id === d.id ? 'true' : undefined}><span className="way-c">{x.id === d.id && <Icon name="check" />}</span><span>{x.name}</span>{x.pick && <Pick />}</MenuItem>)}
+          {others.length > 1 && others.map((x) => <MenuItem key={x.id} value={x.id} aria-current={x.id === d.id ? 'true' : undefined}><span className="way-c">{x.id === d.id && <Icon name="check" />}</span><span>{x.name}</span></MenuItem>)}
           {c.t === 'item' && others.length > 1 && <MenuItem value="*" className="after" data-testid="to-across"><span className="way-c"><Icon name="across16" /></span>See them side by side</MenuItem>}
           <MenuItem value="?" data-testid="info"><span className="way-c"><Icon name="info16" /></span>About this design</MenuItem>
         </MenuContent>
@@ -168,7 +173,9 @@ function ItemBody({ g, view, set, doc, mk, varCtrl }) {
       : f.shows ? <span className="ct" title={f.shows}>{f.shows}</span> : null;
     return (
       <>
-        <FrameStage g={g} d={d} frame={f} view={view} set={set} caption={cap} mk={mk} varCtrl={varCtrl} />
+        {view.flip && view.flip.key !== 'now' ? <PictureFlip d={d} frame={f} /> : <FrameStage g={g} d={d} frame={f} view={view} set={set} caption={cap} mk={mk} varCtrl={varCtrl} />}
+        <FlipBar />
+        <PickThis d={d} />
         {multi && <Strip g={g} d={d} frames={d.frames} scn={null} cur={f} set={set} doc={doc} />}
       </>
     );
@@ -213,8 +220,14 @@ function FrameStage({ g, d, frame, view, set, caption, mk, varCtrl }) {
   const htmlRef = useRef(null);
   const { w: W, h: H } = useSize(ref);
   const isHtml = !!frame?.html;
-  const rev = g?.revision ?? 1;
-  const htmlSrc = isHtml ? `${protoUrl(frame.html)}${rev > 1 ? `?rev=${rev}` : ''}` : null;
+  const loop = useLoop()?.loop;
+  // On a live gate only a round on this concept reloads it, not every refresh of the gate.
+  // It waits for a note being written, or a sentence being said.
+  const calm = useQuiet(useVoiceControl()) && !view.comp;
+  const kept = useRef(null), at = `${d?.id}:${frame?.id}`;
+  if (loop && (calm || kept.current?.at !== at)) kept.current = { at, rev: `v${versionOf(loop, d?.id)}` };
+  const rev = loop ? kept.current.rev : g?.revision ?? 1;
+  const htmlSrc = isHtml ? `${protoUrl(frame.html)}${loop ? (rev === 'v0' ? '' : `?rev=${rev}`) : rev > 1 ? `?rev=${rev}` : ''}` : null;
   const [nat, setNat] = useState(null);
   const [htmlReady, setHtmlReady] = useState(false);
   useEffect(() => { setNat(null); setHtmlReady(false); }, [frame?.src, htmlSrc]);
@@ -437,10 +450,35 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   const k = `${view.card.dir}|${view.card.scn}`;
   const run = view.runs[k] ?? 0;
   const rev = g?.revision ?? 1;
-  const src = `${protoUrl(d.prototype)}${rev > 1 ? `?rev=${rev}` : ''}${start?.hash ?? ''}`;
+  // Which copy of the prototype to show: as it is now, or the one a flip asks for. Every copy at the same
+  // place shares it, so one takes over from another with the screen, the scroll and the data kept.
+  const loop = useLoop()?.loop ?? null;
+  const base = loop ? '' : rev;
+  const place = `${k}|${start?.hash ?? ''}|${run}|${base}`;
+  const copy = (flip) => {
+    const file = flipVersion(loop, flip, d.id)?.prototype;
+    const ver = file ? '' : loop ? versionOf(loop, d.id) : rev > 1 ? String(rev) : '';
+    const url = `${protoUrl(file ?? d.prototype)}${ver && ver !== '0' ? `?rev=${ver}` : ''}${start?.hash ?? ''}`;
+    return { page: `${url}#${run}#${base}`, src: url, place, flip: flipKey(flip) };
+  };
+  const want = copy(view.flip);
+  const on = useRef(want); // the copy on show
+  const [, redraw] = useState(0);
+  if (on.current.place !== place || on.current.page === want.page) on.current = want;
+  const calm = useQuiet(useVoiceControl()) && !view.comp;
+  // A round that lands waits for a note being written, a sentence being said or a choice being made; a flip doesn't.
+  const held = on.current.page !== want.page && on.current.flip === want.flip && (!calm || view.flip?.kind === 'option');
+  const { page, src } = on.current;
+  const sides = !view.flip ? [] : view.flip.kind === 'round' ? ['before', 'after'].map((side) => ({ ...view.flip, side })) : ['now', ...(setOf(loop, view.flip.set)?.options.map((o) => o.key) ?? [])].map((key) => ({ ...view.flip, key }));
+  const need = [on.current, ...(held ? [] : [want]), ...sides.map(copy)];
+  const pages = useRef([]); // kept in one order: moving a frame in the page would load it again
+  pages.current = [...pages.current.filter((p) => need.some((n) => n.page === p.page)), ...need.filter((n, i) => need.findIndex((x) => x.page === n.page) === i && !pages.current.some((p) => p.page === n.page))];
+  const frames = useRef(new Map()), loaded = useRef(new Set());
+  const [areas, setAreas] = useState(null); // what the last round changed, outlined for a moment
+  const pointed = useRef(null);
   const frame = useRef(null);
   const [missing, setMissing] = useState(false);
-  const screen = view.screens?.[k];
+  const asked = view.screens?.[k];
   const stage = useRef(null);
   const { w: W, h: H } = useSize(stage);
   // Notes open beside it: the design is shown smaller, not squeezed into another layout. (20: its margins, --gb-in twice)
@@ -469,14 +507,38 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   });
   const fulfilled = new Set(g?.fulfilledNotes ?? []);
 
-  useEffect(() => { setMissing(false); setNow(null); setProfiles([]); setAstray(null); }, [src, run, rev]);
-  const onLoad = () => {
-    const f = frame.current;
+  useEffect(() => { setMissing(false); setNow(null); setProfiles([]); setAstray(null); setAreas(null); }, [place]);
+  const latest = useRef(null);
+  latest.current = { want, held, flip: view.flip };
+  // The wanted copy is ready: put it where the owner is, then show it in the other's place.
+  const takeOver = (p) => {
+    const f = frames.current.get(p.page), old = frame.current;
+    if (!f || f === old) return;
+    putPlace(f, placeIn(old));
+    const then = () => {
+      const l = latest.current;
+      if (l.want.page !== p.page || l.held || frames.current.get(p.page) !== f) return;
+      const a = placeIn(old), b = placeIn(f);
+      if (a && b && (Math.abs(a.y - b.y) > 1 || a.screen !== b.screen)) putPlace(f, a); // moved on meanwhile
+      const round = l.flip?.kind === 'round' ? l.flip.round : null;
+      let marks = null;
+      if (round ? pointed.current !== round : !p.flip && !on.current.flip) { try { marks = changedAreas(old, f); } catch { /* not worth a stop */ } if (round) pointed.current = round; }
+      frame.current = f; on.current = p;
+      setAreas(marks?.length ? { at: p.page, list: marks } : null);
+      connect(f, true);
+      redraw((n) => n + 1);
+    };
+    requestAnimationFrame(() => requestAnimationFrame(then));
+  };
+  useEffect(() => { if (!held && want.page !== on.current.page && loaded.current.has(want.page)) takeOver(want); }, [want.page, held]);
+  useEffect(() => { if (!areas) return undefined; const id = setTimeout(() => setAreas(null), 2600); return () => clearTimeout(id); }, [areas]);
+  const connect = (f, kept = false) => {
     try {
       const doc = f.contentDocument;
       if (doc?.title?.startsWith('404') || doc?.body?.textContent?.startsWith('{"error"')) setMissing(true);
-      const appliedScreen = !!(screen && typeof f.contentWindow.gateApplyScreen === 'function');
-      if (appliedScreen) f.contentWindow.gateApplyScreen(screen);
+      const screen = kept ? screenOf(f) : asked;
+      const appliedScreen = kept || !!(screen && typeof f.contentWindow.gateApplyScreen === 'function');
+      if (appliedScreen && !kept) f.contentWindow.gateApplyScreen(screen);
       if (typeof f.contentWindow.gateDataProfiles === 'function' && typeof f.contentWindow.gateSetDataProfile === 'function') {
         const list = normalizeProfiles(f.contentWindow.gateDataProfiles());
         if (list.length > 1) {
@@ -491,7 +553,7 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
           const saved = savedProfileRef.current && valid.has(savedProfileRef.current) ? savedProfileRef.current : null;
           const currentInFrame = getterMatch ?? screenMatch ?? defaultProfile;
           let resolved;
-          if (screen) {
+          if (screen || kept) {
             if (appliedScreen) {
               // gateApplyScreen(screen) already restored the note's exact screen and profile (including
               // the default profile when screen omits profile=), so never clobber it with saved.
@@ -513,10 +575,12 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
       }
       attachBridge(f);
       slotState.syncLoad(f);
-      const look = () => setTimeout(() => { setNow(screenOf(f)); slotState.refresh(); }, 30);
+      const look = () => setTimeout(() => { if (frame.current === f) { setNow(screenOf(f)); slotState.refresh(); } }, 30);
       playDemo(f);
-      for (const ev of ['click', 'keyup', 'change', 'hashchange']) (ev === 'hashchange' ? f.contentWindow : doc).addEventListener(ev, look, true);
+      if (!doc.__gateLook) for (const ev of ['click', 'keyup', 'change', 'hashchange']) (ev === 'hashchange' ? f.contentWindow : doc).addEventListener(ev, look, true);
+      doc.__gateLook = true;
       setNow(screenOf(f));
+      if (kept) return;
       const want = !screen && start ? screenKey(start.hash) : null;
       setTimeout(() => {
         try { const got = screenKey(screenOf(f) || f.contentWindow.location.hash); setAstray(want && got && got !== want && family(got) === family(want) ? got : null); } catch { /* gone */ }
@@ -560,7 +624,7 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
     ? d.starts.find((s) => screenKey(s.hash) === at)?.caption ?? d.frames.find((f) => frameKey(d, f) === at)?.caption : null;
   const cur = d.starts.find((s) => screenKey(s.hash) === at && !/;/.test(s.hash)) ?? start;
   // Asked for one screen and got another: say so, rather than let the name in the bar be wrong.
-  const wanted = !screen && start ? screenKey(start.hash) : null;
+  const wanted = !asked && start ? screenKey(start.hash) : null;
   const elsewhere = at && wanted && at !== wanted && family(at) === family(wanted);
   const startGroups = [...d.starts.reduce((m, s) => m.set(s.scenario, [...(m.get(s.scenario) ?? []), s]), new Map())];
   const placing = usePlacing({ iframeRef: frame, t, act: mk.act, view, doc: mk.doc, live: true });
@@ -574,10 +638,9 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   // The Screens menu opens with its pictures already here.
   useEffect(() => preload(d.groups.flatMap((x) => x.frames).filter((f) => f.src && !isMissing(f.src)).map((f) => fileUrl(f.src, 320))), [d.id, rev]);
   // What it's about to show, until it does: a page is blank while it loads.
-  const page = `${src}#${run}#${rev}`;
-  const [ready, setReady] = useState(null);
-  useEffect(() => { const id = setTimeout(() => setReady(page), 3000); return () => clearTimeout(id); }, [page]);
-  const first = screenKey(screen ?? start?.hash ?? '');
+  const [ready, setReadyAt] = useReady(place);
+  const setReady = () => setReadyAt(place);
+  const first = screenKey(asked ?? start?.hash ?? '');
   const waiting = d.frames.find((x) => x.src && !isMissing(x.src) && frameKey(d, x) === first);
   return (
     <>
@@ -587,19 +650,32 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
           ? <p className="said">This prototype isn't where the gate says ({d.prototype}).</p>
           : (
             <div className="fbox live-box">
-              <iframe ref={frame} key={page} src={src} title={`${d.name}, live from ${start?.caption ?? 'its start'}`} onLoad={() => { onLoad(); requestAnimationFrame(() => requestAnimationFrame(() => setReady(page))); }} data-testid="proto"
-                style={k0 < 1 ? { width: W / k0, height: H / k0, transform: `scale(${k0})`, transformOrigin: '0 0' } : undefined} />
-              {waiting && <div key={`until ${page}`} className="until" data-gone={ready === page ? '' : undefined} aria-hidden="true"><FrameImage frame={waiting} still under eager /></div>}
+              {pages.current.map((p) => {
+                const shown = p.page === page;
+                return (
+                  <iframe key={p.page} src={p.src} title={shown ? `${d.name}, live from ${start?.caption ?? 'its start'}` : ''} data-testid={shown ? 'proto' : 'proto-next'} data-shown={shown ? '' : undefined} aria-hidden={shown ? undefined : true} tabIndex={shown ? undefined : -1}
+                    ref={(el) => { if (el) { frames.current.set(p.page, el); if (shown) frame.current = el; } else { frames.current.delete(p.page); if (!pages.current.some((x) => x.page === p.page)) loaded.current.delete(p.page); } }}
+                    onLoad={(e) => {
+                      loaded.current.add(p.page);
+                      if (p.page !== on.current.page) { if (p.page === latest.current.want.page && !latest.current.held) takeOver(p); return; }
+                      connect(e.currentTarget); requestAnimationFrame(() => requestAnimationFrame(() => setReady(p.page)));
+                    }}
+                    style={k0 < 1 ? { width: W / k0, height: H / k0, transform: `scale(${k0})`, transformOrigin: '0 0' } : undefined} />
+                );
+              })}
+              {waiting && !on.current.flip && <div key={`until ${place}`} className="until" data-gone={ready ? '' : undefined} aria-hidden="true"><FrameImage frame={waiting} still under eager /></div>}
               {t && W > 0 && (
                 <MarkLayer t={t} box={{ x: 0, y: 0, w: W, h: H }} canvas={{ w: W, h: H }} view={view} act={mk.act} draft={mk.draft}
-                  notes={marksOn(mk.doc, t, now, slotState.activeMap, fulfilled, (ab, strict) => placeNow(frame.current, ab, strict))}
+                  notes={marksOn(loop ? { notes: mk.doc.notes.filter((n) => onThis(n, view.flip, loop)) } : mk.doc, t, now, slotState.activeMap, fulfilled, (ab, strict) => placeNow(frame.current, ab, strict))}
                   onPoint={placing.pick} onBox={placing.draw} onHover={placing.hover} onWheel={placing.wheel} forceHover={forced} />
               )}
               {W > 0 && <AgentLayer g={g} d={d} spots={spots} view={view} set={set} />}
               {W > 0 && <SlotOutline state={slotState} justReady={varCtrl?.justReady} />}
+              {areas?.at === page && areas.list.map((r, i) => <div key={`${areas.at}${i}`} className="changed-at" data-testid="changed-at" aria-hidden="true" style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }} />)}
             </div>
           )}
       </div>
+      <FlipBar />
       <InDock to="right">
         <Running {...{ g, view, set, src, startGroups, cur, picture, profiles, activeProfile, switchProfile }} from={start?.caption ?? 'its start'} now={onNow ?? (elsewhere ? 'Another screen' : start?.caption ?? 'its start')}
           onStart={(hash) => set((v) => ({ ...v, starts: { ...v.starts, [k]: hash }, screens: { ...(v.screens ?? {}), [k]: null }, runs: { ...v.runs, [k]: (v.runs[k] ?? 0) + 1 } }))}
@@ -611,6 +687,30 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
         )}
       </InDock>
     </>
+  );
+}
+
+// Whether the page at a place has been drawn. After three seconds it is taken as drawn.
+function useReady(place) {
+  const [at, set] = useState(null);
+  useEffect(() => { const id = setTimeout(() => set(place), 3000); return () => clearTimeout(id); }, [place]);
+  return [at === place, set];
+}
+
+// The idea to go on with: one press, and another to change one's mind.
+function PickThis({ d }) {
+  const l = useLoop();
+  if (l?.mode !== 'ideas' || l.ro) return null;
+  return <InDock to="right"><span className="isl"><PickButton d={d} quiet /></span></InDock>;
+}
+export function PickButton({ d, quiet, ...rest }) {
+  const { store, doc, mode, ro } = useLoop();
+  const on = pickOf(doc) === d.id;
+  if (mode !== 'ideas' || (ro && !on)) return null;
+  if (ro) return <span className="picked-b"><Icon name="check" />Picked</span>;
+  return (
+    <Button className="pickb" data-variant={on && !quiet ? 'solid' : undefined} aria-pressed={on} data-testid="pick-this" aria-label={on ? `Picked: ${d.name}` : `Pick ${d.name}`} disabled={doc.submitted}
+      onClick={() => (on ? store.removePick(PICK) : store.putPick(PICK, d.id))} {...rest}>{on ? <><Icon name="check" />Picked</> : 'Pick this one'}</Button>
   );
 }
 

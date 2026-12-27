@@ -39,6 +39,9 @@ export function initialView(over = {}) {
     flash: null,       // the note just saved, flashed once
     left: false,       // the notes panel shows only what has no words yet (E4)
     toast: null,       // { text, undo: the deleted note } (reference m1)
+    flip: null,        // another version of the design in its place (model/live.js)
+    later: {},         // set id → true: an option set put away for now
+    ltab: 'notes',     // on a live gate, the panel's tab: 'notes' | 'rounds' | 'rules'
     scrollTo: null,    // an element id the panel brings into view once
     ...over,
   };
@@ -197,8 +200,8 @@ export const filtered = (v) => !!(v.filter.dirs || v.filter.scns);
 // Open a note where it was made (model/notes.js noteCard), with the notes beside it.
 export function goNote(v, target, id = null) {
   if (!target) return v;
-  const { card, mode, frame, start, screen, slot, variant, variants } = target;
-  const nv = { ...open(v, card, null), panelCard: !isPhone(), /* there the panel would cover it */ marking: false, comp: null, sel: null, flash: id ?? v.flash };
+  const { card, mode, frame, start, screen, slot, variant, variants, flip } = target;
+  const nv = { ...open(v, card, null), panelCard: !isPhone(), /* there the panel would cover it */ marking: false, comp: null, sel: null, flash: id ?? v.flash, flip: flip ?? null, ltab: 'notes' };
   if (card.dir && (slot && variant || variants)) {
     const nextDirSlots = { ...(v.slots?.[card.dir] ?? {}), ...(variants ?? {}), ...(slot && variant ? { [slot]: variant } : {}) };
     nv.slots = { ...(v.slots ?? {}), [card.dir]: nextDirSlots };

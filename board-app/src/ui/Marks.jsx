@@ -2,10 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox';
 import { Textarea } from '@ui-sdk/react/textarea';
-import { compSub, compTitle, dragRegion, isBox, KIND_ORDER, KINDS, placeBeside, says } from '../model/marks.js';
+import { compSub, compTitle, dragRegion, IDEA_KINDS, isBox, KIND_ORDER, KINDS, placeBeside, says } from '../model/marks.js';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
 import { useMeter, useVoiceControl } from '../voice/context.js';
+import { useLoop } from './Loop.jsx';
+import { NoteLoop } from './LoopRecord.jsx';
 import { MicButton } from './VoiceBar.jsx';
 
 const pct = (r) => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
@@ -153,9 +155,10 @@ export function MarkLayer({ t, box, canvas, view, act, notes, parts = [], onPoin
 
 // What should happen here, one click each (D4, D26). None on is a plain note; clicking one again turns it off.
 export function Kinds({ value, onPick, inCard }) {
+  const order = useLoop()?.mode === 'ideas' ? IDEA_KINDS : KIND_ORDER;
   return (
     <span className={`kinds${inCard ? '' : ' isl'}`} role="group" aria-label="What should happen here" data-testid="kinds">
-      {KIND_ORDER.filter((k) => k !== 'note').map((k) => (
+      {order.map((k) => (
         <Button key={k} className="kb" data-k={k} aria-pressed={value === k} title={KINDS[k].label}
           onPointerDown={(e) => e.stopPropagation()} onClick={() => onPick(value === k ? 'note' : k)}>
           <Icon name={`k-${k}`} on={value === k} /><span>{KINDS[k].word}</span>
@@ -239,6 +242,7 @@ function NoteCard({ t, comp, note, box, canvas, act, partName, draft }) {
         <MicButton focus={() => field()?.focus({ preventScroll: true })} testid="note-mic" />
         <Button data-variant="solid" disabled={!can} onClick={() => act.commit()} title="Save (Enter)" data-testid="note-save">Save</Button>
       </div>
+      {note && <NoteLoop n={note} />}
     </div>
   );
 }
@@ -253,6 +257,7 @@ function Peek({ n, box, canvas, act }) {
       <div className="nc-hd"><span className="num">{n.number}</span>{kind && <span className="muted">{kind.label}</span>}<span className="spacer" />
         <IconButton icon="close" label="Close" onClick={() => act.settle()} /></div>
       <p className="peek-t">{n.text || <span className="muted">No words.</span>}</p>
+      <NoteLoop n={n} />
     </div>
   );
 }

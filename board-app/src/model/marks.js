@@ -11,14 +11,17 @@ import { nextNoteId } from '../data/feedback.js';
 import { dirById } from './gate.js';
 import { screenKey } from './agentNotes.js';
 import { currentFrame, currentStart, effMode } from './view.js';
+import { flipAbout, flipKey } from './live.js';
 
 export const KINDS = {
+  keep: { word: 'Keep', label: 'Keep this part' },
   remove: { word: 'Remove', label: 'Remove this' },
   rework: { word: 'Rework', label: 'Rework this' },
   variations: { word: 'Variations', label: 'Show more variations of this' },
   note: { word: 'Note', label: 'A note' },
 };
-export const KIND_ORDER = ['remove', 'rework', 'variations', 'note'];
+export const KIND_ORDER = ['remove', 'rework', 'variations'];
+export const IDEA_KINDS = ['keep', 'rework', 'remove']; // a drawn concept: what to carry on with, or not
 
 export const isBox = (r) => !!r && (r.w > 0.005 || r.h > 0.005);
 const words = (t) => !!(t ?? '').trim();
@@ -29,6 +32,10 @@ export const says = (c) => words(c.text) || (isBox(c.region) && c.kind && c.kind
 // What the card's stage shows right now, and what a note placed on it is about. Null where comment
 // mode isn't offered: the across view (D10) and, until step 5, calibration pairs.
 export function targetOf(g, v) {
+  const t = shown(g, v);
+  return t && v.flip && v.card ? { ...t, key: t.key + flipKey(v.flip), about: { ...t.about, ...flipAbout(v.flip) } } : t;
+}
+function shown(g, v) {
   const c = v.card;
   if (!c) {
     // A frame moved in on, on the canvas.

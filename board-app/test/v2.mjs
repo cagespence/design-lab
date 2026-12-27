@@ -490,8 +490,8 @@ try {
     assert((await page.getByTestId('strip').count()) === 0, 'single-frame sketch card omits Strip');
   });
 
-  // ---- 2. F0 gate: clusters, 2 standouts, PartCrop, InfoPopover, Open questions, malformed QID ----
-  await check('F0 gate renders clusters, multi-standout badges, rich InfoPopover (5 critic fixes, audit pass+note, markdown, PartCrop), Open questions, and sanitized Q1 answer', async () => {
+  // ---- 2. F0 gate: clusters, no standouts, PartCrop, InfoPopover, Open questions, malformed QID ----
+  await check('F0 gate renders clusters, no standouts, rich InfoPopover (5 critic fixes, audit pass+note, markdown, PartCrop), Open questions, and sanitized Q1 answer', async () => {
     await page.goto(`${BASE}/`);
     await page.locator('.grid .csec').first().waitFor();
 
@@ -502,8 +502,8 @@ try {
     const tileOrder = await page.locator('.grid .tile').evaluateAll((els) => els.map((e) => e.dataset.dir));
     assert(tileOrder.join('|') === 'f0-a|f0-b|f0-c', `visual cluster tile order: ${tileOrder.join('|')}`);
 
-    // Both unranked standouts keep their Standout badge!
-    assert((await page.locator('.grid .pick').count()) === 2, `expected 2 Standout badges, got ${await page.locator('.grid .pick').count()}`);
+    // Nothing on the board says which one an agent would take, even where the data still does.
+    assert(!/standout|recommended/i.test(await page.locator('.board').textContent()), 'no Standout badges');
 
     // GateInfo shows openAxes and "3 concepts at this gate."
     await page.getByTestId('gate-info').click();

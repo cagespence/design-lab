@@ -7,9 +7,10 @@ import { IconButton } from './IconButton.jsx';
 // - A calibration pick moves on to the next pair; Undo takes the pick back and returns to it (F1, m13).
 export function Toast({ toast, store, set }) {
   useEffect(() => {
-    const t = setTimeout(() => set((v) => (v.toast === toast ? { ...v, toast: null } : v)), toast.wait ? 30000 : toast.unpick ? 6000 : 9000);
+    const t = setTimeout(() => set((v) => (v.toast === toast ? { ...v, toast: null } : v)), toast.wait ? 30000 : toast.unpick ? 6000 : toast.news ? 14000 : 9000);
     return () => clearTimeout(t);
   }, [toast]);
+  const press = (a) => { set((v) => ({ ...v, toast: null })); a.run(); };
   const act = () => {
     if (toast.action) {
       set((v) => ({ ...v, toast: null }));
@@ -29,8 +30,9 @@ export function Toast({ toast, store, set }) {
   };
   const label = toast.action ? toast.action.label : toast.undo || toast.unpick || toast.restoreNotes ? 'Undo' : null;
   return (
-    <div className="btoast" role="status" data-testid="toast">
+    <div className="btoast" role="status" data-testid="toast" data-long={toast.actions ? '' : undefined}>
       <span>{toast.text}</span>
+      {toast.actions?.map((a) => <Button key={a.label} onClick={() => press(a)} data-testid="toast-act">{a.label}</Button>)}
       {label && <Button onClick={act} data-testid="undo">{label}</Button>}
       <IconButton icon="close" label="Dismiss" onClick={() => set((v) => ({ ...v, toast: null }))} />
     </div>

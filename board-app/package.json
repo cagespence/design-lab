@@ -11,6 +11,7 @@
     "test:variations": "node test/variations.mjs",
     "test:v2": "node test/v2.mjs",
     "test:canvas": "node test/canvas.mjs",
+    "test:live": "node test/live.mjs",
     "test:tools": "node test/tools.mjs",
     "test:phone": "node test/phone.mjs",
     "look": "node look/look.mjs",

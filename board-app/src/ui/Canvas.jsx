@@ -7,7 +7,6 @@ import { marksOn, targetOf } from '../model/marks.js';
 import { says } from '../model/notes.js';
 import { isPhone } from '../model/phone.js';
 import { goNote } from '../model/view.js';
-import { Pick } from './Grid.jsx';
 import { Counts } from './Counts.jsx';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
@@ -35,7 +34,10 @@ export function canvasRows(g, filter, group) {
       rows.push({ id: `${d.id}|${gr.scn}`, d, scn: gr.scn, frames, start: gr.start });
     }
   }
-  if (g.kind === 'sketches') return [{ id: 'all', name: null, rows }];
+  if (g.kind === 'sketches') {
+    if (!rows.some((r) => r.d.set === 2)) return [{ id: 'all', name: null, rows }];
+    return [{ id: 'first', name: 'First four', rows: rows.filter((r) => r.d.set !== 2) }, { id: 'next', name: 'Next four', rows: rows.filter((r) => r.d.set === 2) }].filter((x) => x.rows.length);
+  }
   const by = group === 'dir' ? (r) => r.d.id : (r) => r.scn;
   const ids = group === 'dir' ? g.dirs.map((d) => d.id) : g.scenarios.map((s) => s.id ?? s);
   const seen = [...new Set([...ids, ...rows.map(by)])];
@@ -379,7 +381,6 @@ function RowLabel({ g, row, group, run, node }) {
   return (
     <span className="cv-r">
       <button className="ui cv-rn" onClick={() => run({ ...node, whole: true })} title={row.start ? `Run ${name}` : `Open ${name}`} data-testid="cv-row">{name}{row.start && <Icon name="play" />}</button>
-      {row.d.pick && (group === 'scn' || g.kind === 'sketches') && <Pick />}
     </span>
   );
 }

@@ -64,12 +64,6 @@ export function buildGate(gate) {
 
   const items = gate.items ?? [];
   const dirItems = items.filter((i) => i.kind === 'direction');
-  // When explicit numeric `rank` fields exist (legacy fixtures), restrict Standout to the top rank;
-  // in v2 synthesis.standouts (unranked), every recommended standout keeps its badge.
-  const hasRanks = dirItems.some((i) => i.rank != null);
-  const rankOf = new Map(dirItems.map((i, k) => [i, i.rank ?? k + 1]));
-  const recs = dirItems.filter((i) => i.recommended);
-  const topRank = recs.length ? Math.min(...recs.map((i) => rankOf.get(i))) : null;
 
   const protoStage = hasProto(stage, items);
   const dirs = dirItems.map((it) => {
@@ -141,13 +135,13 @@ export function buildGate(gate) {
     const starts = (it.prototype_starts ?? []).map((s) => ({ ...s, scenario: startScenario(s) }));
     return {
       id: it.id, name: it.name, pitch: it.one_liner ?? '', thesis: it.thesis ?? '', assumes: it.assumes ?? null,
-      cluster: it.cluster ?? null, bet: it.bet ?? null, tradeoff: it.tradeoff ?? null,
+      cluster: it.cluster ?? null, bet: it.bet ?? null, tradeoff: it.tradeoff ?? it.gives_up ?? null,
+      set: it.set ?? null, role: it.role ?? null,
       summary: it.summary ?? null,
       strengths: Array.isArray(it.strengths) ? it.strengths : [],
       topProblems: Array.isArray(it.top_problems) ? it.top_problems : [],
       critics: Array.isArray(it.critics) ? it.critics : [], audit: it.audit ?? null,
       profiles: Array.isArray(it.profiles) ? it.profiles : [],
-      pick: !!it.recommended && (!hasRanks || rankOf.get(it) === topRank),
       prototype: protoStage ? it.prototype ?? null : null,
       starts: protoStage && it.prototype ? starts : [],
       frames, parts: it.parts ?? [], slots: it.slots ?? [],
@@ -176,7 +170,7 @@ export function buildGate(gate) {
     title: gate.title, ask: gate.ask ?? '', intro: gate.intro ?? '', hero, questions: gate.questions ?? [],
     clusters: Array.isArray(gate.clusters) ? gate.clusters : [],
     openAxes: Array.isArray(gate.open_axes) ? gate.open_axes : [],
-    dirs, scenarios, pairs,
+    dirs, scenarios, pairs, live: gate.live ?? null,
     // The name where room is short: the person and what they said, without the background.
     scenarioShort: (sid) => {
       const full = scenarioLabel(names.get(sid)) ?? (sid ? `Scenario ${num(sid)}` : '');
@@ -211,6 +205,9 @@ export function frameById(g, id) {
 export function orderedSketchGroups(g, filter) {
   const dirOk = (d) => !filter?.dirs || filter.dirs.includes(d.id);
   const visibleDirs = g.dirs.filter(dirOk);
+  if (visibleDirs.some((d) => d.set === 2)) {
+    return [['First four', (d) => d.set !== 2], ['Next four', (d) => d.set === 2]].map(([name, mine]) => ({ name, tradeoff: '', dirs: visibleDirs.filter(mine) })).filter((x) => x.dirs.length);
+  }
   if (!g.clusters?.length) {
     return visibleDirs.length ? [{ name: null, tradeoff: '', dirs: visibleDirs }] : [];
   }

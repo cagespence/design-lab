@@ -12,7 +12,9 @@ import {
 import { close, goNote, open } from '../model/view.js';
 import { agentNotes } from '../model/agentNotes.js';
 import { AgentList } from './AgentNotes.jsx';
-import { Pick } from './Grid.jsx';
+import { useLoop } from './Loop.jsx';
+import { LabRaised, LoopTabs, NoteLoop, NotRead, Rounds, Rules } from './LoopRecord.jsx';
+import { flipAbout } from '../model/live.js';
 import { Icon } from './icons.jsx';
 import { IconButton } from './IconButton.jsx';
 import { NewNoteField, NoteText } from './NoteText.jsx';
@@ -27,14 +29,17 @@ export function HomePanel({ g, view, set, state, store }) {
   const { doc } = state;
   const ro = state.readOnly;
   const p = props(g, view, set, state, store);
-  const left = view.left && !ro;
+  const loop = useLoop()?.loop;
+  const left = view.left && !ro && !loop;
+  if (loop && view.ltab !== 'notes') return <LoopPanel g={g} view={view} n={counts(doc).notes} onClose={() => set((v) => ({ ...v, panelHome: false }))} />;
   return (
     <div className="panel" data-testid="notes-panel">
-      <Head title={ro ? 'Notes' : 'Your notes'} n={counts(doc).notes} onClose={() => set((v) => ({ ...v, panelHome: false, left: false }))} label="Hide the notes">
+      <Head title={ro ? 'Notes' : 'Your notes'} n={counts(doc).notes} tabs={!!loop} onClose={() => set((v) => ({ ...v, panelHome: false, left: false }))} label="Hide the notes">
         {!ro && <CleanButton />}
-        {!ro && <LeftButton g={g} doc={doc} on={view.left} set={set} />}
+        {!ro && !loop && <LeftButton g={g} doc={doc} on={view.left} set={set} />}
       </Head>
       <Sent doc={doc} state={state} />
+      <NotRead />
       <div className="pscroll" data-scroll="home">
         {left ? <LeftList {...p} /> : g.kind === 'pairs' ? <PairGroups {...p} /> : <Groups {...p} />}
       </div>
@@ -49,9 +54,11 @@ export function CardPanel({ g, view, set, state, store }) {
   const ro = state.readOnly;
   const p = props(g, view, set, state, store);
   const c = view.card;
+  const loop = useLoop()?.loop;
   const agents = c.dir ? agentNotes(g, dirById(g, c.dir)) : [];
   const tab = view.ptab === 'agents' && agents.length ? 'agents' : 'mine';
   useScrollTo(view.scrollTo, set);
+  if (loop && tab === 'mine' && view.ltab !== 'notes') return <LoopPanel g={g} view={view} n={counts(doc).notes} onClose={() => set((v) => ({ ...v, panelCard: false }))} />;
   let body, elsewhere, about, ph;
   if (c.t === 'pair') {
     const i = g.pairs.findIndex((x) => x.id === c.pair);
@@ -80,26 +87,33 @@ export function CardPanel({ g, view, set, state, store }) {
     const d = dirById(g, c.dir);
     const qs = g.questions.filter((q) => (q.directions ?? []).includes(d.id));
     const ns = sortNotes(g, listed(doc).filter((n) => n.about?.direction === d.id));
+    // Said in the chat, or before there was a design to point at. With one design on the gate it is about this one.
+    const loose = loop && g.dirs.length === 1 ? sortNotes(g, listed(doc).filter((n) => !n.about?.direction && !n.about?.pair)) : [];
     body = (
+      <>
       <section className="grp cur" data-dir={d.id}>
-        <div className="gh"><span className="gname">{d.name}</span>{d.pick && <Pick />}</div>
+        <div className="gh"><span className="gname">{d.name}</span></div>
         {qs.map((q) => <Question key={q.id} {...p} q={q} here={d.id} />)}
-        {ns.length ? <NoteList {...p} notes={ns} /> : qs.length ? null : <p className="muted small">Nothing on this direction yet.</p>}
+        {ns.length ? <NoteList {...p} notes={ns} /> : qs.length ? null : <p className="muted small">{loop ? 'Nothing yet. Say what you think, or press C and point at it.' : 'Nothing on this direction yet.'}</p>}
       </section>
+      {loose.length > 0 && <section className="grp" data-testid="loose"><div className="gh"><span className="gname">All of it</span></div><NoteList {...p} notes={loose} /></section>}
+      </>
     );
-    elsewhere = listed(doc).filter((n) => n.about?.direction !== d.id && says(n)).length;
-    about = c.t === 'sketch' ? { direction: d.id } : { direction: d.id, scenario: c.scn };
+    elsewhere = listed(doc).filter((n) => n.about?.direction !== d.id && says(n)).length - loose.filter(says).length;
+    about = { ...(c.t === 'sketch' ? { direction: d.id } : { direction: d.id, scenario: c.scn }), ...flipAbout(view.flip) };
     ph = c.t === 'sketch' ? `A note on this ${g.words.singular}` : 'A note on this scenario';
   }
   return (
     <div className="panel" data-testid="notes-panel">
       {tab === 'agents'
         ? <Head title="What the agents said" n={agents.length} onClose={() => set((v) => ({ ...v, panelCard: false }))} label="Hide what the agents said" />
-        : <Head title={ro ? 'Notes' : 'Your notes'} n={counts(doc).notes} onClose={() => set((v) => ({ ...v, panelCard: false }))} label="Hide the notes">{!ro && <CleanButton prefix="card" />}</Head>}
+        : <Head title={ro ? 'Notes' : 'Your notes'} n={counts(doc).notes} tabs={!!loop} onClose={() => set((v) => ({ ...v, panelCard: false }))} label="Hide the notes">{!ro && <CleanButton prefix="card" />}</Head>}
+      {tab === 'mine' && <NotRead />}
       <div className="pscroll" data-scroll="card" key={tab}>
         {tab === 'agents' ? <AgentList g={g} d={dirById(g, c.dir)} view={view} set={set} store={store} doc={doc} ro={ro} /> : body}
+        {tab === 'mine' && c.dir && <LabRaised target={c.dir} />}
         {tab === 'mine' && elsewhere > 0 && (
-          <Button className="quiet allnotes" data-testid="all-notes" title="Every note at this gate"
+          <Button className="quiet allnotes" data-testid="all-notes" title="Every note"
             onClick={() => set((v) => ({ ...close(v, true), panelHome: true, left: false }))}>
             All notes <b>{counts(doc).notes}</b>
           </Button>
@@ -132,10 +146,21 @@ function props(g, view, set, state, store) {
   };
 }
 
-function Head({ title, n, onClose, label, children }) {
+// The rounds or the rules, in the notes' place.
+function LoopPanel({ g, view, n, onClose }) {
   return (
-    <div className="phead">
-      <h2>{title}</h2><span className="muted" data-count="notes">{n}</span>
+    <div className="panel" data-testid="notes-panel">
+      <Head title="Your notes" n={n} tabs onClose={onClose} label="Hide the notes" />
+      <NotRead />
+      <div className="pscroll" data-scroll={view.ltab} key={view.ltab}>{view.ltab === 'rules' ? <Rules /> : <Rounds />}</div>
+    </div>
+  );
+}
+
+function Head({ title, n, tabs, onClose, label, children }) {
+  return (
+    <div className="phead" data-tabs={tabs ? '' : undefined}>
+      {tabs ? <><h2 className="sr">{title}</h2><LoopTabs n={n} /></> : <><h2>{title}</h2><span className="muted" data-count="notes">{n}</span></>}
       <span className="spacer" />
       {children}
       <IconButton icon="close" label={label} onClick={onClose} />
@@ -173,12 +198,13 @@ function Groups(p) {
   return (
     <>
       <section className="grp" data-testid="whole-gate">
-        <div className="gh"><span className="gname">The whole gate</span></div>
+        <div className="gh"><span className="gname">{g.live ? 'All of it' : 'The whole gate'}</span></div>
         {ro ? (hasWords(gateNote) ? <p className="ro-text">{gateNote.text}</p> : null) : (
-          <NoteText id="gate" text={gateNote?.text} store={store} readOnly={!p.state.loaded} label="Note on the whole gate"
-            placeholder="Anything about the whole gate" patch={{ about: {} }} onEmpty={() => gateNote && store.removeNote('gate')} />
+          <NoteText id="gate" text={gateNote?.text} store={store} readOnly={!p.state.loaded} label={g.live ? 'Note on all of it' : 'Note on the whole gate'}
+            placeholder={g.live ? 'Anything about all of it' : 'Anything about the whole gate'} patch={{ about: {} }} onEmpty={() => gateNote && store.removeNote('gate')} />
         )}
         {gateNote && <Late doc={doc} n={gateNote} />}
+        {gateNote && <NoteLoop n={gateNote} />}
         <NoteList {...p} notes={gateLevel} />
       </section>
       {g.questions.length > 0 && (
@@ -187,12 +213,13 @@ function Groups(p) {
           {g.questions.map((q) => <Question key={q.id} {...p} q={q} here={null} />)}
         </section>
       )}
+      <LabRaised />
       {g.dirs.map((d) => {
         const ns = sortNotes(g, listed(doc).filter((n) => n.about?.direction === d.id));
         if (!ns.length) return null;
         return (
           <section key={d.id} className="grp" id={`g-${d.id}`} data-dir={d.id}>
-            <div className="gh"><button className="gname lnk" onClick={() => p.goDir(d.id)} title={`Open ${d.name}`}>{d.name}</button>{d.pick && <Pick />}</div>
+            <div className="gh"><button className="gname lnk" onClick={() => p.goDir(d.id)} title={`Open ${d.name}`}>{d.name}</button></div>
             <NoteList {...p} notes={ns} />
           </section>
         );
@@ -264,7 +291,7 @@ function LeftList(p) {
                   {g.kind === 'sketches' ? <FrameImage frame={d.frames[0]} fit="cover" /> : gr ? <GroupPicture group={gr} /> : <StandIn title={d.name} />}
                 </button>
                 <div className="nb">
-                  <div className="wn"><button className="lnk" onClick={() => p.goDir(id)} title={d.name}>{d.name}</button>{d.pick && <Pick />}{!openD.has(id) && <Icon name="check" className="ok" />}</div>
+                  <div className="wn"><button className="lnk" onClick={() => p.goDir(id)} title={d.name}>{d.name}</button>{!openD.has(id) && <Icon name="check" className="ok" />}</div>
                   <NewNoteField about={{ direction: id }} store={store} placeholder="Add a note" label={`Your words on ${d.name}`}
                     newId={() => { keep(id); return nextNoteId(store.get().doc); }} />
                 </div>
@@ -319,6 +346,7 @@ function NoteItem({ g, n, doc, ro, store, state, view, remove, go, across }) {
             placeholder={keepsWithout ? 'Words, if you like' : 'Your words'} onEmpty={keepsWithout ? null : () => store.removeNote(n.id)} />
         )}
         {long && <button className="lnk more" data-testid="show-all" onClick={() => setAll(!all)}>{all ? 'Show less' : `Show all ${n.text.trim().split(/\s+/).length.toLocaleString('en-GB')} words`}</button>}
+        <NoteLoop n={n} />
         <Late doc={doc} n={n} />
         {failed && <p className="fail" role="alert" data-testid="note-failed">Not saved yet. <button className="lnk" onClick={() => store.retry()}>Try again</button></p>}
       </div>

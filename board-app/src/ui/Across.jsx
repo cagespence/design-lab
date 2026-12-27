@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { frameKey } from '../model/agentNotes.js';
 import { open, showFrame } from '../model/view.js';
-import { Pick } from './Grid.jsx';
 import { InDock } from './Dock.jsx';
 import { Icon } from './icons.jsx';
 import { Told } from './Scenario.jsx';
@@ -52,7 +51,6 @@ export function Across({ g, view, set, doc }) {
           <section key={d.id} className="arow" aria-label={d.name} data-dir={d.id}>
             <div className="arh">
               <button className="an" onClick={() => gr && go(d, (v) => v)} disabled={!gr} title={`Open ${d.name} on this scenario`}>{d.name}</button>
-              {d.pick && <Pick />}
               {notes.length > 0 && <span className="cnt-inline">{notes.length} {notes.length === 1 ? 'note' : 'notes'}</span>}
             </div>
             {!gr ? <p className="muted none">Not in this direction.</p> : (

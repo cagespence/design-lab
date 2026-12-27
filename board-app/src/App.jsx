@@ -6,6 +6,7 @@ import { stageOf, stageWords, tabTitle, when } from './data/words.js';
 import { makeActions } from './marking.js';
 import { buildGate } from './model/gate.js';
 import { newComp, targetOf } from './model/marks.js';
+import { dirCard } from './model/notes.js';
 import { close, homeOf, initialView, step } from './model/view.js';
 import { stateFromHash } from './states/fixture.js';
 import { Banners } from './ui/Banners.jsx';
@@ -18,6 +19,8 @@ import { SizeControl } from './ui/SizeControl.jsx';
 import { CardPanel, HomePanel } from './ui/NotesPanel.jsx';
 import { Toast } from './ui/Toast.jsx';
 import { VoiceStatus } from './ui/VoiceBar.jsx';
+import { LoopContext, useLiveLoop } from './ui/Loop.jsx';
+import { putAway } from './model/live.js';
 import { onBridge } from './pick/bridge.js';
 import { nextNoteId } from './data/feedback.js';
 
@@ -90,12 +93,12 @@ export function App() {
   if (!list) return <Empty title="Loading…" />;
   if (demo?.nogate || !gateId) return <NoGate list={list} />;
   if (gateError) return <Empty title={`Gate ${gateId} can't be opened`} body={gateError} error />;
-  if (!g || !state) return <Empty title="Loading…" />;
+  if (!g || !state || (g.live && state.loop === undefined && !state.loadError)) return <Empty title="Loading…" />;
   return <Board g={g} state={state} store={store} list={list} readOnly={readOnly} demo={demo} varStatus={varStatus} setVarStatus={setVarStatus} liveRefresh={liveRefresh} />;
 }
 
 function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus, liveRefresh }) {
-  const [view, set] = useState(() => initialView({ home: demo ? 'grid' : savedHome(), ...(demo?.view ?? placeBefore(g)) }));
+  const [view, set] = useState(() => initialView({ home: demo ? 'grid' : savedHome(), ...(demo?.view ?? { ...theDesign(g, readOnly), ...placeBefore(g) }) }));
   useEffect(() => { if (!demo) keepPlace(g, view); }, [view.card, view.back, view.cf, view.mode, view.fpos, view.starts, view.panelCard, view.ptab, view.group]);
   const home = g.kind === 'pairs' ? 'grid' : homeOf(g, view);
   useEffect(() => { if (!demo && view.home) try { localStorage.setItem('gate-board:home', view.home); } catch { /* private mode */ } }, [view.home]);
@@ -114,6 +117,8 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
   const act = makeActions({ view, set, state, store, draft, pins });
   const voice = useVoice({ g, view, set, state, store, readOnly, demo, act, draft, pins });
 
+  const loop = useLiveLoop({ g, view, set, state, store, act, readOnly });
+
   // Hydrate saved active variants from feedback.json once loaded so reloads keep your flipped slots.
   useEffect(() => {
     if (!state.loaded || syncedVariants.current) return;
@@ -130,7 +135,7 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
     if (!liveRefresh || seenRefresh.current === liveRefresh.rev) return;
     seenRefresh.current = liveRefresh.rev;
     setJustReady(true);
-    set((v) => ({ ...v, toast: { text: liveRefresh.message } }));
+    if (!g.live) set((v) => ({ ...v, toast: { text: liveRefresh.message } })); // a live gate says what each round did
     const id = setTimeout(() => setJustReady(false), 1800);
     return () => clearTimeout(id);
   }, [liveRefresh]);
@@ -203,6 +208,10 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
         if (document.querySelector('[data-slot="popover-content"][data-open], [data-slot="menu-content"][data-open]')) return;
         if (typing) { t.blur(); return; }
         escape();
+      } else if (!typing && view.flip && !e.metaKey && !e.altKey && !e.ctrlKey && (/^[[\]]$/.test(e.key) || (view.flip.kind === 'round' && /^Arrow(Left|Right)$/.test(e.key)))) {
+        if (t instanceof HTMLElement && t.closest('[data-slot="slider"], [role="menu"], [data-slot="popover-content"]')) return;
+        e.preventDefault();
+        loop.flip(e.key === ']' || e.key === 'ArrowRight' ? 1 : -1);
       } else if (!typing && view.card && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.metaKey && !e.altKey && !e.ctrlKey) {
         if (t instanceof HTMLElement && t.closest('[data-slot="slider"], [data-slot="segmented-control"], [role="menu"]')) return;
         e.preventDefault();
@@ -223,7 +232,7 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
   function escape(own = false) {
     if (!view.gateInfo && !view.info && !view.peek && view.comp) { act.commit(); return; }
     set((v) => (v.gateInfo ? { ...v, gateInfo: false } : v.info ? { ...v, info: false } : v.peek ? { ...v, peek: null }
-      : v.sel ? { ...v, sel: null } : v.marking ? { ...v, marking: false } : own ? v : v.card ? close(v) : v.cf ? { ...v, cf: null } : v));
+      : v.sel ? { ...v, sel: null } : v.flip && !v.marking ? putAway(v) : v.marking ? { ...v, marking: false } : own ? v : v.card ? close(v) : v.cf ? { ...v, cf: null } : v));
   }
 
   // ⌥ held: a click places a note, in the board or inside the prototype. Pointer moves carry the
@@ -243,6 +252,8 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
   }, [readOnly]);
 
   // Using the design again puts an open note away (saved), so what's said next isn't stuck on it.
+  const flips = useRef(null);
+  flips.current = (d) => (view.flip ? (loop.flip(d), true) : false);
   const away = useRef(null);
   away.current = () => { if (view.comp && !view.marking && !view.alt) act.commit(); };
   useEffect(() => {
@@ -250,7 +261,7 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
     addEventListener('pointerdown', down);
     const un = onBridge((e) => {
       if (e.type === 'click') away.current();
-      else if (e.type === 'key') { if (e.key === '[' || e.key === ']') slotNavRef.current?.(e.key === ']' ? 1 : -1); else keys.current(e.key, e.own); }
+      else if (e.type === 'key') { const d = e.key === ']' ? 1 : e.key === '[' ? -1 : 0; if (d) { if (!flips.current(d)) slotNavRef.current?.(d); } else keys.current(e.key, e.own); }
       else if (e.type === 'alt' && !readOnly) set((v) => (v.alt === e.on ? v : { ...v, alt: e.on }));
     });
     return () => { removeEventListener('pointerdown', down); un(); };
@@ -274,6 +285,7 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
   return (
     <VoiceContext.Provider value={readOnly ? null : voice}>
     <DockContext.Provider value={rooms}>
+    <LoopContext.Provider value={loop}>
     <div className="board" data-card={view.card ? '' : undefined}>
       <div className="views">
       <div className="page" inert={view.card ? true : undefined}>
@@ -297,6 +309,7 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
       <VoiceStatus />
       {view.toast && <Toast toast={view.toast} store={store} set={set} />}
     </div>
+    </LoopContext.Provider>
     </DockContext.Provider>
     </VoiceContext.Provider>
   );
@@ -307,6 +320,12 @@ const PLACE = ['card', 'back', 'cf', 'mode', 'fpos', 'starts', 'panelCard', 'pta
 const placeKey = (g) => `gate-board:place:${g.id}`;
 function keepPlace(g, v) {
   try { sessionStorage.setItem(placeKey(g), JSON.stringify(Object.fromEntries(PLACE.map((k) => [k, v[k]])))); } catch { /* private mode */ }
+}
+// On the live prototype's own gate there is one thing to look at: it opens on that. Esc shows its flows.
+function theDesign(g, readOnly) {
+  const d = !readOnly && /^(rounds|final)$/.test(g.live?.mode ?? '') && g.dirs.length === 1 ? g.dirs[0] : null;
+  const card = d?.prototype ? dirCard(g, d.id) : null;
+  return card ? { card } : {};
 }
 function placeBefore(g) {
   try {

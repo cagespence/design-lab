@@ -76,7 +76,7 @@ export function InfoPopover({ g, d, view, set }) {
             <div className="bet-meta" data-testid="bet-meta">
               {d.cluster && <span className="bet-cluster">{d.cluster}</span>}
               {d.bet && <p><b>Bet:</b> {d.bet}</p>}
-              {d.tradeoff && <p><b>Trade-off:</b> {d.tradeoff}</p>}
+              {d.tradeoff && <p><b>{g.live ? 'Gives up' : 'Trade-off'}:</b> {d.tradeoff}</p>}
             </div>
           )}
           {d.parts.length > 0 && (

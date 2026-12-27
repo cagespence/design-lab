@@ -115,6 +115,7 @@ export function noteCard(g, n) {
     const scn = f?.scenario ?? a.scenario;
     if (f && groupOf(g, d.id, scn)) return { card: { t: 'item', dir: d.id, scn }, mode: 'frames', frame: f.id, ...slotReplay };
   }
+  if (a.option) slotReplay.flip = { kind: 'option', ...a.option }; // cleared by the board once that comparison is over
   if (a.state) {
     const s = d.starts.find((x) => x.hash === a.state);
     const scn = a.scenario ?? s?.scenario;

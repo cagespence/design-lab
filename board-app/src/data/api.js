@@ -23,6 +23,16 @@ export const getGate = async (gate) => known((first?.id === gate && once('gate')
 export const getFeedback = async (gate) => (await ask(`/api/gates/${gate}/feedback`)).json();
 export const getVariations = async (gate) => (await ask(`/api/gates/${gate}/variations`)).json();
 
+// The live loop (docs/LIVE.md, "The board"): null for a gate that has none.
+export async function getLive(gate) {
+  try { return await (await ask(`/api/gates/${gate}/live`)).json(); } catch (e) { if (e.status === 404) return null; throw e; }
+}
+export async function liveAction(gate, action, { leaving = false } = {}) {
+  return (await ask(`/api/gates/${gate}/live/action`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(action), keepalive: leaving,
+  })).json();
+}
+
 export async function requestVariations(gate, body = {}) {
   return (await ask(`/api/gates/${gate}/variations/request`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -95,11 +105,12 @@ function eventsFrom(path) {
   return on;
 }
 
-export function feedbackEvents(gate, { onFeedback, onGate, onVariations, onOpen, onError }) {
+export function feedbackEvents(gate, { onFeedback, onGate, onVariations, onLive, onOpen, onError }) {
   const es = eventsFrom(`/api/gates/${gate}/feedback/events`);
   es.addEventListener('feedback', (e) => { try { onFeedback?.(JSON.parse(e.data)); } catch { /* skip a bad event */ } });
   es.addEventListener('gate', (e) => { try { onGate?.(known(JSON.parse(e.data))); } catch { /* skip */ } });
   es.addEventListener('variations', (e) => { try { onVariations?.(JSON.parse(e.data)); } catch { /* skip */ } });
+  es.addEventListener('live', (e) => { try { onLive?.(JSON.parse(e.data)); } catch { /* skip */ } });
   es.addEventListener('open', () => onOpen?.());
   es.addEventListener('error', () => onError?.());
   return es;

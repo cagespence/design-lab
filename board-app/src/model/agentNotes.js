@@ -77,6 +77,7 @@ export function quotes(...texts) {
 
 const memo = new WeakMap();
 export function agentNotes(g, d) {
+  if (g.live) return []; // there the lab answers the owner; what it said to itself stays with it
   if (memo.has(d)) return memo.get(d);
   const { places, plain } = reader(g, d);
   const out = [];

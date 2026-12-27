@@ -98,6 +98,7 @@ const ICONS = {
   sparkle: [16, sparkle16Regular],
   agent16: [16, bot16Filled],
   notes16: [16, note16Filled],
+  'k-keep': [16, checkmark16Regular],
   'k-remove': [16, subtractCircle16Regular, subtractCircle16Filled],
   'k-rework': [16, edit16Regular, edit16Filled],
   'k-variations': [16, copy16Regular, copy16Filled],

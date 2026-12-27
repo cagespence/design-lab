@@ -12,6 +12,7 @@ import { Display } from './Display.jsx';
 import { SaveStatus, SubmitControl } from './Header.jsx';
 import { Tip } from './IconButton.jsx';
 import { Icon } from './icons.jsx';
+import { StepButton, ToCompare, useLoop } from './Loop.jsx';
 import { VariationsAction } from './Slots.jsx';
 import { TalkButton, VoiceSlot } from './VoiceBar.jsx';
 
@@ -67,16 +68,18 @@ export function Dock({ g, view, set, state, act, setLeft, setRight }) {
 export function Corner({ g, view, set, state, store, act, varCtrl }) {
   const c = view.card;
   const ro = state.readOnly;
+  const live = !!useLoop()?.loop;
   const on = !c && !!view.cf ? targetOf(g, view) : null; // the frame moved in on, on the canvas
   const d = c?.dir ? dirById(g, c.dir) : on?.dir ?? null;
   return (
     <div className="corner">
       {!ro && <SaveStatus state={state} />}
-      {!ro && <VariationsAction g={g} doc={state.doc} varStatus={varCtrl?.status} onRequest={varCtrl?.request} readOnly={ro} requesting={varCtrl?.requesting} prefix={c ? 'card' : ''} />}
+      {!ro && !live && <VariationsAction g={g} doc={state.doc} varStatus={varCtrl?.status} onRequest={varCtrl?.request} readOnly={ro} requesting={varCtrl?.requesting} prefix={c ? 'card' : ''} />}
+      <ToCompare />
       <div className="isl">
         {d && c?.t !== 'pair' && <AgentButton g={g} d={d} view={view} set={set} frame={on?.frame} />}
         <NotesButton g={g} view={view} set={set} doc={state.doc} />
-        {!ro && <SubmitControl state={state} onSubmit={() => { act.settle(); store.submit(); }} />}
+        {!ro && (live ? <StepButton state={state} store={store} act={act} /> : <SubmitControl state={state} onSubmit={() => { act.settle(); store.submit(); }} />)}
       </div>
     </div>
   );
@@ -84,6 +87,7 @@ export function Corner({ g, view, set, state, store, act, varCtrl }) {
 
 // Your notes: how many, and what still waits for an answer.
 function NotesButton({ g, view, set, doc }) {
+  const live = !!useLoop()?.loop;
   const c = view.card;
   const n = counts(doc);
   const qs = c?.dir ? g.questions.filter((q) => (q.directions ?? []).includes(c.dir)) : [];
@@ -97,7 +101,7 @@ function NotesButton({ g, view, set, doc }) {
       <span className="dk-n" data-count="notes">{n.notes}</span>
       {c && open > 0 && <span className="count-q" data-count="questions">{open} to answer</span>}
       {!c && n.answers > 0 && <span className="count-q" data-count="answers">{n.answers} answered</span>}
-      {!c && n.picks > 0 && <span className="count-q" data-count="picks">{n.picks} picked</span>}
+      {!c && !live && n.picks > 0 && <span className="count-q" data-count="picks">{n.picks} picked</span>}
     </DockButton>
   );
 }

@@ -3,7 +3,10 @@ import { keyOf, orderedSketchGroups } from '../model/gate.js';
 import { open } from '../model/view.js';
 import { agentNotes, inScenario } from '../model/agentNotes.js';
 import { Counts } from './Counts.jsx';
+import { roleWords } from '../model/live.js';
+import { PickButton } from './Card.jsx';
 import { Icon } from './icons.jsx';
+import { moreState, MoreButton, useLoop } from './Loop.jsx';
 import { FrameImage, GroupPicture, StandIn } from './Thumb.jsx';
 
 // The grid is home (D34): one section per direction, its scenarios as tiles (C1). Sketches and pairs
@@ -11,6 +14,7 @@ import { FrameImage, GroupPicture, StandIn } from './Thumb.jsx';
 // coming back is instant (C12) and lands where it was, the tile just viewed marked (C3).
 export function Grid({ g, view, set, doc, tw, inert }) {
   const ref = useRef(null);
+  const l = useLoop(), more = moreState(l), picks = l?.mode === 'ideas';
   const notesOn = (pred) => doc.notes.filter((n) => !n.about?.question && !n.about?.reason && pred(n.about ?? {}) && ((n.text ?? '').trim() || n.kind)).length;
 
   // Keep the last-viewed tile in view after closing the card.
@@ -21,6 +25,14 @@ export function Grid({ g, view, set, doc, tw, inert }) {
     const box = ref.current.getBoundingClientRect(), r = t.getBoundingClientRect();
     if (r.top < box.top + 40 || r.bottom > box.bottom) ref.current.scrollTop += r.top - box.top - 80;
   }, [view.card, view.last]);
+
+  useEffect(() => {
+    if (view.card || !view.scrollTo) return;
+    const el = document.getElementById(view.scrollTo);
+    if (!el || !ref.current?.contains(el)) return;
+    ref.current.scrollTop += el.getBoundingClientRect().top - ref.current.getBoundingClientRect().top - 72;
+    set((v) => ({ ...v, scrollTo: null }));
+  }, [view.card, view.scrollTo]);
 
   const dirOk = (d) => !view.filter.dirs || view.filter.dirs.includes(d.id);
   const scnOk = (s) => !view.filter.scns || view.filter.scns.includes(s);
@@ -65,13 +77,34 @@ export function Grid({ g, view, set, doc, tw, inert }) {
             {last && <span className="lasttag">Last viewed</span>}
           </button>
           <div className="nm" title={d.name}>{d.name}</div>
-          {d.pick && <Pick />}
+          {roleWords(g, d) && <div className="role" data-testid="role">{roleWords(g, d)}</div>}
           {line && <div className="ol" title={line}>{line}</div>}
-          {d.frames.length > 1 && <div className="cf"><span>{d.frames.length} frames</span></div>}
+          {picks ? <PickButton d={d} /> : d.frames.length > 1 && <div className="cf"><span>{d.frames.length} frames</span></div>}
         </div>
       );
     };
-    if (g.clusters?.length > 0) {
+    if (more) {
+      // The first four, and the four that answer what the owner said about them.
+      const named = more === 'coming' && sections.length === 1 ? [{ ...sections[0], name: 'First four' }] : sections;
+      body = (
+        <>
+          {named.map((sec, i) => (
+            <section key={sec.name ?? i} className="csec" id={`set-${i + 1}`} data-testid="set" data-set={sec.name ?? undefined}>
+              {sec.name && <h2 className="cln">{sec.name}</h2>}
+              <div className="cards">{sec.dirs.map(renderTile)}</div>
+            </section>
+          ))}
+          {more === 'ask' && <div className="more"><MoreButton /></div>}
+          {more === 'coming' && (
+            <section className="csec" data-testid="more-coming">
+              <h2 className="cln">Next four</h2>
+              <p className="more-w" role="status"><i aria-hidden="true" />On their way. Carry on here; they appear when they're drawn.</p>
+              <div className="cards" aria-hidden="true">{[1, 2, 3, 4].map((x) => <span key={x} className="ghost" />)}</div>
+            </section>
+          )}
+        </>
+      );
+    } else if (g.clusters?.length > 0) {
       body = sections.map((sec, i) => (
         <section key={sec.name ?? `cluster-${i}`} className="csec" data-cluster={sec.name ?? 'other'}>
           {sec.name && (
@@ -92,7 +125,6 @@ export function Grid({ g, view, set, doc, tw, inert }) {
       <section key={d.id} className="dsec" aria-label={d.name} id={`dir-${d.id}`} data-dir={d.id}>
         <div className="colh" title={d.name}>
           <h2 className="cn">{d.name}</h2>
-          {d.pick && <Pick />}
           {d.cluster && <span className="cluster-tag">{d.cluster}</span>}
           <span className="cp">{d.pitch}</span>
           {d.base && <span className="cb" data-testid="mix-base">Built on {d.base.name}{d.stance ? ` · ${d.stance}` : ''}</span>}
@@ -139,12 +171,10 @@ export function Grid({ g, view, set, doc, tw, inert }) {
   }
 
   return (
-    <main className="grid" id="ov" ref={ref} style={{ '--tw': `${tw}px` }} aria-label="Everything at this gate" inert={inert || undefined} data-kind={g.kind}>
+    <main className="grid" id="ov" ref={ref} style={{ '--tw': `${tw}px` }} aria-label={g.live ? 'Everything here' : 'Everything at this gate'} inert={inert || undefined} data-kind={g.kind}>
       {body}
     </main>
   );
 }
 
-// Subtle standout indicator surfaced by the synthesizer, never a score or vote.
-export const Pick = () => <span className="pick" title="Picked out by the agents"><Icon name="star" /><span className="pick-t">Standout</span></span>;
 export { StandIn };

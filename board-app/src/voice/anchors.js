@@ -1,15 +1,20 @@
 // What the owner is talking about when they haven't placed a note: the view they're in.
 import { dirById } from '../model/gate.js';
 import { compTitle, targetOf } from '../model/marks.js';
+import { flipAbout, flipKey } from '../model/live.js';
 import { currentFrame, effMode } from '../model/view.js';
 
 export function viewAnchor(g, view) {
+  const a = here(g, view);
+  return view.flip && view.card?.dir ? { ...a, key: a.key + flipKey(view.flip), about: { ...a.about, ...flipAbout(view.flip) } } : a;
+}
+function here(g, view) {
   const c = view.card;
   if (!c && view.cf) {
     const t = targetOf(g, view);
     if (t) return { kind: 'view', key: `item:${t.about.direction}|${t.about.scenario ?? ''}`, label: t.about.scenario ? g.scenarioShort(t.about.scenario) : t.dir.name, title: t.dir.name, about: { direction: t.about.direction, ...(t.about.scenario ? { scenario: t.about.scenario } : {}) } };
   }
-  if (!c) return { kind: 'view', key: 'gate', label: 'The whole gate', title: 'The whole gate', about: {} };
+  if (!c) { const l = g.live ? 'All of it' : 'The whole gate'; return { kind: 'view', key: 'gate', label: l, title: l, about: {} }; }
   if (c.t === 'pair') return pairAnchor(g, c.pair, null);
   if (c.t === 'across') {
     const n = g.scenarioName(c.scn);
