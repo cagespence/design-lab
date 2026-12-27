@@ -164,9 +164,10 @@ export function presence(loop, doc, ready = false) {
   if (busy && s.doing === 'drawing') return { tone: 'busy', words: 'Drawing four more' };
   if (busy) return { tone: 'busy', words: !s.round && text ? text : 'Nearly ready' };
   if (!loop.listening) return { tone: 'off', words: 'Notes are saved' };
+  if (readySets(loop).length) return { tone: 'ready', words: 'Your turn' };
   if (loop.finish_asked_at && loop.mode === 'rounds') return { tone: 'busy', words: 'Finishing' };
   if (loop.flow_approved_at && loop.phase === 'flow') return { tone: 'busy', words: 'Design system on its way' };
-  if (ready || readySets(loop).length) return { tone: 'ready', words: 'Ready' };
+  if (ready) return { tone: 'ready', words: 'Ready' };
   return { tone: 'on', words: 'Listening' };
 }
 
