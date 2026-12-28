@@ -18,6 +18,7 @@ const seenKey = (g) => `gate-board:seen:${g.id}`;
 const seenGet = (g) => { try { const s = localStorage.getItem(seenKey(g)); return s == null ? null : Number(s); } catch { return null; } };
 const seenSet = (g, n) => { try { localStorage.setItem(seenKey(g), String(n)); } catch { /* private mode */ } };
 const TOLD = ['change', 'look', 'ideas', 'outside', 'options']; // what the owner did themselves needs no news
+const builtBack = (r) => !!r.brought_back && !Object.keys(r.same ?? {}).length; // asked for a while ago, and only now there
 const holdsPress = (t) => !!(t?.undo || t?.unpick || t?.restoreNotes || t?.action || t?.actions);
 
 export function useLiveLoop({ g, view, set, state, store, act, readOnly }) {
@@ -50,7 +51,7 @@ export function useLiveLoop({ g, view, set, state, store, act, readOnly }) {
   };
   const restore = (id, back = false) => {
     const r = roundOf(loop, id);
-    return send({ type: 'restore', round: id }, (a) => say(a.queued ? { text: `Going back to ${lower(roundName(r))} next.` }
+    return send({ type: 'restore', round: id }, (a) => say(a.queued ? { text: back ? `${roundName(r)} comes back next.` : `Going back to ${lower(roundName(r))} next.` }
       : { text: back ? `${roundName(r)} is back.` : `Back to ${lower(roundName(r))}.`, ...(back ? {} : { action: { label: 'Undo', run: () => latest.current.undo(a.made) } }) }));
   };
   const choose = (s, key, words) => {
@@ -83,7 +84,7 @@ export function useLiveLoop({ g, view, set, state, store, act, readOnly }) {
   const rounds = () => set((v) => ({ ...v, toast: null, ltab: 'rounds', ...(v.card ? { panelCard: true, ptab: 'mine' } : { panelHome: true }) }));
   const flip = (d) => { if (view.comp) act.settle(); set((v) => (v.flip ? pressFlip(g, v, now(), flipStep(now(), v.flip, d)) : v)); };
   const flipTo = (to) => { if (view.comp) act.settle(); set((v) => pressFlip(g, v, now(), { ...v.flip, ...to })); };
-  const unflip = () => set(putAway);
+  const unflip = () => set((v) => putAway(v, now()));
 
   // An option set shows itself once its design is in view and the owner isn't in the middle of a note.
   useEffect(() => {
@@ -105,7 +106,7 @@ export function useLiveLoop({ g, view, set, state, store, act, readOnly }) {
     if (was == null || last < was) { seenSet(g, last); return; }
     if (last === was || writing || holdsPress(view.toast)) return;
     seenSet(g, last);
-    const fresh = roundsNow(loop).filter((r) => r.n > was && !r.undone && TOLD.includes(r.kind) && !(r.kind === 'options' && Date.now() - mine.current < 8000));
+    const fresh = roundsNow(loop).filter((r) => r.n > was && !r.undone && (TOLD.includes(r.kind) || builtBack(r)) && !(r.kind === 'options' && Date.now() - mine.current < 8000));
     if (!fresh.length) return;
     const r = fresh.at(-1);
     if (r.kind === 'ideas') say({ news: true, text: 'Four more ideas are here.', action: { label: 'See them', run: () => set((v) => ({ ...v, card: null, cf: null, panelHome: false, scrollTo: 'set-2' })) } });

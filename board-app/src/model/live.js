@@ -31,19 +31,14 @@ export function versionAt(loop, id, target) {
   const n = roundOf(loop, id)?.n ?? -1;
   return roundsNow(loop).filter((r) => r.n <= n && r.snapshots?.[target]).at(-1)?.snapshots[target] ?? null;
 }
-// Taking a round out, or going back to it, waits for the round being built: the entry that waits, or null.
-export const waiting = (loop, r) => (loop?.entries ?? []).find((e) => (e.undoes === r.id || e.goes_to === r.id) && /^(queued|building)$/.test(e.status)) ?? null;
-export const waitingWords = (e) => (e.undoes ? (e.status === 'building' ? 'Being taken out' : 'Comes out next') : e.status === 'building' ? 'Going back to this' : 'Goes back to this next');
-// Which round a design was really made in: undoing and going back only bring an older version up again.
-function madeIn(loop, target, n) {
-  const r = roundsNow(loop).filter((x) => x.n <= n && (x.targets ?? []).includes(target)).at(-1);
-  const from = r?.kind === 'restore' ? roundOf(loop, r.restored)?.n : r?.kind === 'undo' && r.undid ? roundOf(loop, r.undid)?.n - 1 : null;
-  return from != null && from < r.n ? madeIn(loop, target, from) : r?.id ?? null;
-}
-// The version the owner has already: nothing to go back to.
-export const isNow = (loop, r) => (r.targets ?? []).every((t) => madeIn(loop, t, r.n) === madeIn(loop, t, Infinity));
-// An undone round can be brought back until something else has landed on it. After that, going to it takes that out too.
-export const comesBack = (loop, r) => !!r.undone && !roundsNow(loop).some((x) => x.n > r.n && !x.undone && x.kind !== 'undo' && (x.targets ?? []).some((t) => (r.targets ?? []).includes(t)));
+// Taking a round out, bringing it back or going back to it can wait for the builder: the entry that waits, or null.
+export const waiting = (loop, r) => (loop?.entries ?? []).find((e) => [e.undoes, e.brings_back, e.goes_to].includes(r.id) && /^(queued|building)$/.test(e.status)) ?? null;
+export const waitingWords = (e) => (e.undoes ? ['Comes out next', 'Being taken out'] : e.brings_back ? ['Coming back next', 'Being brought back'] : ['Goes back to this next', 'Going back to this'])[e.status === 'building' ? 1 : 0];
+// The version the owner has already: nothing to go back to. Undoing and going back only show an older round's again (`same`).
+const madeIn = (loop, target, n) => { const r = roundsNow(loop).filter((x) => x.n <= n && (x.targets ?? []).includes(target)).at(-1); return r?.same?.[target] ?? r?.id ?? null; };
+export const isNow = (loop, r) => (r.targets ?? []).every((t) => madeIn(loop, t, r.n) === (loop.targets?.find((x) => x.id === t)?.round ?? madeIn(loop, t, Infinity)));
+// What going back or bringing back did, beyond its own title: what came back along with it, or what was built to do it.
+export const linesOf = (loop, r) => (r.kind === 'restore' && !r.brought_back ? [] : r.changed ?? []).filter((x) => x !== roundTitle(r) && !(r.brought_back && x === `“${roundOf(loop, r.brought_back)?.title}” is back`));
 export const canCompare = (loop, r) => !!r && r.n > 0 && !!r.before && (r.targets ?? []).some((t) => versionAt(loop, r.id, t) && versionAt(loop, r.before, t));
 
 /* ---- what is shown in place of the design as it is ----
@@ -78,8 +73,11 @@ export function onThis(n, flip, loop) {
   if (flip?.kind === 'option' && flip.set === o.set) return flip.key === o.key;
   return setOf(loop, o.set)?.choice === o.key;
 }
-// Done comparing. A set to choose from waits behind its button.
-export const putAway = (v) => ({ ...v, flip: null, ...(v.flip?.kind === 'option' ? { later: { ...v.later, [v.flip.set]: true } } : {}) });
+// Done comparing. "Later" is for every set waiting on this design: they stay behind their button until asked for.
+export const putAway = (v, loop) => {
+  const s = v.flip?.kind === 'option' ? setOf(loop, v.flip.set) : null;
+  return { ...v, flip: null, ...(s ? { later: { ...v.later, ...Object.fromEntries(readySets(loop).filter((x) => x.target === s.target).map((x) => [x.id, true])) } } : {}) };
+};
 export const flipStep = (loop, flip, d) => {
   if (flip.kind === 'round') return { ...flip, side: flip.side === 'before' ? 'after' : 'before' };
   const keys = ['now', ...setOf(loop, flip.set).options.map((o) => o.key)];

@@ -446,15 +446,34 @@ try {
     await noteId('The amounts are too small');
   });
 
-  await check('a round comes back only while nothing has landed on it, and nothing offers the version there already is', async () => {
+  await check('an undone round can always be brought back, without losing what landed since; nothing offers the version there already is', async () => {
     await T('tab-rounds').click();
+    const offers = (title) => seenRound(title).getByTestId('round-restore').textContent();
     await seenRound('Landed quietly').getByTestId('round-undo').click(); await now('After the gap');
-    assert(await seenRound('Landed quietly').getByTestId('round-restore').textContent() === 'Bring it back', 'brought back');
+    assert(await seenRound('Back again').getByTestId('round-restore').count() === 0, 'the version there is now has no way back to it');
+    assert(await offers('Landed quietly') === 'Bring it back', 'brought back');
     await seenRound('Landed quietly').getByTestId('round-restore').click(); await now('While typing');
     await waitFor(async () => await seenRound('Landed quietly').getByTestId('round-restore').count() === 0, 'it is what shows now');
     await page.locator('[data-testid="round"]').first().getByTestId('round-undo').click(); await now('After the gap');
     await land({ v: { approve: 'On top' }, title: 'Built since', changed: ['Another thing'] }); await now('On top');
-    await waitFor(async () => await seenRound('Landed quietly').getByTestId('round-restore').textContent() === 'Go back to this', 'going there takes out what was built since');
+    await waitFor(async () => await offers('Landed quietly') === 'Bring it back', 'still, with a round on top');
+    await quietly();
+    await seenRound('Landed quietly').getByTestId('round-restore').click();
+    await waitFor(async () => /^Round \d+ comes back next\.$/.test((await toast().locator('span').first().textContent())), 'said');
+    await waitFor(async () => await seenRound('Landed quietly').getByTestId('round-wait').textContent() === 'Coming back next', 'on the round');
+    assert(await seenRound('Built since').getAttribute('data-undone') === null, 'what landed since stays');
+    const back = live().rounds.find((r) => r.title === 'Landed quietly').id, e = live().entries.find((x) => x.brings_back === back);
+    lead((l) => { core.entryOf(l, e.id).status = 'building'; });
+    await waitFor(async () => await seenRound('Landed quietly').getByTestId('round-wait').textContent() === 'Being brought back', 'while it is built');
+    await quietly();
+    const work = `stages/live/${G}/work/both`; await design(L, work, { approve: 'Both of them' });
+    lead((l, put) => {
+      const r = core.addRound(l, put, { kind: 'restore', title: 'Both are in', changed: ['The first one sits beside the second'], restored: back, brought_back: back, entries: [e.id], from: { [D]: work }, holds: { [D]: [...core.holdsOf(core.versionRound(l, D), D), back] } });
+      Object.assign(core.entryOf(l, e.id), { status: 'done', round: r.id, changed: r.changed, done_at: core.nowIso() });
+    });
+    await now('Both of them'); await waitFor(async () => /Both are in/.test(await toast().textContent()), 'it took a while, so it is said');
+    await waitFor(async () => await seenRound('Landed quietly').getAttribute('data-undone') === null && await seenRound('Built since').getAttribute('data-undone') === null, 'both stand');
+    assert(/sits beside the second/.test(await seenRound('Both are in').textContent()), 'what was built to do it');
   });
 
   await check('an undo that has to wait says so on its round and its note, and says when it could not be done', async () => {
@@ -484,6 +503,10 @@ try {
     await r.getByTestId('rule-off').click(); await sleep(7600);
     await toast().getByText('Undo').click(); await sleep(300);
     assert(core.readRules(L).rules.find((x) => x.id === rule).on && await r.getByTestId('rule-off').count() === 1, 'Undo works for as long as it shows');
+    const again = await land({ v: { approve: 'Digits again' }, title: 'Digits again', changed: ['Two digits again'] }); await now('Digits again');
+    core.updateRules(L, (d) => { d.rules.find((x) => x.id === rule).applied.push({ gate: G, round: again, places: 1 }); });
+    core.act(L, G, { type: 'rule_off', rule });
+    await says(/^What it changed is put back next$/, 'off, and what follows');
     await T('tab-notes').click();
   });
 
@@ -612,6 +635,22 @@ try {
     await waitFor(async () => (await ST('flipbar').count()) === 0, 'chosen');
     await stays('s03-start: As it was', 'stays; a round landed since these were made, so what was chosen is built on it next');
     assert(core.readLive(S, G).options.find((o) => o.id === second).choice === 'b', 'chosen');
+  });
+
+  await check('"Later" on one comparison keeps the others behind their button too; one made afterwards still opens', async () => {
+    const one = (name, words) => [['a', name, { 's03-start': words }, pics('s03-start')]];
+    const ids = [ask('Big or small?', 's03-start', one('Big', 'Big'))]; ids.push(ask('Left or right?', 's03-start', one('Left', 'Left')));
+    await ST('flipbar').waitFor(); await waitFor(async () => await ST('flip-nth').count() && /of 2/.test(await ST('flip-nth').textContent()), 'two of them');
+    await ST('flip-close').click();
+    await sleep(600); assert(await ST('flipbar').count() === 0, 'the next one stays away');
+    assert(/^2 to compare$/.test((await ST('to-compare').textContent()).trim()), await ST('to-compare').textContent());
+    await ST('to-compare').click(); await waitFor(async () => /Big or small/.test(await ST('flipbar').textContent()), 'back when asked for');
+    await ST('to-compare').click(); await waitFor(async () => /Left or right/.test(await ST('flipbar').textContent()), 'and the other');
+    await sp.keyboard.press('Escape'); await sleep(600); assert(await ST('flipbar').count() === 0, 'the same with Escape');
+    ids.push(ask('Loud or quiet?', 's03-start', one('Loud', 'Loud')));
+    await waitFor(async () => /Loud or quiet/.test(await ST('flipbar').textContent()), 'a new question opens by itself');
+    core.update(S, G, (l) => { for (const o of l.options) if (ids.includes(o.id)) { o.status = 'dropped'; core.entryOf(l, o.entry).status = 'undone'; } });
+    await waitFor(async () => await ST('flipbar').count() === 0, 'gone');
   });
 
   await check('it goes to the difference at this size, in the scenario in view when there is one', async () => {

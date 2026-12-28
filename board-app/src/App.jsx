@@ -232,7 +232,7 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
   function escape(own = false) {
     if (!view.gateInfo && !view.info && !view.peek && view.comp) { act.commit(); return; }
     set((v) => (v.gateInfo ? { ...v, gateInfo: false } : v.info ? { ...v, info: false } : v.peek ? { ...v, peek: null }
-      : v.sel ? { ...v, sel: null } : v.flip && !v.marking ? putAway(v) : v.marking ? { ...v, marking: false } : own ? v : v.card ? close(v) : v.cf ? { ...v, cf: null } : v));
+      : v.sel ? { ...v, sel: null } : v.flip && !v.marking ? putAway(v, state.loop) : v.marking ? { ...v, marking: false } : own ? v : v.card ? close(v) : v.cf ? { ...v, cf: null } : v));
   }
 
   // ⌥ held: a click places a note, in the board or inside the prototype. Pointer moves carry the
