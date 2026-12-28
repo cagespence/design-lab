@@ -229,10 +229,22 @@ export function versionRound(live, target, until = null) {
 }
 // Rounds that went back to an older version are that version again.
 export const contentOf = (r, target) => r?.same?.[target] ?? r?.id ?? null;
-const lastBefore = (live, r, target) => live.rounds.slice(0, live.rounds.indexOf(r)).findLast((x) => x.targets.includes(target)) ?? null;
+export const lastBefore = (live, r, target) => live.rounds.slice(0, live.rounds.indexOf(r)).findLast((x) => x.targets.includes(target)) ?? null;
 export const snapshotOf = (live, r, target) => roundDir(live.gate, r.id, target);
 export const holdsOf = (r, target) => r?.holds?.[target] ?? [];
 const STILL = ['start', 'ideas', 'undo'];
+// What a round brought into a design, and what it took out of it (going back takes out, bringing back brings in).
+function delta(live, r, t) {
+  if (!r?.targets.includes(t)) return { in_: [], out: [] };
+  const now = holdsOf(r, t), was = holdsOf(lastBefore(live, r, t), t);
+  return { in_: now.filter((id) => !was.includes(id)), out: was.filter((id) => !now.includes(id)) };
+}
+// What a design holds once round `r` is taken out of it, or put back on top of it, and the rest stays.
+export function holdsWithout(live, holds, r, t) {
+  const { in_, out } = delta(live, r, t), again = live.rounds.filter((x) => x.brought_back === r.id).map((x) => x.id);
+  return uniq([...holds.filter((id) => !in_.includes(id) && !again.includes(id)), ...out]);
+}
+export function holdsWith(live, holds, r, t) { const { in_, out } = delta(live, r, t); return uniq([...holds.filter((id) => !out.includes(id)), ...in_]); }
 
 // Add a round whose version of each target is copied from `from[target]`. An open round keeps working on what it
 // started from, so it moves up one number, and is stale when one of its own targets has just changed.
@@ -271,9 +283,11 @@ export function replaceWith(lab, live, id, by) {
   if (id.includes(':')) for (const d of live.dont_undo) if (d.entry === id) (live.replaced ??= []).push({ ...d, by: by.id, quiet: true });
   if (/^rule-/.test(id)) {
     updateRules(lab, (doc) => { const r = doc.rules.find((x) => x.id === id); if (r && r.on !== false) ruleGaveWay(r, live.gate, by.id); });
-    for (const e of live.entries) if (e.rule === id && e !== by) e.replaced_by = by.id; // the old rule isn't built any more either
+    for (const e of live.entries) if (e.rule === id && e !== by && !putsBack(e)) e.replaced_by = by.id; // the old rule isn't built any more either
   }
 }
+// The entry that puts back what a rule changed names the rule, but doesn't ask for it.
+export const putsBack = (e) => e.source === 'undo';
 const ruleGaveWay = (r, gate, entry) => Object.assign(r, { on: false, off_at: nowIso(), replaced_in: { gate, entry } });
 
 const WAITS = ['queued', 'choose', 'building'];
@@ -445,7 +459,7 @@ export function orphans(lab, gate, live) {
   const fb = readNotes(lab, gate, live);
   if (!fb.known) return [];
   const there = new Set(fb.notes.filter(says).map((n) => n.id));
-  return live.entries.filter((e) => e.status === 'queued' && e.source === 'owner' && !e.undoes && !e.goes_to && !e.merge && e.notes.length && e.notes.every((n) => live.heard[n] && !there.has(n) && !/^chat-/.test(n)));
+  return live.entries.filter((e) => e.status === 'queued' && e.source === 'owner' && !e.undoes && !e.goes_to && !e.brings_back && !e.merge && e.notes.length && e.notes.every((n) => live.heard[n] && !there.has(n) && !/^chat-/.test(n)));
 }
 export function dropOrphans(lab, gate, live) {
   const gone = orphans(lab, gate, live);
@@ -460,18 +474,22 @@ export function rulesBack(lab, live, gone) {
 }
 // … and a rule nobody else asked for goes with them.
 export function rulesGone(lab, live, gone) {
-  updateRules(lab, (doc) => { for (const r of doc.rules) if (r.on !== false && gone.some((e) => e.id === r.from?.entry && r.from.gate === live.gate) && !live.entries.some((e) => e.rule === r.id && !e.misheard)) Object.assign(r, { on: false, off_at: nowIso() }); });
+  updateRules(lab, (doc) => { for (const r of doc.rules) if (r.on !== false && gone.some((e) => e.id === r.from?.entry && r.from.gate === live.gate) && !live.entries.some((e) => e.rule === r.id && !e.misheard && !putsBack(e))) Object.assign(r, { on: false, off_at: nowIso() }); });
 }
 
 // Undo means all of a round: a rule that came with it goes too, or the next round would bring the change straight
 // back, and a rule it took the place of holds again. Bringing the round back does the opposite. Worked out from the
 // rounds each time, so a write that was cut short puts itself right.
 function rulesFollow(lab, live) {
-  const out = (e) => { const r = e.round && roundOf(live, e.round); return !!r && (r.undone || live.entries.some((x) => x.undoes === r.id && !x.dropped && (['queued', 'building'].includes(x.status) || (x.status === 'done' && !x.round)))); };
-  const asked = (r) => live.entries.filter((e) => e.rule === r.id && (e.id === r.from?.entry || e.repeat_of) && !e.dropped && !e.misheard); // the note it came from, and every time they said it again
+  const going = (x) => !x.dropped && (['queued', 'building'].includes(x.status) || (x.status === 'done' && !x.round));
+  const out = (e) => { const r = e.round && roundOf(live, e.round); return !!r && (r.undone ? !live.entries.some((x) => x.brings_back === r.id && going(x)) : live.entries.some((x) => x.undoes === r.id && going(x))); };
+  const asked = (r) => live.entries.filter((e) => e.rule === r.id && !putsBack(e) && (e.id === r.from?.entry || e.repeat_of) && !e.dropped && !e.misheard); // the note it came from, and every time they said it again
   const follow = (doc) => {
     let n = 0;
+    const look = live.rounds.findLast((r) => r.kind === 'look' && !r.undone);
     for (const r of doc.rules) {
+      // Said about the look before the design system was on: the round that put it on is where it was first applied.
+      if (look && r.on !== false && live.entries.some((e) => e.rule === r.id && e.route === 'record' && !e.dropped && !e.misheard && ms(e.at) <= ms(look.at)) && !(r.applied ?? []).some((a) => a.gate === live.gate && a.round === look.id)) { n++; (r.applied ??= []).push({ gate: live.gate, round: look.id, places: null }); }
       const by = r.replaced_in?.gate === live.gate && r.on === false ? entryOf(live, r.replaced_in.entry) : null, again = r.back_from?.gate === live.gate && r.on !== false ? entryOf(live, r.back_from.entry) : null;
       if (by && out(by)) { n++; Object.assign(r, { on: true, off_at: null, back_from: { ...r.replaced_in, by: r.replaced_by ?? null } }); delete r.replaced_in; delete r.replaced_by; }
       else if (again && !out(again)) { n++; ruleGaveWay(r, live.gate, again.id); if (r.back_from.by) r.replaced_by = r.back_from.by; delete r.back_from; }
@@ -481,7 +499,7 @@ function rulesFollow(lab, live) {
       if (gone && r.on !== false) { n++; r.off_at = nowIso(); Object.assign(r, { on: false, undone_at: r.off_at }); }
       else if (!gone && r.on === false && r.undone_at && r.undone_at === r.off_at && !doc.rules.some((x) => x !== r && x.on !== false && x.text.toLowerCase() === r.text.toLowerCase())) { n++; Object.assign(r, { on: true, off_at: null }); delete r.undone_at; }
       // The same rule still waiting to be built somewhere else waits with it.
-      for (const e of live.entries) if (e.rule === r.id && !mine.includes(e)) {
+      for (const e of live.entries) if (e.rule === r.id && !mine.includes(e) && !putsBack(e)) {
         if (gone && e.status === 'queued') Object.assign(e, { status: 'undone', rule_undone: true });
         else if (gone && e.status === 'building' && !e.dropped) Object.assign(e, { dropped: true, rule_off: true });
         else if (!gone && r.on !== false && e.rule_undone) { e.status = 'queued'; delete e.rule_undone; }
@@ -521,10 +539,34 @@ function undoIn(live, put, { round }, from = {}) {
 }
 const roundWord = (r) => (r.n ? `Round ${r.n}` : 'the start');
 
+// A round that was taken out comes back, and only that round: everything made since stays. When nothing that stands
+// was made without it, its own version is that already. Otherwise the builder puts it on top.
+function bringBack(live, put, r, targets, from) {
+  if (live.entries.some((e) => e.brings_back === r.id && ['queued', 'building'].includes(e.status))) no('That is already on its way back.');
+  const holds = (t) => holdsOf(versionRound(live, t), t), real = (ids, t) => ids.filter((id) => !(roundOf(live, id)?.kind === 'restore' && roundOf(live, id).same?.[t])); // going back made nothing new
+  const last = (t) => live.rounds.findLast((x) => x.targets.includes(t) && holdsOf(x, t).includes(r.id)); // what else its version holds has to have been there when it went
+  const whole = targets.every((t) => real(holds(t), t).every((id) => holdsOf(r, t).includes(id)) && real(holdsOf(r, t), t).every((id) => holds(t).includes(id) || holdsOf(last(t), t).includes(id)));
+  if (live.open_round || !whole) {
+    const lines = r.changed.length ? r.changed : [r.title];
+    return { entry: addEntry(live, {
+      source: from.notes?.length ? 'owner' : 'undo', notes: from.notes ?? [], said: from.said ?? '', heard: `Bring back ${roundWord(r)}: ${r.title}`, intent: 'undo', target: targets.length === 1 ? targets[0] : null,
+      screens: uniq(Object.values(r.screens).flat()), brings_back: r.id,
+      task: `The owner took out round ${r.id} and wants it back. Put what it changed back, on top of the version as it is now, on every screen it changed: ${lines.join('; ')}. Keep everything built since, and bring back nothing else that was taken out. What it changed is the difference between ${targets.map((t) => `${snapshotOf(live, lastBefore(live, r, t), t)} (before it) and ${snapshotOf(live, r, t)} (after it)`).join(', ')}`,
+    }) };
+  }
+  const back = uniq([...targets.flatMap((t) => real(holdsOf(r, t), t).filter((id) => !holds(t).includes(id))), r.id]).map((id) => roundOf(live, id)).sort((a, b) => a.n - b.n);
+  return { round: addRound(live, put, {
+    kind: 'restore', title: `Brought back “${r.title}”`, restored: r.id, brought_back: r.id, screens: r.screens, changed: back.map((x) => `“${x.title}” is back`),
+    from: Object.fromEntries(targets.map((t) => [t, snapshotOf(live, r, t)])), holds: Object.fromEntries(targets.map((t) => [t, holdsOf(r, t)])), same: Object.fromEntries(targets.map((t) => [t, contentOf(r, t)])),
+  }) };
+}
+
 function restoreIn(live, put, { round, target = null }, from = {}) {
   const r = roundOf(live, round);
   if (!r) no("There's no such version.");
   if (target && !targetOf(live, target)) no("There's no such design.");
+  const lost = (target ? [target] : r.targets).filter((t) => r.targets.includes(t));
+  if (!STILL.includes(r.kind) && lost.length && lost.every((t) => !holdsOf(versionRound(live, t), t).includes(r.id))) return bringBack(live, put, r, lost, from);
   const wanted = target ? [target] : r.targets, at = Object.fromEntries(wanted.map((t) => [t, versionRound(live, t, r.id)]));
   const targets = wanted.filter((t) => at[t] && contentOf(versionRound(live, t), t) !== contentOf(at[t], t));
   if (!targets.length) no("That's already the version you have.");
@@ -582,17 +624,18 @@ function ruleOffIn(lab, live, { rule }) {
   const r = readRules(lab).rules.find((x) => x.id === rule);
   if (!r) no("There's no such rule.");
   if (r.on === false) no('That rule is already off.');
-  const mineNow = live.entries.filter((e) => e.rule === rule);
+  const mineNow = live.entries.filter((e) => e.rule === rule && !putsBack(e));
   for (const e of mineNow) if (e.status === 'queued') Object.assign(e, { status: 'undone', dropped: true });
   const building = mineNow.filter((e) => e.status === 'building');
   for (const e of building) Object.assign(e, { dropped: true, rule_off: true });
   for (const e of mineNow) if (e.status === 'done') e.rule_off = true;
-  const from_before = ms(r.at) < ms(live.rounds[0]?.at); // the design was made with it, so no round shows what it did
-  const rounds = uniq([...mineNow.filter((e) => e.status === 'done' && e.round).map((e) => e.round), ...(r.applied ?? []).filter((a) => a.gate === live.gate).map((a) => a.round)]).filter((id) => roundOf(live, id) && !roundOf(live, id).undone);
+  const in_look = live.rounds.some((x) => x.kind === 'look' && !x.undone && (r.applied ?? []).some((a) => a.gate === live.gate && a.round === x.id && a.places == null)); // before that round there was no look at all
+  const from_before = ms(r.at) < ms(live.rounds[0]?.at) || in_look; // the design was made with it, so no round shows what it did
+  const rounds = uniq([...mineNow.filter((e) => e.status === 'done' && e.round).map((e) => e.round), ...(r.applied ?? []).filter((a) => a.gate === live.gate && !(in_look && a.places == null)).map((a) => a.round)]).filter((id) => roundOf(live, id) && !roundOf(live, id).undone);
   updateRules(lab, (doc) => Object.assign(doc.rules.find((x) => x.id === rule), { on: false, off_at: nowIso() }));
   if (!rounds.length && !from_before) return {};
   return { entry: addEntry(live, {
-    source: 'undo', intent: 'undo', reach: 'everywhere', heard: `Put back what “${r.text}” changed`,
+    source: 'undo', intent: 'undo', reach: 'everywhere', rule, heard: `Put back what “${r.text}” changed`,
     task: `The owner turned off the rule “${r.text}”. Put back what it changed, everywhere, and keep everything else built since.${from_before ? ' The design was first made with this rule on, so look for what it left out or did another way because of it. If there is nothing, that is done too: say so in "changed".' : ''}${rounds.length ? ' Its rounds, with how it was before each: ' : ''}${rounds.map((id) => { const x = roundOf(live, id); return `${id} (${x.changed.join('; ')}) before: ${x.targets.map((t) => snapshotOf(live, lastBefore(live, x, t), t)).join(', ')}`; }).join('. ')}`,
   }) };
 }
@@ -615,7 +658,7 @@ function notThatIn(lab, live, put, { entry, words = null }) {
   if (!live.open_round?.entries.includes(e.id)) e.status = 'undone';
   Object.assign(e, { dropped: true, misheard: true });
   rulesBack(lab, live, [e]);
-  if (e.rule && !e.repeat_of) updateRules(lab, (doc) => { const r = doc.rules.find((x) => x.id === e.rule); if (r) Object.assign(r, { on: false, off_at: nowIso() }); });
+  if (e.rule && !e.repeat_of && !putsBack(e)) updateRules(lab, (doc) => { const r = doc.rules.find((x) => x.id === e.rule); if (r) Object.assign(r, { on: false, off_at: nowIso() }); });
   live.dont_undo = live.dont_undo.filter((d) => d.entry !== e.id);
   // Another part of the same note called wrong before anyone read it again: both count.
   const first = Object.fromEntries(e.notes.filter((n) => live.again[n] && !live.reading[n]).map((n) => [n, live.again[n]])), both = (a, b) => [a, b].filter(Boolean).join(' / ') || null;
@@ -703,7 +746,8 @@ export function publicLive(lab, gate) {
   if (!live) return null;
   for (const k of PRIVATE) delete live[k];
   live.fresh = { ...live.fresh, runs: (live.fresh?.runs ?? []).filter((r) => r.verdict) };
-  live.rounds = live.rounds.map(({ holds, same, ...r }) => ({ ...r, snapshots: Object.fromEntries(r.targets.map((t) => [t, versionFiles(lab, roundDir(gate, r.id, t), true)])) }));
+  live.rounds = live.rounds.map(({ holds, ...r }) => ({ ...r, snapshots: Object.fromEntries(r.targets.map((t) => [t, versionFiles(lab, roundDir(gate, r.id, t), true)])) }));
+  live.targets = live.targets.map((t) => ({ ...t, round: contentOf(versionRound(live, t.id), t.id) })); // the round it was really made in: undoing and going back only show an older one again
   live.options = live.options.map((s) => ({ ...s, options: s.options.map((o) => ({ ...o, ...versionFiles(lab, o.dir, s.status !== 'building') })) }));
   return { ...live, rules: readRules(lab).rules, listening: isListening(lab, gate) };
 }

@@ -13,8 +13,8 @@ The engine lives at `${CLAUDE_PLUGIN_ROOT}/engine`. Read `${CLAUDE_PLUGIN_ROOT}/
 and `${CLAUDE_PLUGIN_ROOT}/engine/template/AGENTS.md` first.
 
 **Assume, then confirm.** Read everything first, draft the whole frame yourself, and present your
-best calls as numbered assumptions the owner can accept with "yes" or correct in a few words. Facts
-are yours to find; decisions are the owner's.
+best calls as a few numbered assumptions the owner can accept with "yes" or correct in a few words, once.
+Facts are yours to find; decisions are the owner's, and most of them are easier to make on a drawing.
 
 ## 0. Check the machine
 
@@ -61,17 +61,21 @@ before asking questions:
 
 ## 4. Confirm with the owner
 
-1. **Play it back** (~200 words): problem (P1), people, track + why, conflicts found, and invite
-   corrections.
-2. **Confirm in rounds** (AskUserQuestion, up to 4 numbered assumptions per round, recommended option
-   first, dependency order: problem/people → goals/non-goals/constraints → scenarios/first-class/hero
-   scenarios → setup including `craft.content_note`, active `craft.rules`, model families, and
-   `product_repo`).
-3. Update files immediately after each answer (status `confirmed`/`corrected`/`invalidated`, remove
-   stale text, append to `frame.md` Changes table). No blanket "looks good" acceptance.
+1. **Play it back** in one message, under 200 words: the problem and for whom, what success is, the track and why, and any
+   conflicts you found.
+2. **Confirm once.** In the same message (or with AskUserQuestion), at most **4** numbered assumptions, your recommended
+   answer first. Only ones that would send every idea the wrong way if you had them wrong: who it's for, what really
+   hurts, what's out of bounds, and where the design system is if they have one and you don't know. "Yes" accepts
+   them all.
+3. **Don't ask a second round.** Goals, limits, scenarios, hero scenarios, sample data, craft settings, families and the
+   rest are yours to decide: write them down with status `assumed`. The owner corrects them faster by reacting to the first
+   four drawings than by reading a list. Say so in one line. Ask again only if their answer leaves two readings
+   that would lead to different products.
+   Update the files after their answer (status `confirmed`, `corrected` or `invalidated`, remove stale text, add
+   to the Changes table in `frame.md`), then go straight on.
 4. **Cold read:** hand the lab folder to one fresh subagent: "Could you design from this? What's
-   ambiguous, contradictory, or accidentally describing a screen layout?" Fix or batch any owner
-   questions.
+   ambiguous, contradictory, or accidentally describing a screen layout?" Fix what it finds yourself; what only the
+   owner could know becomes an `assumed` line.
 
 ## 5. Finalize lab files
 
@@ -98,8 +102,7 @@ before asking questions:
 
 1. Run `npm install` (with owner approval) and `node "${CLAUDE_PLUGIN_ROOT}/engine/bin/lab.mjs" doctor <lab>`.
 2. Run `node tools/check.mjs` and fix every blocking item.
-3. Show a crisp summary (P1, track, remaining `assumed` items, hero scenarios, enabled families, and
-   Phase 0 next step). Offer to commit the lab repo. If this session was not started inside the lab
+3. Show a crisp summary: the problem, the track, the three or four assumptions most worth a glance, and what happens next. Offer to commit the lab repo. If this session was not started inside the lab
    folder, instruct the owner to start a new Claude Code session **inside the lab folder** (so
    `.claude/settings.json` loads the fail-closed guard) and run `/design-lab:run`; if already
    started inside the lab folder with the guard active, they can run `/design-lab:run` directly.

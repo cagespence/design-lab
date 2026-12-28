@@ -633,6 +633,15 @@ try {
   press('finish'); does('doing', G, 'one-check'); does('undo', G, 'r02'); does('choose', G, 'o1', 'now'); makeRound('n3', 'wider', 'Wider'); note(G, 'n4', 'dunno yet'); hear([DOUBT('n4', 'dunno yet')]); does('options', G, lastEntry().id, '--count', '1'); riff('o2', 'a', 'Hold'); does('options-ready', G, 'o2'); does('choose', G, 'o2', 'a'); does('doing', G, 'one-check');
   const fe = toFinal();
   ok(fe.some((e) => e.heard === 'Take out “Cards” here too') && fe.some((e) => e.said === 'wider') && fe.some((e) => /chose “Hold”/.test(e.task) && e.route === 'build') && fe.length === 3, 'undone, built and chosen after the full prototype was begun: all three go into it', JSON.stringify(fe.map((e) => e.heard)));
+  // The full prototype takes its copy when its build is handed out, which can be long after Finish.
+  newRounds({ ds: true }); lookOn(); makeRound('n1', 'cards', 'Cards'); makeRound('n2', 'rows', 'Rows'); press('finish'); does('doing', G, 'one-check');
+  does('undo', G, lastRound().id); makeRound('n3', 'wider', 'Wider'); await sleep(20);
+  const handedOut = (id, made) => W('stages/runs/build-harden.claude-1.json', { run: 'build-harden 1', made, tasks: [{ values: { DIRECTION_ID: id } }] }); handedOut(T, new Date().toISOString()); await sleep(20);
+  const none = toFinal(); ok(!none.length, 'taken out and built after Finish, but before the full prototype took its copy: it has them already', JSON.stringify(none.map((e) => e.heard)));
+  rmSync(p('stages/live/gate-final'), { recursive: true }); core.update(LAB, G, (d) => { d.closed_at = null; }); makeRound('n4', 'taller', 'Taller'); does('undo', G, lastRound().id); makeRound('n5', 'darker', 'Darker'); does('undo', G, 'r02'); does('open', G); build('No cards'); does('commit', G);
+  const some = toFinal(); ok(some.length === 2 && some.some((e) => e.said === 'darker') && some.some((e) => e.heard === 'Take out “Cards” here too'), 'what came after that copy goes in, and only that', JSON.stringify(some.map((e) => e.heard)));
+  rmSync(p('stages/live/gate-final'), { recursive: true }); core.update(LAB, G, (d) => { d.closed_at = null; }); handedOut('another-one', new Date().toISOString());
+  ok(toFinal().some((e) => e.said === 'wider'), 'no build of this one on file: counted from the start of the check'); rmSync(p('stages/runs/build-harden.claude-1.json'));
 
   newIdeas(); for (const [id, w] of [['n1', 'dunno'], ['n2', 'or this']]) { note('gate-1', id, w); hear([DOUBT(id, w)], {}, 'gate-1'); }
   does('options', 'gate-1', 'e1', '--count', '1'); W('stages/live/gate-1/options/o1/a/option.json', { key: 'a', name: 'Swipe', gives_up: 'x', changed_screens: [] }); does('options-ready', 'gate-1', 'o1'); does('choose', 'gate-1', 'o1', 'a', '--words', 'but blue');
@@ -669,6 +678,46 @@ try {
   press('rule_off', { rule: 'rule-2' }); does('restore', G, 'r01'); ok(rulesNow()[1].on === false, 'a rule they turned off themselves does not come back with a round', onNow());
   newRounds(); note(G, 'n1', 'no legends'); hear([RULE('n1', 'no legends')], { rules: [{ entry: 0, text: 'No legends' }] }); does('open', G); build('No legends'); does('commit', G); makeRound('n2', 'cards', 'Cards');
   does('restore', G, 'r00'); const back0 = onNow(); does('undo', G, lastRound().id); ok(back0 === 'off' && onNow() === 'on', 'the same when they go back to an older version, and undo that', `${back0} / ${onNow()}`);
+
+  // Bringing back a round that was taken out: only that one.
+  const shown = () => core.publicLive(LAB, G), fromRound = () => shown().targets[0].round;
+  newRounds(); note(G, 'n1', 'no legends'); hear([RULE('n1', 'no legends')], { rules: [{ entry: 0, text: 'No legends' }] }); does('open', G); build('No legends'); does('commit', G); makeRound('n2', 'cards', 'Cards'); makeRound('n3', 'blue', 'Blue');
+  does('undo', G, 'r03'); const at2 = fromRound(); does('restore', G, 'r03');
+  ok(at2 === 'r02' && fromRound() === 'r03' && says('Blue') && lastRound().kind === 'restore' && lastRound().restored === 'r03' && lastRound().brought_back === 'r03' && lastRound().title === 'Brought back “Blue”' && shown().rounds.at(-1).same[T] === 'r03', 'the last one undone comes back at once, and the board knows which round it shows', JSON.stringify([at2, fromRound(), lastRound()]));
+  does('undo', G, 'r01'); does('open', G); const outBrief = R(`${LIVE}/briefs/${state().open_round.id}.json`); build('Took it out'); does('commit', G);
+  ok(lastRound().kind === 'undo' && lastRound().undid === 'r01' && outBrief.entries[0].snapshots[T].after.endsWith(`rounds/r01/${T}`) && fromRound() === lastRound().id && onNow() === 'off', 'a round from the middle, taken out by the builder: it says which', JSON.stringify(lastRound()));
+  const stood = now(); press('restore', { round: 'r01' }); const be = lastEntry();
+  ok(be.brings_back === 'r01' && be.source === 'undo' && be.status === 'queued' && now() === stood && live('restore', G, 'r01').status === 1, 'brought back when others were built since: nothing is lost, the builder puts it on top, asked once', JSON.stringify(be));
+  does('open', G); const inBrief = R(`${LIVE}/briefs/${state().open_round.id}.json`), snap = inBrief.entries[0].snapshots[T];
+  ok(snap.before.endsWith(`rounds/r00/${T}`) && snap.after.endsWith(`rounds/r01/${T}`) && has(page(`${LIVE}/rounds/r01/${T}`)) && inBrief.rules.some((r) => r.text === 'No legends') && onNow() === 'on', 'with how it was before and after that round, and its rule on again', JSON.stringify(inBrief.entries));
+  build('Back on top'); does('commit', G);
+  ok(lastRound().kind === 'restore' && lastRound().restored === 'r01' && lastRound().brought_back === 'r01' && !lastRound().same && !roundOut('r01') && !roundOut('r02') && !roundOut('r03') && says('Cards') && says('Blue') && onNow() === 'on' && fromRound() === lastRound().id && entry('e1').status === 'done', 'and every round since still stands', JSON.stringify(lastRound()));
+  const bid = lastRound().id; does('undo', G, bid); ok(roundOut('r01') && roundOut(bid) && !roundOut('r02') && onNow() === 'off', 'undone again: that one only'); does('restore', G, bid); ok(!roundOut('r01') && !roundOut(bid) && onNow() === 'on', 'and back once more');
+  makeRound('n4', 'rows', 'Rows'); does('undo', G, 'r01'); does('open', G); build('Out again'); does('commit', G);
+  ok(roundOut('r01') && roundOut(bid) && !roundOut(state().rounds.findLast((r) => r.title === 'Rows').id) && onNow() === 'off', 'taking it out for good takes both out, not what came after');
+  does('restore', G, 'r02'); ok(lastRound().same[T] === 'r02' && !lastRound().brought_back && roundOut('r03') && !says('Rows') && lastRound().title === 'Back to Round 2', 'a round that stands: still going back to it');
+
+  newRounds(); for (const [n, w] of [['n1', 'One'], ['n2', 'Two']]) makeRound(n, w, w); does('undo', G, 'r01'); does('open', G); build('Without one'); does('commit', G); does('undo', G, 'r02'); does('open', G); build('Without two'); does('commit', G); does('restore', G, 'r02');
+  ok(lastEntry().brings_back === 'r02' && lastEntry().status === 'queued', 'its own version holds something they had taken out before it: the builder brings back only this'); const n0 = state().rounds.length; does('open', G); build('Two again'); does('commit', G);
+  ok(roundOut('r01') && !roundOut('r02') && state().rounds.length === n0 + 1, 'so only the one they asked for is back');
+  newRounds(); makeRound('n1', 'one', 'One'); does('undo', G, 'r01'); note(G, 'n2', 'two'); hear([E('n2', 'two')]); does('open', G); does('restore', G, 'r01');
+  ok(lastEntry().brings_back === 'r01' && !state().open_round.stale, 'while a round is open it waits'); build('Two'); does('commit', G);
+  ok(says('Two') && lastEntry().status === 'queued' && step_('build'), 'and goes on top of what was built'); does('undo', G, lastRound().id); does('open', G);
+  ok(says('One') && !says('Two') && !roundOut('r01') && lastEntry().status === 'done' && !state().open_round, 'or back at once, when that is gone again');
+  newRounds(); makeRound('n1', 'one', 'One'); does('restore', G, 'r00'); const wayBack = lastRound().id; makeRound('n2', 'two', 'Two'); does('undo', G, wayBack); does('open', G); build('One'); does('commit', G);
+  ok(!roundOut('r01') && roundOut(wayBack) && !roundOut(state().rounds.findLast((r) => r.title === 'Two').id), 'undoing "back to the start" from the middle: what it took out counts again');
+
+  // What a rule changed, and a rule about the look.
+  newRounds({ ds: true }); note(G, 'n1', 'never purple'); hear([RULE('n1', 'never purple', { route: 'record', answer: 'It waits for the look.' })], { rules: [{ entry: 0, text: 'Never purple' }] });
+  const before5 = rulesNow()[0].applied.length; lookOn(); const lookId = lastRound().id, appliedIn = () => JSON.stringify(rulesNow()[0].applied);
+  ok(before5 === 0 && appliedIn() === JSON.stringify([{ gate: G, round: lookId, places: null }]), 'a rule about the look is applied in the round that puts the look on', appliedIn());
+  makeRound('n2', 'wider', 'Wider'); ok(rulesNow()[0].applied.length === 1, 'once');
+  press('rule_off', { rule: 'rule-1' }); const pb = lastEntry();
+  ok(pb.rule === 'rule-1' && pb.source === 'undo' && pb.status === 'queued' && /first made with this rule on/.test(pb.task), 'turned off: the entry that puts it back says which rule', JSON.stringify(pb));
+  does('open', G); ok(R(`${LIVE}/briefs/${state().open_round.id}.json`).entries[0].rule === null, 'the builder is not told to follow it'); build('Purple is fine'); does('commit', G);
+  ok(!rulesNow()[0].on && rulesNow()[0].applied.length === 1 && entry(pb.id).status === 'done', 'nor does putting it back count as applying it', appliedIn());
+  note(G, 'n3', 'never purple after all'); hear([RULE('n3', 'never purple after all', { repeat_of: 'rule-1' })]); does('open', G); build('No purple'); does('commit', G); press('rule_off', { rule: 'rule-1' });
+  ok(!lastEntry().task.includes(`${entry(pb.id).round} (`) && lastEntry().task.includes(`${lastRound().id} (`), 'off a second time: what is put back is what the rule did, not the putting back', lastEntry().task);
 
   // The next four, half drawn.
   newIdeas(); W('board/gates/gate-1/gate.json', { gate_id: 'gate-1', status: 'live', stage: 'F0', revision: 1, live: { mode: 'ideas' }, items: ['f0-01-list', T].map((id) => ({ kind: 'direction', id, images: [], frames: [] })) });

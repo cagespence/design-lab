@@ -66,7 +66,7 @@ agents. Targets' own folders are changed only by `live.mjs commit`, `undo`, `res
   "more_ideas": null,                 // ideas: { "asked_at", "done_at" } once the next four are asked for
   "revision": 12,                     // +1 on every write
   "status": { "doing": "idle" | "reading" | "building" | "checking" | "options" | "drawing", "text": "Rebuilding the approval row", "round": "r04" | null, "since": iso },
-  "targets": [{ "id": "f0-02-inbox", "name": "Inbox first", "dir": "stages/sculpt/f0-02-inbox" }],
+  "targets": [{ "id": "f0-02-inbox", "name": "Inbox first", "dir": "stages/sculpt/f0-02-inbox" }],   // the board also gets "round", see §7
   "entries": [Entry], "rounds": [Round], "options": [OptionSet],
   "open_round": null | { "id": "r04", "base": "r03", "kind": "change", "entries": ["e7"], "targets": ["…"], "fixes": 0, "started_at": iso, "stale": false },
   "dont_undo": [{ "id": "d1", "text": "Undo stays next to the amount", "entry": "e4", "round": "r02" }],
@@ -105,15 +105,19 @@ agents. Targets' own folders are changed only by `live.mjs commit`, `undo`, `res
   "changed": ["Approve is one tap; undo shows for 6 seconds"],   // what changed, from the builder (each ≤15 words)
   "places": 4,                        // everywhere: how many screens it was applied to
   "why_blocked": null,
+  "undoes": "r03", "brings_back": "r03", "goes_to": "r03",   // at most one, on what an undo or restore queued: take that round out, put only that round back on top, or go back to that version
   "at": iso, "done_at": iso | null
 }
 ```
+The entry `rule_off` queues has `source: "undo"` and `rule` set to the rule it puts back. It names the rule; it doesn't ask for it.
 
 `status` flow: route `build`/`rule` → `queued` → `building` → `done`; route `options` → `queued` →
 `choose` (options are ready, the owner's turn) → `done`; route `answer`/`record` → `answered` at once.
 An entry a newer one `replaces` before it was built becomes `undone`, with the reason in `why_blocked`. If the newer one
 turns out to be misheard, what it replaced comes back. Entries carried over from an earlier gate have ids like `gate-1:e3`,
-and notes nobody had read there are copied to the next gate as `chat-N`.
+and notes nobody had read there are copied to the next gate as `chat-N`. At `gate-final`, what was built, taken out or brought
+back in the live rounds comes along only if it landed after the full prototype took its copy: `made` in the newest
+`stages/runs/build-harden.*.json`, or the start of the one check when there is none.
 
 ### Round
 
@@ -125,6 +129,10 @@ and notes nobody had read there are copied to the next gate as `chat-N`.
   "screens": { "f0-02-inbox": ["s01-start"] },     // state ids that changed
   "before": "r03",                    // the round it was built on
   "turned_down": ["Swipe to approve"],
+  "undid": "r03",                     // kind undo: the round it took out, made at once or by the builder
+  "restored": "r03",                  // kind restore: the round it went back to, or brought back
+  "brought_back": "r03",              // only when that round had been taken out: it came back, and what was made since stayed
+  "same": { "f0-02-inbox": "r01" },   // targets that are an exact copy of an older round's version. Not there when the builder put it together
   "undone": false, "by": "lab" | "antigravity" }
 ```
 Ids can skip (a round that was given up); `n` never does, and it is what the owner sees.
@@ -155,7 +163,7 @@ the other"), the builder merges it: an entry is queued and the set is `merging`.
 | `type` | Fields | Who carries it out |
 |---|---|---|
 | `undo` | `round` | The server at once if it is the newest round not undone and no round is open; else it queues an entry for the builder ("Take out what that round changed") |
-| `restore` | `round` | The server, unless a round is open (then queued the same way) |
+| `restore` | `round` | A round that stands: go back to that version, which takes out what was made since. The server, unless a round is open (then queued as `goes_to`). A round that is `undone`: only that round comes back, with its rules. The server at once when nothing that stands was made without it; else queued as `brings_back` for the builder, who gets how it was before and after that round. Undone rounds its own version was built on come back with it, if they still stood when it went |
 | `choose` | `option`, `choice` (`now`/key), `words?` | The server when the rule above allows; else queued for the builder |
 | `rule_off` | `rule` | The server turns the rule off and queues an entry to put its changes back. Works for rules older than the gate too |
 | `not_that` | `entry`, `words?` | "That's not what I meant": the note goes back to the listener with what was heard wrongly; the entry's round is taken out if it is done |
@@ -172,6 +180,9 @@ the other"), the builder merges it: an entry is queued and the set is `merging`.
   "check": null | { "never_selector": ".legend" } | { "never_text": "\\blegend\\b" } | { "max_words_per_screen": 60 },
   "on": true, "at": iso, "off_at": null, "repeats": 0, "applied": [{ "gate": "gate-1", "round": "r02", "places": 7 }] }] }
 ```
+A rule about the look, said before the design system is on (route `record`), gets its `applied` from the look round, with
+`places: null`.
+
 A rule is in force from the first time the owner says it. Every builder, riffer and drawing agent reads
 the rules that are on. A rule with a `check` is also enforced by `craft-dom.mjs` (check id `owner_rule`)
 on every screen, always acted on. Rules without one are looked at by the builder and by fresh eyes.
@@ -226,7 +237,7 @@ and the orchestrator both write.
 Every note in the brief must appear in at least one entry. `entry` is an index into `entries`. A `rule` entry
 must have a matching `rules` item unless `repeat_of` names a rule.
 
-**`briefs/r04.json`** `{ round, kind, gate, mode, phase, base, targets: [{ id, name, work_dir }], entries: [{ id, said, heard, task, target, screens, reach, rule, repeat_of }], rules, dont_undo, turned_down, leftovers: [craft findings left from last round], option: { dir, name, words }?, ds_dir? }`
+**`briefs/r04.json`** `{ round, kind, gate, mode, phase, base, targets: [{ id, name, work_dir }], entries: [{ id, said, heard, task, target, screens, reach, rule, repeat_of, snapshots?: { "<targetId>": { before, after } } (to take a round out, or bring it back) }], rules, dont_undo, turned_down, leftovers: [craft findings left from last round], option: { dir, name, words }?, ds_dir? }`
 
 **`work/<targetId>/round.json`** (builder, one per target it changed) `{ "round": "r04", "title": "One-tap approve", "changed_screens": ["s01-start"], "entries": [{ "id": "e7", "done": true, "changed": ["…"], "places": 4, "why_missed": "…"?, "why_not": "…"? }], "choices": [{ "question": "…", "state": "s01-start", "between": ["…", "…"] }]? }`
 
@@ -240,7 +251,7 @@ Prompts: `live-listen.md`, `live-build.md`, `live-riff.md`, `live-fresh.md`, `id
 ## 7. The board
 
 The server (`tools/board.mjs`):
-- `GET /api/gates/<g>/live` → `publicLive`: `live.json` without `heard`, `reading`, `counters`, plus `rules` (all of them, on and off), `listening` (`true` when `listening.json` is under 60 s old), and for every round `snapshots: { "<targetId>": { "prototype": "stages/live/…/app/index.html" | null, "images": { "<stateId>": "stages/live/…/captures/x.png" } } }`, for every option `prototype`. `404` when the gate has no live state.
+- `GET /api/gates/<g>/live` → `publicLive`: `live.json` without `heard`, `reading`, `counters`, plus `rules` (all of them, on and off), `listening` (`true` when `listening.json` is under 60 s old), and for every round `snapshots: { "<targetId>": { "prototype": "stages/live/…/app/index.html" | null, "images": { "<stateId>": "stages/live/…/captures/x.png" } } }`, for every option `prototype`, and for every target `round`: the id of the round its current version was really made in (undoing and going back only show an older one again). `404` when the gate has no live state.
 - `POST /api/gates/<g>/live/action` with `{ type, …fields }` → the action, `400` with a reason when it can't be done, `409` when `<g>` isn't the live gate.
 - SSE event `live` on the gate's stream (`/feedback/events`), the same body as the GET, whenever `live.json`, `rules.json` or the listening state changes.
 - Served files stay `stages/` and `board/`. `work/`, `briefs/` and `heard/` are refused (404).

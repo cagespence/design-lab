@@ -34,7 +34,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { AGENT_PREFIX, CONFIG, LAB, roleFor } from './lib.mjs';
 import {
   LiveError, NAME, alive, act, activeRules, actIn, addEntry, addRound, addRule, badCheck, checkedRule, contentOf, dropOrphans, entryOf, feedbackNow, feedbackPath,
-  hasDesign, heldEntries, holdsOf, listeningPath, liveDir, newLive, nextId, nowIso, orphans, plain, publicLive, readLive, readRules, recover, refreshGate, roundDir, roundOf, replaceWith, rulesBack, rulesGone, sameDesign,
+  hasDesign, heldEntries, holdsOf, holdsWith, holdsWithout, lastBefore, listeningPath, liveDir, newLive, nextId, nowIso, orphans, plain, publicLive, putsBack, readLive, readRules, recover, refreshGate, roundDir, roundOf, replaceWith, rulesBack, rulesGone, sameDesign,
   screensOf, setOf, snapshotOf, statOf, targetOf, turnedDown, uniq, unreadNotes, update, updateRules, versionRound, withLock, workDir, writeJson, writeRecord,
 } from './live-core.mjs';
 
@@ -321,6 +321,12 @@ function alsoIn(live, e, targets) {
   const names = targets.map((t) => t.name).join(', ');
   addEntry(live, { notes: e.notes, said: e.said, heard: `The same in ${targets.length > 1 ? 'the new ones' : `“${names}”`}: ${e.heard}`, intent: e.intent, reach: e.reach, route: e.route, rule: e.rule, source: e.source, task: `This is done in the other designs already. ${names} came later: see whether it is so there too, and do it if not. ${e.task}` });
 }
+// When the full prototypes were started from the live ones: the run files of the build say so. 0 when there are none.
+function tookCopy(targets) {
+  const dir = L('stages/runs'), files = existsSync(dir) ? readdirSync(dir).filter((n) => /^build-harden\..*json$/.test(n)).map((n) => ({ text: readFileSync(join(dir, n), 'utf8'), at: ms(tryJson(join(dir, n))?.made) || statSync(join(dir, n)).mtimeMs })) : [];
+  const newest = targets.map((t) => Math.max(0, ...files.filter((f) => f.text.includes(t.id)).map((f) => f.at))).filter(Boolean);
+  return newest.length ? Math.min(...newest) : 0;
+}
 // What the owner said at the gate before counts here too. They shouldn't have to say it again.
 function carryOver(live, gate, fresh, said) {
   const from = EARLIER[gate], old = from && readLive(LAB, from);
@@ -331,8 +337,8 @@ function carryOver(live, gate, fresh, said) {
   for (const d of old.dont_undo) { const e = entryOf(old, d.entry); if (mine(e?.target)) live.dont_undo.push({ id: nextId(live, 'dont', 'd'), text: d.text, entry: d.entry ? name(d.entry) : null, round: null }); }
   if (from === 'gate-live') { live.phase = old.skip_look ? 'look' : old.phase; live.flow_approved_at = old.flow_approved_at; }
   // Built on the prototype after the full one was started from it: that may have missed it.
-  const since = ms(old.began?.['one-check'] ?? old.started?.['one-check']), late = (e) => e.status === 'done' && e.round && since && ms(e.done_at) > since;
-  const left = old.entries.filter((e) => (['queued', 'building'].includes(e.status) || (late(e) && !e.undoes)) && mine(e.target) && !e.dropped && !e.goes_to && !setOf(old, e.option)?.look)
+  const since = tookCopy(fresh) || ms(old.began?.['one-check'] ?? old.started?.['one-check']), late = (e) => e.status === 'done' && e.round && since && ms(e.done_at) > since;
+  const left = old.entries.filter((e) => (['queued', 'building'].includes(e.status) || (late(e) && !e.undoes && !e.brings_back)) && mine(e.target) && !e.dropped && !e.goes_to && !setOf(old, e.option)?.look)
     .sort((a, b) => late(a) - late(b)); // still waiting before built already
   for (const e of left) {
     const set = setOf(old, e.option), opt = set?.options.find((o) => o.key === set.choice), doubt = e.route === 'options' && !opt; // versions nobody has chosen from yet are made again, from what is here now
@@ -461,7 +467,7 @@ function heard(gate, file) {
     const P = (t) => plain(LAB, live, t), done = [], batchNotes = new Set(brief.notes.map((n) => n.id)), edited = new Set(brief.notes.filter((n) => n.edited).map((n) => n.id));
     const there = new Set(feedbackNow(LAB, gate, live).notes.map((n) => n.id)), noteOf = Object.fromEntries(brief.notes.map((n) => [n.id, n]));
     // An edited note is a new reading of it: what was still waiting to be built from the old words goes.
-    const old = live.entries.filter((e) => e.status === 'queued' && e.source === 'owner' && !e.undoes && !e.goes_to && !e.merge && e.notes.length && e.notes.every((n) => edited.has(n)));
+    const old = live.entries.filter((e) => e.status === 'queued' && e.source === 'owner' && !e.undoes && !e.goes_to && !e.brings_back && !e.merge && e.notes.length && e.notes.every((n) => edited.has(n)));
     live.entries = live.entries.filter((e) => !old.includes(e));
     if (old.length) rulesBack(LAB, live, old);
     doc.entries.forEach((e, i) => {
@@ -477,7 +483,7 @@ function heard(gate, file) {
       });
       done[i] = x;
       if (past) past.repeats = (past.repeats ?? 0) + 1;
-      const ruleId = /^rule-/.test(repeat ?? '') ? repeat : past?.rule ?? null;
+      const ruleId = /^rule-/.test(repeat ?? '') ? repeat : past && !putsBack(past) ? past.rule : null;
       if (ruleId) { x.rule = ruleId; updateRules(LAB, (d) => { const r = d.rules.find((y) => y.id === ruleId); if (r) { r.repeats = (r.repeats ?? 0) + 1; r.on = true; r.off_at = null; } }); }
       for (const r of [].concat(e.replaces ?? [])) { replaceWith(LAB, live, r, x); log.push(`${x.id} takes the place of ${r}`); }
       if (e.intent === 'fact') facts.push(x.heard);
@@ -525,6 +531,8 @@ function heard(gate, file) {
 const leftFor = (live, targets) => (live.leftovers ?? []).filter((f) => targets.includes(f.target));
 const lab_ = (text) => String(text ?? '').replace(/(^|[\s(:])stages\//g, `$1${LAB}/stages/`); // agents get whole paths
 
+// A round's designs before and after it, in full.
+const beside = (live, r) => Object.fromEntries(r.targets.map((t) => [t, { before: L(snapshotOf(live, lastBefore(live, r, t), t)), after: L(snapshotOf(live, r, t)) }]));
 function writeRoundBrief(live, extra = {}) {
   const o = live.open_round, gate = live.gate, set = o.option ? setOf(live, o.option) : null, chosen = set?.options.find((x) => x.key === set.choice), rules = activeRules(LAB);
   const notes = Object.fromEntries(feedbackNow(LAB, gate, live).notes.map((n) => [n.id, n]));
@@ -533,7 +541,8 @@ function writeRoundBrief(live, extra = {}) {
     round: o.id, kind: o.kind, gate, mode: live.mode, phase: live.phase, base: o.base,
     targets: o.targets.map((t) => ({ id: t, name: targetOf(live, t).name, work_dir: L(workDir(gate, t)) })),
     entries: o.entries.map((id) => entryOf(live, id)).filter((e) => !e.dropped).map((e) => ({
-      id: e.id, said: e.said, heard: e.heard, task: lab_(e.task) || (e.for_look ? 'They said this about the look before the design system was on. This round answers it.' : ''), target: e.target, screens: e.screens, reach: e.reach, rule: e.rule, repeat_of: e.repeat_of,
+      id: e.id, said: e.said, heard: e.heard, task: lab_(e.task) || (e.for_look ? 'They said this about the look before the design system was on. This round answers it.' : ''), target: e.target, screens: e.screens, reach: e.reach, rule: putsBack(e) ? null : e.rule, repeat_of: e.repeat_of,
+      ...(e.undoes || e.brings_back ? { snapshots: beside(live, roundOf(live, e.undoes ?? e.brings_back)) } : {}),
       ...(e.repeat_of ? {
         said_twice: `The owner had to say this twice. That is the lab's mistake, not theirs. The first time: “${first(e.repeat_of)?.said || first(e.repeat_of)?.text || first(e.repeat_of)?.heard || ''}”. Fix every place it applies to, not only the one they point at now, and give why_missed in round.json: one honest line for the owner. The round isn't taken without it.`,
       } : {}),
@@ -555,15 +564,15 @@ function writeRoundBrief(live, extra = {}) {
 function catchUp(gate) {
   const live = readLive(LAB, gate), said = [];
   if (live.open_round) return said;
-  for (const e of live.entries.filter((x) => x.status === 'queued' && (x.goes_to || x.undoes))) {
+  for (const e of live.entries.filter((x) => x.status === 'queued' && (x.goes_to || x.undoes || x.brings_back))) {
     try {
       update(LAB, gate, (doc, put) => {
         const x = entryOf(doc, e.id);
         if (doc.open_round || x.status !== 'queued') return;
-        const { goes_to, undoes } = x;
-        Object.assign(x, { goes_to: null, undoes: null });
+        const { goes_to, undoes } = x, back = goes_to ?? x.brings_back;
+        Object.assign(x, { goes_to: null, undoes: null, brings_back: null });
         let a;
-        try { a = actIn(LAB, doc, put, goes_to ? { type: 'restore', round: goes_to, target: x.target } : { type: 'undo', round: undoes }); } catch (err) {
+        try { a = actIn(LAB, doc, put, back ? { type: 'restore', round: back, target: x.target } : { type: 'undo', round: undoes }); } catch (err) {
           if (!(err instanceof LiveError)) throw err;
           return void Object.assign(x, { status: 'done', done_at: nowIso(), changed: ['It was like that already'] });
         }
@@ -736,13 +745,13 @@ async function commit(gate) {
     if (!o || o.started_at !== o0.started_at) fail('The round was closed meanwhile.');
     if (o.stale) { stale = true; return; }
     const P = (t) => plain(LAB, live, String(t ?? '').trim()), there = Object.entries(rep).filter(([, r]) => r), entries = o.entries.map((id) => entryOf(live, id)), set = o.option ? setOf(live, o.option) : null;
-    const undone = new Set(); let goes = null;
+    const undone = new Set(), brought = new Set(); let goes = null;
     for (const e of entries) {
       const items = there.flatMap(([t, r]) => (Array.isArray(r.entries) ? r.entries : []).filter((x) => x?.id === e.id).map((x) => ({ t, ...x }))), done = items.filter((x) => x.done === true);
       delete e.was;
       if (e.dropped) { // "that's not what I meant" came while it was being built
         e.status = 'undone';
-        if (done.length) addEntry(live, { source: 'undo', intent: 'undo', target: e.target, screens: e.screens, heard: `Take out: ${short(e.heard, 100)}`, task: `The lab misread a note, or its rule was turned off, while round ${o.id} was being built. Take out only this part of that round: ${done.flatMap((x) => [].concat(x.changed ?? [])).join('; ') || e.task}. How it was before: ${o.targets.map((t) => snapshotOf(live, versionRound(live, t), t)).join(', ')}` });
+        if (done.length) addEntry(live, { source: 'undo', intent: 'undo', ...(e.rule_off ? { rule: e.rule } : {}), target: e.target, screens: e.screens, heard: `Take out: ${short(e.heard, 100)}`, task: `The lab misread a note, or its rule was turned off, while round ${o.id} was being built. Take out only this part of that round: ${done.flatMap((x) => [].concat(x.changed ?? [])).join('; ') || e.task}. How it was before: ${o.targets.map((t) => snapshotOf(live, versionRound(live, t), t)).join(', ')}` });
         continue;
       }
       if (!done.length) { Object.assign(e, { status: 'blocked', round: null, why_blocked: P(items.find((x) => x.why_not)?.why_not), done_at: nowIso() }); continue; }
@@ -750,6 +759,7 @@ async function commit(gate) {
       Object.assign(e, { status: 'done', round: o.id, changed: uniq(done.flatMap((x) => [].concat(x.changed ?? [])).map(P).filter(Boolean)).slice(0, 5), places: places.length ? places.reduce((a, b) => a + b, 0) : null, done_at: nowIso(), ...(missed ? { why_missed: P(missed) } : {}) });
       if (e.for_look) e.answer = null;
       if (e.undoes) undone.add(e.undoes);
+      if (e.brings_back) brought.add(e.brings_back);
       if (e.goes_to) goes = e.goes_to;
       const joined = live.targets.filter((t) => !o.targets.includes(t.id));
       if (!e.target && e.reach === 'everywhere' && joined.length) alsoIn(live, e, joined);
@@ -762,19 +772,19 @@ async function commit(gate) {
     else if (set) Object.assign(set, { status: 'dropped', done_at: nowIso() });
     if (!targets.length) { for (const e of did) e.round = null; said = did.length ? 'It was like that already, so there is no new version. The notes are answered.' : 'Nothing was built, so there is no new version. The owner sees why under their notes.'; return; }
     const titles = there.filter(([t]) => targets.includes(t)).map(([, r]) => String(r.title ?? '').trim()).filter(Boolean);
-    const onlyUndo = did.length && did.every((e) => e.undoes) ? did : null, onlyBack = did.length === 1 && goes;
+    const onlyUndo = did.length && did.every((e) => e.undoes) ? did : null, onlyBack = did.length === 1 && goes, onlyBrought = did.length && did.every((e) => e.brings_back) ? did[0].brings_back : null;
     const lose = set ? set.options.filter((x) => x.key !== set.choice).map((x) => x.name) : [];
     round = addRound(live, put, {
-      closes: o.id, kind: onlyBack ? 'restore' : onlyUndo ? 'undo' : o.kind, title: P(titles[0] ?? 'The changes you asked for'), entries: did.map((e) => e.id), changed: uniq(did.flatMap((e) => e.changed)).slice(0, 8),
-      screens: Object.fromEntries(targets.map((t) => [t, changedIn(rep[t]).map(plainId)])), turned_down: [...lose, ...(set?.turned_down ?? []), ...[...undone].flatMap((id) => roundOf(live, id)?.changed ?? [])], ...(onlyUndo ? { undid: did[0].undoes } : {}),
+      closes: o.id, kind: onlyBack || onlyBrought ? 'restore' : onlyUndo ? 'undo' : o.kind, title: P(titles[0] ?? 'The changes you asked for'), entries: did.map((e) => e.id), changed: uniq(did.flatMap((e) => e.changed)).slice(0, 8),
+      screens: Object.fromEntries(targets.map((t) => [t, changedIn(rep[t]).map(plainId)])), turned_down: [...lose, ...(set?.turned_down ?? []), ...[...undone].flatMap((id) => roundOf(live, id)?.changed ?? [])], ...(onlyUndo ? { undid: did[0].undoes } : {}), ...(onlyBack ? { restored: goes } : {}), ...(onlyBrought ? { restored: onlyBrought, brought_back: onlyBrought } : {}),
       from: Object.fromEntries(targets.map((t) => [t, workDir(gate, t)])),
-      holds: Object.fromEntries(targets.map((t) => [t, (goes ? holdsOf(versionRound(live, t, goes), t) : holdsOf(versionRound(live, t), t)).filter((id) => !undone.has(id))])),
+      holds: Object.fromEntries(targets.map((t) => [t, [...brought].reduce((h, id) => holdsWith(live, h, roundOf(live, id), t), [...undone].reduce((h, id) => holdsWithout(live, h, roundOf(live, id), t), holdsOf(versionRound(live, t, goes), t)))])),
     });
     if (!round.changed.length) round.changed = [round.title];
     // What it had to choose between and wasn't told: the owner sees both, unless they're tired of being asked.
     const choice = there.flatMap(([t, r]) => (Array.isArray(r.choices) ? r.choices : []).map((c) => ({ t, ...c }))).find((c) => c.question && Array.isArray(c.between) && c.between.length > 1);
     if (choice && !live.stop_asking.length) addEntry(live, { source: 'lab', intent: 'doubt', sure: false, route: 'options', target: choice.t, screens: choice.state ? [choice.state] : [], heard: P(choice.question), question: P(choice.question), task: `Now: ${choice.between[0]}. Build the other answer: ${choice.between.slice(1).join(', or ')}`, angles: choice.between.slice(1, 3) });
-    const ruled = did.filter((e) => e.rule);
+    const ruled = did.filter((e) => e.rule && !putsBack(e));
     if (ruled.length) updateRules(LAB, (d) => { for (const e of ruled) { const r = d.rules.find((x) => x.id === e.rule); if (r) (r.applied ??= []).push({ gate, round: o.id, places: e.places }); } });
   });
   if (stale) staleExit();
