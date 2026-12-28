@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { frameKey } from '../model/agentNotes.js';
-import { canCompare, flipVersion, newest, readySets, roundOf, roundTitle, setOf } from '../model/live.js';
+import { canCompare, flipVersion, isNow, waiting, newest, readySets, roundOf, roundTitle, setOf } from '../model/live.js';
 import { fileUrl } from '../data/api.js';
 import { IconButton } from './IconButton.jsx';
 import { useLoop } from './Loop.jsx';
@@ -14,7 +14,7 @@ function Bar({ title, nth, sub, choices, now, onPick, children, onClose, close, 
     <div className="fb-w"><div className="flipbar" data-kind={kind} data-now={now} data-testid="flipbar">
       <div className="fb-q"><b>{title}</b>{nth && <small data-testid="flip-nth">{nth}</small>}{sub && <span data-testid="flip-sub">{sub}</span>}</div>
       <div className="seg" role="radiogroup" aria-label={title} title="[ and ] flip">
-        {choices.map(([k, name]) => <button key={k} role="radio" aria-checked={k === now} data-key={k} data-testid="flip-to" onClick={() => onPick(k)}>{name}</button>)}
+        {choices.map(([k, name]) => <button key={k} role="radio" aria-checked={k === now} data-key={k} data-testid="flip-to" title={name} onClick={() => onPick(k)}><span>{name}</span></button>)}
       </div>
       {children}
       <IconButton icon="close" label={close} onClick={onClose} data-testid="flip-close" />
@@ -53,8 +53,8 @@ function Rounds() {
   const last = newest(loop)?.id === r.id;
   return (
     <Bar kind="round" title={roundTitle(r)} sub={(r.changed ?? []).find((x) => x !== roundTitle(r))} now={view.flip.side} choices={[['before', 'Before'], ['after', 'After']]} onPick={(side) => flipTo({ side })} onClose={unflip} close="Done">
-      {!ro && !r.undone && (last ? <Button className="quiet" disabled={!!sending} onClick={() => undo(r.id)} data-testid="flip-undo">Undo</Button>
-        : <Button className="quiet" disabled={!!sending} onClick={() => restore(r.id)} data-testid="flip-restore">Go back to this</Button>)}
+      {!ro && !r.undone && !waiting(loop, r) && (last ? <Button className="quiet" disabled={!!sending} onClick={() => undo(r.id)} data-testid="flip-undo">Undo</Button>
+        : !isNow(loop, r) && <Button className="quiet" disabled={!!sending} onClick={() => restore(r.id)} data-testid="flip-restore">Go back to this</Button>)}
     </Bar>
   );
 }

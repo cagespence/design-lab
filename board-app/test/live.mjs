@@ -419,6 +419,92 @@ try {
     await waitFor(async () => (await inside().locator('#go-0').textContent()) === 'After the gap', 'the newest version', 8000);
   });
 
+  const seenRound = (title) => page.locator('[data-testid="round"]', { has: page.getByText(title, { exact: true }) });
+  const now = (words) => waitFor(async () => (await inside().locator('#go-0').textContent()) === words, `shows ${words}`);
+  const quietly = async () => { if (await T('toast').count()) await page.getByLabel('Dismiss').click(); };
+
+  await check('a note just written comes into view with its answer under it, and so does an edited one that waits', async () => {
+    if (!await T('notes-panel').count()) await T('card-count').click();
+    await T('tab-notes').click(); await quietly();
+    await say('Say who is waiting longest');
+    const id = await noteId('Say who is waiting longest'), n = page.locator(`.note[data-note="${id}"]`), list = page.locator('.pscroll');
+    const whole = async () => { const a = await n.boundingBox(), b = await list.boundingBox(); return a.y >= b.y - 1 && a.y + a.height <= b.y + b.height + 1; };
+    await waitFor(whole, 'the note is in view');
+    entry({ notes: [id], said: 'Say who is waiting longest', heard: 'The oldest request should be plain at a glance, before anything else in the list is read.', status: 'answered', answer: 'They are in order already, oldest first. The age of each now needs a place of its own.' });
+    await waitFor(async () => /Answered/.test(await n.textContent()) && await whole(), 'and its answer');
+    await n.locator('textarea').fill('Say who is waiting longest, in days'); await page.keyboard.press('Enter');
+    await waitFor(async () => /Up next/.test(await n.textContent()), 'changed since: it waits to be read');
+  });
+
+  await check('a round waits for words being typed into the notes, not only on the design', async () => {
+    await T('foot-note').click(); await page.keyboard.type('The amounts are');
+    await land({ v: { approve: 'While typing' }, title: 'Landed quietly', changed: ['Something else'] });
+    await sleep(900);
+    assert((await inside().locator('#go-0').textContent()) === 'After the gap' && await T('toast').count() === 0, 'nothing moved and nothing was said');
+    await page.keyboard.type(' too small'); await page.keyboard.press('Enter');
+    await now('While typing'); await waitFor(async () => /Landed quietly/.test(await toast().textContent()), 'then it is said');
+    await noteId('The amounts are too small');
+  });
+
+  await check('a round comes back only while nothing has landed on it, and nothing offers the version there already is', async () => {
+    await T('tab-rounds').click();
+    await seenRound('Landed quietly').getByTestId('round-undo').click(); await now('After the gap');
+    assert(await seenRound('Landed quietly').getByTestId('round-restore').textContent() === 'Bring it back', 'brought back');
+    await seenRound('Landed quietly').getByTestId('round-restore').click(); await now('While typing');
+    await waitFor(async () => await seenRound('Landed quietly').getByTestId('round-restore').count() === 0, 'it is what shows now');
+    await page.locator('[data-testid="round"]').first().getByTestId('round-undo').click(); await now('After the gap');
+    await land({ v: { approve: 'On top' }, title: 'Built since', changed: ['Another thing'] }); await now('On top');
+    await waitFor(async () => await seenRound('Landed quietly').getByTestId('round-restore').textContent() === 'Go back to this', 'going there takes out what was built since');
+  });
+
+  await check('an undo that has to wait says so on its round and its note, and says when it could not be done', async () => {
+    const id = await noteId('The amounts are too small');
+    const e = entry({ notes: [id], said: 'The amounts are too small', heard: 'Bigger amounts.' });
+    await land({ v: { approve: 'Bigger' }, title: 'Bigger amounts', changed: ['Amounts are bigger'], entries: [e] }); await now('Bigger');
+    lead((l) => { l.open_round = { id: 'r90', kind: 'change', entries: [], targets: [D] }; });
+    await seenRound('Bigger amounts').getByTestId('round-undo').click();
+    await waitFor(async () => await seenRound('Bigger amounts').getByTestId('round-wait').textContent() === 'Comes out next', 'on the round');
+    await T('tab-notes').click();
+    await waitFor(async () => await loopOf(id).getByTestId('entry-out').textContent() === 'Comes out next', 'on the note');
+    lead((l) => { l.open_round = null; const u = l.entries.find((x) => x.undoes && x.status === 'queued'); Object.assign(u, { status: 'blocked', why_blocked: 'Later rounds are built on it.' }); });
+    await waitFor(async () => /Take out Round \d+: Bigger amounts.*Couldn't do this.*Later rounds are built on it/.test(await T('lab-raised').textContent()), 'never silently');
+  });
+
+  await check('a rule says only what is still true: not a round taken out, not "the next round" once one has landed', async () => {
+    const rule = core.updateRules(L, (d) => core.addRule(d, { text: 'Amounts always end in two digits', said: 'two digits please' }).id);
+    lead((l) => { l.phase = l.phase; });
+    await T('tab-rules').click(); const r = page.locator(`[data-rule="${rule}"]`), says = (re, what) => waitFor(async () => re.test(await r.getByTestId('rule-applied').textContent()), what);
+    await says(/^Holds from the next round on$/, 'nothing has landed since');
+    const id = await land({ v: { approve: 'Two digits' }, title: 'Two digits', changed: ['Two digits'] });
+    core.updateRules(L, (d) => { d.rules.find((x) => x.id === rule).applied.push({ gate: G, round: id, places: 2 }); });
+    await says(/^Applied: 2 places in Round \d+, Two digits$/, 'where it was applied');
+    core.act(L, G, { type: 'undo', round: id }); await now('Bigger');
+    await waitFor(async () => !/Two digits$/.test(await r.getByTestId('rule-applied').textContent()), 'not where it no longer is');
+    await quietly();
+    await r.getByTestId('rule-off').click(); await sleep(7600);
+    await toast().getByText('Undo').click(); await sleep(300);
+    assert(core.readRules(L).rules.find((x) => x.id === rule).on && await r.getByTestId('rule-off').count() === 1, 'Undo works for as long as it shows');
+    await T('tab-notes').click();
+  });
+
+  await check('a press lands even when the board redraws in the middle of it', async () => {
+    const x = T('notes-panel').getByLabel('Hide the notes'), b = await x.boundingBox();
+    await page.mouse.move(b.x + b.width / 2 + 3, b.y + b.height / 2 + 3); await page.mouse.down();
+    lead((l) => { l.status = { ...l.status, since: core.nowIso() }; l.targets[0].name += ' '; }); await sleep(500);
+    await page.mouse.up();
+    await waitFor(async () => await T('notes-panel').count() === 0, 'the notes closed');
+    lead((l) => { l.targets[0].name = l.targets[0].name.trim(); });
+  });
+
+  await check('on a phone, what is said shows over the open notes', async () => {
+    const ph = await open(base, { w: 390, h: 844, touch: true });
+    await ph.getByTestId('card-count').tap(); await ph.getByTestId('note-loop').first().waitFor(); await sleep(500);
+    await land({ v: { approve: 'On a phone' }, title: 'Seen on a phone', changed: ['One thing'] });
+    await ph.getByTestId('toast').waitFor(); await shot(ph, 'toast-over-notes-390');
+    await ph.getByTestId('toast').getByText('See what changed').tap();
+    await ph.getByTestId('flipbar').waitFor(); await ph.close();
+  });
+
   await check('once the gate has passed, the same record is there without its buttons', async () => {
     const p = join(L, `board/gates/${G}/gate.json`), g = JSON.parse(readFileSync(p, 'utf8'));
     writeFileSync(p, JSON.stringify({ ...g, status: 'closed' }));

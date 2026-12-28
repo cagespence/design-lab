@@ -133,3 +133,15 @@ export function NewNoteField({ about, extra, store, placeholder, label, newId, o
     </div>
   );
 }
+
+// True while the owner is typing into a field on the board, whichever it is.
+export function useWriting() {
+  const [field, set] = useState(null);
+  useEffect(() => {
+    const on = (e) => { const t = e.target; set(t.matches?.('textarea, input:not([type="range"])') && t.value.trim() ? t : null); };
+    const off = () => set(null);
+    addEventListener('input', on); addEventListener('focusout', off);
+    return () => { removeEventListener('input', on); removeEventListener('focusout', off); };
+  }, []);
+  return !!field && document.activeElement === field; // a field that went away with its words doesn't say so
+}

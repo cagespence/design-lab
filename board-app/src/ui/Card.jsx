@@ -220,10 +220,10 @@ function FrameStage({ g, d, frame, view, set, caption, mk, varCtrl }) {
   const htmlRef = useRef(null);
   const { w: W, h: H } = useSize(ref);
   const isHtml = !!frame?.html;
-  const loop = useLoop()?.loop;
+  const { loop, writing } = useLoop() ?? {};
   // On a live gate only a round on this concept reloads it, not every refresh of the gate.
   // It waits for a note being written, or a sentence being said.
-  const calm = useQuiet(useVoiceControl()) && !view.comp;
+  const calm = useQuiet(useVoiceControl()) && !writing;
   const kept = useRef(null), at = `${d?.id}:${frame?.id}`;
   if (loop && (calm || kept.current?.at !== at)) kept.current = { at, rev: `v${versionOf(loop, d?.id)}` };
   const rev = loop ? kept.current.rev : g?.revision ?? 1;
@@ -452,7 +452,7 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   const rev = g?.revision ?? 1;
   // Which copy of the prototype to show: as it is now, or the one a flip asks for. Every copy at the same
   // place shares it, so one takes over from another with the screen, the scroll and the data kept.
-  const loop = useLoop()?.loop ?? null;
+  const { loop = null, writing } = useLoop() ?? {};
   const base = loop ? '' : rev;
   const place = `${k}|${start?.hash ?? ''}|${run}|${base}`;
   const copy = (flip) => {
@@ -465,7 +465,7 @@ function LiveStage({ g, d, gr, view, set, mk, varCtrl }) {
   const on = useRef(want); // the copy on show
   const [, redraw] = useState(0);
   if (on.current.place !== place || on.current.page === want.page) on.current = want;
-  const calm = useQuiet(useVoiceControl()) && !view.comp;
+  const calm = useQuiet(useVoiceControl()) && !writing;
   // A round that lands waits for a note being written, a sentence being said or a choice being made; a flip doesn't.
   const held = on.current.page !== want.page && on.current.flip === want.flip && (!calm || view.flip?.kind === 'option');
   const { page, src } = on.current;

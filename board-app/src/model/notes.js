@@ -2,6 +2,7 @@
 // what's left, what a note says it's on, and where a note opens on the board.
 import { isBox, KINDS } from './marks.js';
 import { dirById, frameById, gridItems, groupOf, keyOf } from './gate.js';
+import { frameKey, screenKey } from './agentNotes.js';
 
 export const hasWords = (n) => !!(n?.text ?? '').trim();
 export const isAnswer = (n) => !!n.about?.question;
@@ -41,6 +42,9 @@ export function sortNotes(g, notes) {
   return notes.slice().sort((a, b) => rank(a) - rank(b) || (a.number ?? 1e6) - (b.number ?? 1e6) || String(a.written_at).localeCompare(String(b.written_at)));
 }
 
+// Where a note on the prototype was made. The lab names a screen by its picture, the board by its address.
+const startOf = (d, state) => d.starts.find((x) => x.hash === state) ?? d.starts.find((x) => screenKey(x.hash) === frameKey(d, { id: state })) ?? null;
+
 // What a note is on, said only when it's narrower than the group it's listed under (D7, D27).
 // `across`: listed under one scenario in every direction, so a direction is narrower and is named.
 export function onLabel(g, n, { across = false } = {}) {
@@ -64,8 +68,8 @@ export function onLabel(g, n, { across = false } = {}) {
     l = f ? (g.kind === 'sketches' ? (d && d.frames.length > 1 ? (f.label ?? f.caption ?? '') : '') : `${f.caption} · ${g.scenarioName(f.scenario ?? a.scenario)}`) : '';
   }
   if (!l && a.state && d) {
-    const s = d.starts.find((x) => x.hash === a.state);
-    l = `${a.element ? `${a.element.label} · ` : ''}Live from ${s?.caption ?? a.state}`;
+    const s = startOf(d, a.state);
+    l = [a.element?.label, s && `Live from ${s.caption}`].filter(Boolean).join(' · ');
   }
   if (!l && a.scenario) l = `${g.scenarioName(a.scenario)}${a.direction ? '' : ' · every direction'}`;
   if (across && d) return l ? `${d.name} · ${l}` : d.name;
@@ -117,9 +121,9 @@ export function noteCard(g, n) {
   }
   if (a.option) slotReplay.flip = { kind: 'option', ...a.option }; // cleared by the board once that comparison is over
   if (a.state) {
-    const s = d.starts.find((x) => x.hash === a.state);
+    const s = startOf(d, a.state);
     const scn = a.scenario ?? s?.scenario;
-    if (scn && groupOf(g, d.id, scn)) return { card: { t: 'item', dir: d.id, scn }, mode: 'proto', start: a.state, screen: a.screen ?? null, ...slotReplay };
+    if (scn && groupOf(g, d.id, scn)) return { card: { t: 'item', dir: d.id, scn }, mode: 'proto', start: s?.hash ?? a.state, screen: a.screen ?? null, ...slotReplay };
   }
   const scn = a.scenario && groupOf(g, d.id, a.scenario) ? a.scenario : (g.hero.find((h) => groupOf(g, d.id, h)) ?? d.groups[0]?.scn);
   return scn ? { card: { t: 'item', dir: d.id, scn }, ...slotReplay } : null;

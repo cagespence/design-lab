@@ -5,6 +5,7 @@ import { flipHolds, flipStep, modeOf, newest, pickOf, presence, putAway, readySe
 import { effMode } from '../model/view.js';
 import { dirById } from '../model/gate.js';
 import { when } from '../data/words.js';
+import { useWriting } from './NoteText.jsx';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from './Pop.jsx';
 import { Icon } from './icons.jsx';
 
@@ -24,6 +25,7 @@ export function useLiveLoop({ g, view, set, state, store, act, readOnly }) {
   const [sending, setSending] = useState(null); // the button pressed, until the lab has it
   const [off, setOff] = useState([]);           // rules turned off here, not sent yet: Undo is still a click away
   const say = (toast) => set((v) => ({ ...v, toast }));
+  const writing = useWriting() || !!view.comp;
   const mine = useRef(0); // when the owner last changed the design by a button: that round is no news
 
   const send = async (action, after) => {
@@ -60,13 +62,13 @@ export function useLiveLoop({ g, view, set, state, store, act, readOnly }) {
       else say({ text: `Using “${name}”.`, action: { label: 'Undo', run: () => latest.current.undo(a.made) } });
     });
   };
-  const notThat = (e, words) => send({ type: 'not_that', entry: e.id, ...(words ? { words } : {}) }, () => say({ text: 'Reading it again.' }));
+  const notThat = (e, words) => send({ type: 'not_that', entry: e.id, ...(words ? { words } : {}) }, (a) => say({ text: `${a.made && e.round ? `${roundName(roundOf(loop, e.round))} undone. ` : ''}Your note will be read again.` }));
 
-  // A rule goes off here at once and in the lab once its Undo has gone: its changes are only put back then.
+  // A rule goes off here at once and in the lab once its Undo has gone (Toast.jsx, 9 s): its changes are only put back then.
   const waits = useRef(new Map());
   const ruleOff = (r) => {
     const go = (leaving) => { clearTimeout(waits.current.get(r.id)?.t); waits.current.delete(r.id); return api.liveAction(g.id, { type: 'rule_off', rule: r.id }, { leaving }).then(() => store.askLoop(), (e) => say({ text: e.message })).finally(() => setOff((o) => o.filter((x) => x !== r.id))); };
-    waits.current.set(r.id, { go, t: setTimeout(go, 7000) });
+    waits.current.set(r.id, { go, t: setTimeout(go, 9500) });
     setOff((o) => [...o, r.id]);
     say({ text: 'Rule turned off.', action: { label: 'Undo', run: () => { clearTimeout(waits.current.get(r.id)?.t); waits.current.delete(r.id); setOff((o) => o.filter((x) => x !== r.id)); } } });
   };
@@ -87,10 +89,10 @@ export function useLiveLoop({ g, view, set, state, store, act, readOnly }) {
   useEffect(() => {
     const f = view.flip, c = view.card;
     if (f && !(loop && flipHolds(loop, f, c))) { set((v) => (v.flip === f ? { ...v, flip: null } : v)); return; }
-    if (f || !loop || readOnly || view.comp || c?.t !== 'item' || effMode(g, view) !== 'proto') return;
+    if (f || !loop || readOnly || writing || c?.t !== 'item' || effMode(g, view) !== 'proto') return;
     const s = readySets(loop).find((x) => x.target === c.dir && !view.later[x.id]);
     if (s) set((v) => ({ ...v, flip: { kind: 'option', set: s.id, key: 'now' } }));
-  }, [loop, view.flip, view.card, view.comp, view.later, view.mode]);
+  }, [loop, view.flip, view.card, writing, view.later, view.mode]);
 
   // A round landed: said once, when the owner is there to see it and isn't writing.
   const [there, setThere] = useState(!document.hidden);
@@ -101,7 +103,7 @@ export function useLiveLoop({ g, view, set, state, store, act, readOnly }) {
     if (!loop || readOnly || !there) return;
     const was = seenGet(g);
     if (was == null || last < was) { seenSet(g, last); return; }
-    if (last === was || view.comp || holdsPress(view.toast)) return;
+    if (last === was || writing || holdsPress(view.toast)) return;
     seenSet(g, last);
     const fresh = roundsNow(loop).filter((r) => r.n > was && !r.undone && TOLD.includes(r.kind) && !(r.kind === 'options' && Date.now() - mine.current < 8000));
     if (!fresh.length) return;
@@ -109,12 +111,12 @@ export function useLiveLoop({ g, view, set, state, store, act, readOnly }) {
     if (r.kind === 'ideas') say({ news: true, text: 'Four more ideas are here.', action: { label: 'See them', run: () => set((v) => ({ ...v, card: null, cf: null, panelHome: false, scrollTo: 'set-2' })) } });
     else if (fresh.length > 1) say({ news: true, text: `${fresh.length} new rounds.`, action: { label: 'See them', run: rounds } });
     else say({ news: true, text: `${roundName(r)}: ${roundTitle(r)}`, actions: [{ label: 'See what changed', run: () => (canCompare(now(), r) ? see(r.id) : rounds()) }, { label: 'Undo', run: () => latest.current.undo(r.id) }] });
-  }, [loop, last, there, view.comp, view.toast]);
+  }, [loop, last, there, writing, view.toast]);
 
   const latest = useRef(null);
   latest.current = { undo, restore };
   const mode = modeOf(g, loop);
-  return { g, loop, mode, ro: readOnly, store, sending, off, unseen: unseen || !!view.toast?.news, send, undo, restore, choose, notThat, ruleOff, see, compare, rounds, flip, flipTo, unflip, set, view, doc: state.doc };
+  return { g, loop, mode, writing, ro: readOnly, store, sending, off, unseen: unseen || !!view.toast?.news, send, undo, restore, choose, notThat, ruleOff, see, compare, rounds, flip, flipTo, unflip, set, view, doc: state.doc };
 }
 const lower = (s) => s.replace(/^The /, 'the ').replace(/^Round/, 'round');
 

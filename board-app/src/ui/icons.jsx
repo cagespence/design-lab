@@ -1,3 +1,4 @@
+import { memo } from 'react';
 // The board's icons are Microsoft's Fluent set, copied from @fluentui/svg-icons
 // 1.1.348 (MIT: see icons/LICENSE), only the ones it uses, each drawn for the size it
 // shows at. Icons carry the board's controls; their words live in the tooltip and the accessible name (D23).
@@ -106,7 +107,8 @@ const ICONS = {
 };
 const inside = (svg) => svg.slice(svg.indexOf('>') + 1, svg.lastIndexOf('</svg>'));
 
-export function Icon({ name, className = '', on = false }) {
+// Drawn once, not each time its button is: a drawing swapped between press and release takes the click with it.
+export const Icon = memo(function Icon({ name, className = '', on = false }) {
   const [size, off, lit = off] = ICONS[name];
   return <svg className={`ic ${className}`} viewBox={`0 0 ${size} ${size}`} width={size} height={size} fill="currentColor" aria-hidden="true" focusable="false" dangerouslySetInnerHTML={{ __html: inside(on ? lit : off) }} />;
-}
+});

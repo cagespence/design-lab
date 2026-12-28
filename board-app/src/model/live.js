@@ -31,8 +31,19 @@ export function versionAt(loop, id, target) {
   const n = roundOf(loop, id)?.n ?? -1;
   return roundsNow(loop).filter((r) => r.n <= n && r.snapshots?.[target]).at(-1)?.snapshots[target] ?? null;
 }
-// Taking a round out, or going back to it, waits for the round being built.
-export const waiting = (loop, r) => (loop?.entries ?? []).some((e) => (e.undoes === r.id || e.goes_to === r.id) && /^(queued|building)$/.test(e.status));
+// Taking a round out, or going back to it, waits for the round being built: the entry that waits, or null.
+export const waiting = (loop, r) => (loop?.entries ?? []).find((e) => (e.undoes === r.id || e.goes_to === r.id) && /^(queued|building)$/.test(e.status)) ?? null;
+export const waitingWords = (e) => (e.undoes ? (e.status === 'building' ? 'Being taken out' : 'Comes out next') : e.status === 'building' ? 'Going back to this' : 'Goes back to this next');
+// Which round a design was really made in: undoing and going back only bring an older version up again.
+function madeIn(loop, target, n) {
+  const r = roundsNow(loop).filter((x) => x.n <= n && (x.targets ?? []).includes(target)).at(-1);
+  const from = r?.kind === 'restore' ? roundOf(loop, r.restored)?.n : r?.kind === 'undo' && r.undid ? roundOf(loop, r.undid)?.n - 1 : null;
+  return from != null && from < r.n ? madeIn(loop, target, from) : r?.id ?? null;
+}
+// The version the owner has already: nothing to go back to.
+export const isNow = (loop, r) => (r.targets ?? []).every((t) => madeIn(loop, t, r.n) === madeIn(loop, t, Infinity));
+// An undone round can be brought back until something else has landed on it. After that, going to it takes that out too.
+export const comesBack = (loop, r) => !!r.undone && !roundsNow(loop).some((x) => x.n > r.n && !x.undone && x.kind !== 'undo' && (x.targets ?? []).some((t) => (r.targets ?? []).includes(t)));
 export const canCompare = (loop, r) => !!r && r.n > 0 && !!r.before && (r.targets ?? []).some((t) => versionAt(loop, r.id, t) && versionAt(loop, r.before, t));
 
 /* ---- what is shown in place of the design as it is ----
@@ -174,8 +185,9 @@ export function presence(loop, doc, ready = false) {
 /* ---- what became of a note ---- */
 
 export const entriesOf = (loop, noteId) => (loop?.entries ?? []).filter((e) => (e.notes ?? []).includes(noteId));
-// What the lab raised by itself, about this design or about all of them.
-export const labEntries = (loop, target = null) => (loop?.entries ?? []).filter((e) => !(e.notes ?? []).length && e.source !== 'undo' && (!target || !e.target || e.target === target));
+// What the lab raised by itself, about this design or about all of them. Something the owner had taken out is
+// told on its round, unless it couldn't be done.
+export const labEntries = (loop, target = null) => (loop?.entries ?? []).filter((e) => !(e.notes ?? []).length && (e.source !== 'undo' || e.status === 'blocked') && (!target || !e.target || e.target === target));
 
 export function sourceWords(e) {
   if (e.source === 'fresh_eyes') return 'A fresh look at it';
@@ -203,8 +215,8 @@ export function pending(loop, n) {
   if (!loop || !(hasWords(n) || n.kind)) return null;
   const mine = entriesOf(loop, n.id), last = mine.map((e) => e.at ?? '').sort().at(-1) ?? '';
   const read = loop.status?.doing === 'reading';
-  const wrong = mine.length && mine.every((e) => e.misheard);
-  if (mine.length && !wrong) return read && (n.updated_at ?? '') > last ? 'Reading' : null;
+  const ids = mine.map((e) => e.id), wrong = mine.length && (mine.every((e) => e.misheard) || (loop.actions ?? []).some((a) => a.type === 'not_that' && ids.includes(a.entry) && a.at >= last));
+  if (mine.length && !wrong && !((n.updated_at ?? '') > last)) return null;
   return read ? (wrong ? 'Reading it again' : 'Reading') : loop.listening ? 'Up next' : 'Not read yet';
 }
 

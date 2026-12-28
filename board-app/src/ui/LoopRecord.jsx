@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { dirById } from '../model/gate.js';
-import { canCompare, waiting, entriesOf, labEntries, newest, pending, repeatWords, roundName, roundOf, roundsTold, roundTitle, setOf, sourceWords, statusOf } from '../model/live.js';
+import { canCompare, comesBack, isNow, waiting, waitingWords, entriesOf, labEntries, newest, pending, repeatWords, roundName, roundOf, roundsTold, roundTitle, setOf, sourceWords, statusOf } from '../model/live.js';
 import { IconButton } from './IconButton.jsx';
 import { Icon } from './icons.jsx';
 import { Resume, useLoop } from './Loop.jsx';
@@ -33,14 +33,15 @@ export function Entry({ e, said = false, label = null }) {
   const r = roundOf(loop, e.round), s = setOf(loop, e.option);
   const st = r?.undone && e.status === 'done' ? statusOf({ ...e, status: 'undone' }) : statusOf(e);
   const done = e.status === 'done' && r && !r.undone;
-  const again = repeatWords(e);
+  const again = repeatWords(e), out = done ? waiting(loop, r) : null;
   const lines = e.status === 'done' ? e.changed ?? [] : e.status === 'answered' && e.answer ? [e.answer] : /^(blocked|undone)$/.test(e.status) && e.why_blocked ? [e.why_blocked] : [];
   return (
     <div className="lp" data-entry={e.id} data-status={e.status} data-tone={st.tone} data-testid="entry">
       {label && <p className="lp-from">{label}</p>}
       {said && e.said && <p className="lp-said">“{e.said}”</p>}
-      {e.heard && <p className="lp-heard">{!label && <span>Heard: </span>}{e.heard}</p>}
+      {e.heard && <p className="lp-heard">{label == null && <span>Heard: </span>}{e.heard}</p>}
       <p className="lp-st" data-testid="entry-status">{st.tone === 'done' ? <Icon name="check" /> : <i aria-hidden="true" />}<b>{st.words}</b>{done && !again && e.places > 1 && <span> in {e.places} places</span>}{r && e.status === 'done' && <span className="lp-r">{roundName(r)}</span>}</p>
+      {out?.undoes && <p className="lp-wait" data-testid="entry-out" data-tone={out.status === 'building' ? 'busy' : 'wait'}><i aria-hidden="true" />{waitingWords(out)}</p>}
       {again && <p className="lp-again" data-testid="entry-repeat">{again}</p>}
       {lines.map((x) => <p key={x} className="lp-c">{x}</p>)}
       {e.assumed && <p className="lp-as" data-testid="entry-assumed"><span>Assumed:</span> {e.assumed}</p>}
@@ -48,7 +49,7 @@ export function Entry({ e, said = false, label = null }) {
         <div className="lp-acts">
           {!ro && e.status === 'choose' && s?.status === 'ready' && <Act data-testid="entry-choose" data-main="" onClick={() => l.compare(s)}>Compare them</Act>}
           {done && canCompare(loop, r) && <Act data-testid="entry-compare" onClick={() => l.see(r.id, e)}>Before / after</Act>}
-          {!ro && done && !waiting(loop, r) && <Act data-testid="entry-undo" disabled={!!sending} onClick={() => l.undo(r.id)}>Undo</Act>}
+          {!ro && done && !out && <Act data-testid="entry-undo" disabled={!!sending} onClick={() => l.undo(r.id)}>Undo</Act>}
           {!ro && e.heard && (e.notes ?? []).length > 0 && !e.misheard && e.status !== 'undone' && <Act data-testid="entry-wrong" onClick={() => setWrong(true)}>Not what I meant</Act>}
         </div>
       )}
@@ -76,7 +77,7 @@ export function LabRaised({ target = null }) {
   return (
     <>
       {said.length > 0 && <section className="grp" data-testid="said-before"><div className="gh"><span className="gname">You said earlier</span></div>{said.map((e) => <Entry key={e.id} e={e} said />)}</section>}
-      {raised.length > 0 && <section className="grp" data-testid="lab-raised"><div className="gh"><span className="gname">From the lab</span></div>{raised.map((e) => <Entry key={e.id} e={e} label={sourceWords(e)} />)}</section>}
+      {raised.length > 0 && <section className="grp" data-testid="lab-raised"><div className="gh"><span className="gname">From the lab</span></div>{raised.map((e) => <Entry key={e.id} e={e} label={sourceWords(e) === 'From the lab' ? '' : sourceWords(e)} />)}</section>}
     </>
   );
 }
@@ -112,17 +113,18 @@ export function Rounds() {
     <ol className="rounds" data-testid="rounds">
       {list.map((r) => {
         const names = l.g.dirs.length > 1 && r.n > 0 ? (r.targets ?? []).map((t) => dirById(l.g, t)?.name).filter(Boolean) : [];
+        const wait = waiting(loop, r), back = comesBack(loop, r);
         return (
           <li key={r.id} className="rd" data-round={r.id} data-testid="round" data-undone={r.undone ? '' : undefined} data-on={view.flip?.round === r.id ? '' : undefined}>
             <p className="rd-h"><b>{roundTitle(r)}</b><span>{r.undone ? 'Undone' : r.id === now?.id ? 'Now' : ''}</span></p>
             <p className="rd-w">{[r.n > 0 && roundName(r), names.length === 1 && names[0], names.length > 1 && `${names.length} concepts`, r.by && r.by !== 'lab' && sourceWords({ source: `tool:${r.by}` }), clock(r.at)].filter(Boolean).join(' · ')}</p>
             {r.kind !== 'restore' && (r.changed ?? []).filter((x) => x !== roundTitle(r)).map((x) => <p key={x} className="lp-c">{x}</p>)}
             {(r.turned_down ?? []).length > 0 && <p className="lp-as"><span>Turned down:</span> {r.turned_down.join(', ')}</p>}
-            {waiting(loop, r) ? <p className="lp-st" data-tone="busy"><i aria-hidden="true" /><b>Up next</b></p> : (
+            {wait ? <p className="lp-wait" data-testid="round-wait" data-tone={wait.status === 'building' ? 'busy' : 'wait'}><i aria-hidden="true" />{waitingWords(wait)}</p> : (
               <div className="lp-acts">
                 {canCompare(loop, r) && <Act data-testid="round-compare" onClick={() => l.see(r.id)}>Before / after</Act>}
                 {!ro && r.id === now?.id && r.n > 0 && <Act data-testid="round-undo" disabled={!!sending} onClick={() => l.undo(r.id)}>Undo</Act>}
-                {!ro && r.id !== now?.id && <Act data-testid="round-restore" disabled={!!sending} onClick={() => l.restore(r.id, r.undone)}>{r.undone ? 'Bring it back' : 'Go back to this'}</Act>}
+                {!ro && r.id !== now?.id && !isNow(loop, r) && <Act data-testid="round-restore" disabled={!!sending} onClick={() => l.restore(r.id, back)}>{back ? 'Bring it back' : 'Go back to this'}</Act>}
               </div>
             )}
           </li>
@@ -152,10 +154,15 @@ export function Rules() {
   );
 }
 function applied({ g, loop }, r) {
-  const at = (r.applied ?? []).map((a) => {
+  if (!r.on) { // turning it off puts back what it changed, which takes a round
+    const e = loop.entries.find((x) => x.id === (loop.actions ?? []).filter((a) => a.type === 'rule_off' && a.rule === r.id).at(-1)?.queued);
+    if (e && /^(queued|building|done)$/.test(e.status)) return { queued: 'What it changed is put back next', building: 'Putting back what it changed', done: 'What it changed is put back' }[e.status];
+  }
+  const since = loop.rounds.some((x) => !x.undone && /^(change|look|options)$/.test(x.kind) && x.at > r.at);
+  const at = (r.applied ?? []).filter((a) => a.gate !== g.id || !roundOf(loop, a.round)?.undone).map((a) => {
     const rd = a.gate === g.id ? roundOf(loop, a.round) : null;
     const where = rd ? `${roundName(rd)}, ${roundTitle(rd)}` : a.gate === g.id ? null : 'an earlier step';
     return [a.places ? `${a.places} ${a.places === 1 ? 'place' : 'places'}` : null, where].filter(Boolean).join(' in ');
   }).filter(Boolean);
-  return at.length ? `Applied: ${[...new Set(at)].join('; ')}` : r.on ? 'Holds from the next round on' : '';
+  return at.length ? `Applied: ${[...new Set(at)].join('; ')}` : r.on ? (since ? 'Holds everywhere' : 'Holds from the next round on') : '';
 }

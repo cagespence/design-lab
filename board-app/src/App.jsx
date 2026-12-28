@@ -216,7 +216,7 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
         if (t instanceof HTMLElement && t.closest('[data-slot="slider"], [data-slot="segmented-control"], [role="menu"]')) return;
         e.preventDefault();
         set((v) => step(g, v, e.key === 'ArrowRight' ? 1 : -1));
-      } else if (!typing && !readOnly && !e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && /^[ctnv]$/i.test(e.key) && !(t instanceof HTMLElement && t.closest('[role="menu"], [data-slot="popover-content"]'))) {
+      } else if (!typing && (!readOnly || /^n$/i.test(e.key)) && !e.metaKey && !e.altKey && !e.ctrlKey && !e.repeat && /^[ctnv]$/i.test(e.key) && !(t instanceof HTMLElement && t.closest('[role="menu"], [data-slot="popover-content"]'))) {
         quick(e.key.toLowerCase());
         e.preventDefault();
       } else if (!typing && view.card && (e.key === '[' || e.key === ']') && !e.metaKey && !e.altKey && !e.ctrlKey) {
@@ -270,7 +270,7 @@ function Board({ g, state, store, list, readOnly, demo, varStatus, setVarStatus,
   // V uses the design, C comments, T talks, N shows the notes; the same from inside the prototype as outside it.
   function quick(k, own) {
     if (k === 'Escape') { escape(own); return; }
-    if (readOnly) return;
+    if (readOnly && k !== 'n') return;
     if (k === 'c') { if (targetOf(g, view) || (!view.card && home === 'canvas')) act.toggle(); }
     else if (k === 'v') { if (view.marking) act.toggle(); }
     else if (k === 't') { if (voice.available) voice.toggle(); }

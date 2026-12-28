@@ -28,7 +28,7 @@ prototypes, on one origin at `http://127.0.0.1:4317/`.
   has the notes' outcomes, rounds and rules; `Flip.jsx` the row under the design that flips versions. A gate without live
   state gets none of these
 - `LiveStage` in `src/ui/Card.jsx` loads a new version behind the one on show, puts it on the same screen, data and scroll,
-  then swaps. It waits while a note is being written, a sentence said or options compared
+  then swaps. It waits while anything is being typed, a sentence said or options compared
 - `src/ui/Pop.jsx`: a menu or panel that is a popover or side panel on a computer and a drawer on a phone. Use it instead
   of the library's popover, so both keep working
 - `src/ui/Canvas.jsx`: each picture is a layer of its own, drawn once and only scaled. Don't put `will-change` on the whole

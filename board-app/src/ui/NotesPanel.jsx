@@ -173,7 +173,7 @@ function Sent({ doc, state }) {
   if (!state.serverSubmitted || !doc.submitted_at) return null;
   return (
     <p className="sent" data-testid="sent">
-      <Icon name="check" />Sent {when(doc.submitted_at)}. You can still add notes; they're marked as added after you submitted, and what you sent is kept.
+      <Icon name="check" />Sent {when(doc.submitted_at)}.{!state.readOnly && " You can still add notes; they're marked as added after you submitted, and what you sent is kept."}
     </p>
   );
 }
@@ -197,7 +197,7 @@ function Groups(p) {
   useScrollTo(view.scrollTo, p.set);
   return (
     <>
-      <section className="grp" data-testid="whole-gate">
+      {(!ro || hasWords(gateNote) || gateLevel.length > 0) && <section className="grp" data-testid="whole-gate">
         <div className="gh"><span className="gname">{g.live ? 'All of it' : 'The whole gate'}</span></div>
         {ro ? (hasWords(gateNote) ? <p className="ro-text">{gateNote.text}</p> : null) : (
           <NoteText id="gate" text={gateNote?.text} store={store} readOnly={!p.state.loaded} label={g.live ? 'Note on all of it' : 'Note on the whole gate'}
@@ -206,7 +206,7 @@ function Groups(p) {
         {gateNote && <Late doc={doc} n={gateNote} />}
         {gateNote && <NoteLoop n={gateNote} />}
         <NoteList {...p} notes={gateLevel} />
-      </section>
+      </section>}
       {g.questions.length > 0 && (
         <section className="grp" id="g-qs" data-testid="questions">
           <div className="gh"><span className="gname">Open questions</span><span className="muted">{g.questions.length}</span></div>
@@ -320,13 +320,25 @@ function NoteItem({ g, n, doc, ro, store, state, view, remove, go, across }) {
   const [all, setAll] = useState(view.expanded === n.id);
   useEffect(() => { if (view.expanded === n.id) setAll(true); }, [view.expanded]);
   const on = onLabel(g, n, { across });
+  // The note just written comes into view, and stays there while the lab's answer grows under it.
+  const li = useRef(null), here = view.flash === n.id;
+  useEffect(() => {
+    const el = li.current, box = el?.closest('.pscroll');
+    if (!here || !box) return undefined;
+    const show = () => { const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(); if (r.top < b.top) box.scrollTop += r.top - b.top - 8; else if (r.bottom > b.bottom) box.scrollTop += Math.min(r.bottom - b.bottom, r.top - b.top) + 8; };
+    show();
+    const grows = new ResizeObserver(show), stop = () => grows.disconnect(); // until the owner scrolls or presses something
+    grows.observe(el);
+    box.addEventListener('wheel', stop, { passive: true }); box.addEventListener('pointerdown', stop);
+    return () => { stop(); box.removeEventListener('wheel', stop); box.removeEventListener('pointerdown', stop); };
+  }, [here]);
   const kind = kindLabel(n);
   const fulfilled = n.kind === 'variations' && (g.fulfilledNotes ?? []).includes(n.id);
   const long = (n.text ?? '').length > LONG;
   const failed = !!state.saveError && state.unsaved?.includes(n.id);
   const keepsWithout = !!n.about?.agent_note?.response || isBox(n.about?.region) && n.kind && n.kind !== 'note';
   return (
-    <li className="note" data-note={n.id} data-level={level(n)} data-flash={view.flash === n.id ? '' : undefined} data-testid="note">
+    <li ref={li} className="note" data-note={n.id} data-level={level(n)} data-flash={view.flash === n.id ? '' : undefined} data-testid="note">
       {n.number != null && <span className="num" aria-hidden="true">{n.number}</span>}
       <Crop g={g} n={n} onGo={() => go(n)} />
       <div className="nb">
